@@ -1,0 +1,41 @@
+source /etc/profile
+# @ohmyzsh
+export ZSH="/opt/wslctl-ohmyzsh"
+export ZSH_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/oh-my-zsh"
+zstyle ':omz:update' mode disabled
+ZSH_THEME=""
+plugins=(git z colored-man-pages)
+source "$ZSH/oh-my-zsh.sh"
+# @always
+setopt no_nomatch
+unsetopt prompt_subst
+autoload -Uz add-zsh-hook
+_wslctl_prompt() {
+  local last=$? arrow=green branch dirty=''
+  (( last )) && arrow=red
+  PROMPT="%B%F{green}%n %F{$arrow}➜%f%b %F{cyan}%c%f "
+  if (( $+commands[git] )); then
+    branch=$(command git symbolic-ref --quiet --short HEAD 2>/dev/null || command git rev-parse --short HEAD 2>/dev/null) || return 0
+    [[ -n $(command git status --porcelain --ignore-submodules 2>/dev/null) ]] && dirty=' %F{yellow}✗%f'
+    PROMPT+="%B%F{blue}git:(%F{red}${branch//\%/%%}%F{blue})%f%b$dirty "
+  fi
+}
+add-zsh-hook precmd _wslctl_prompt
+alias cls='clear'
+# @bat
+alias bat='batcat'
+# @eza
+alias l='eza'
+alias lt='eza -ahTF --level=2'
+alias lt3='eza -ahTF --level=3'
+alias lt4='eza -ahTF --level=4'
+alias lt5='eza -ahTF --level=5'
+# @fnm
+if [[ -x /usr/local/bin/fnm ]]; then
+  export FNM_DIR="$HOME/.fnm"
+  eval "$(/usr/local/bin/fnm env --shell zsh --use-on-cd)"
+fi
+# @autosuggestions
+source /usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh
+# @highlighting
+source /usr/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh

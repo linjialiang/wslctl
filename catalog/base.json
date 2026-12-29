@@ -1,0 +1,141 @@
+{
+  "schemaVersion": 1,
+  "kind": "base",
+  "defaults": {
+    "gitCredentialStore": false
+  },
+  "profiles": {
+    "base": [
+      "apt",
+      "user",
+      "wsl",
+      "git",
+      "zsh",
+      "ssh",
+      "docker",
+      "fnm"
+    ]
+  },
+  "items": [
+    {
+      "id": "apt",
+      "title": "更新 APT 与所选工具",
+      "order": 10,
+      "components": [
+        "main",
+        "contrib",
+        "non-free",
+        "non-free-firmware"
+      ],
+      "packages": [
+        "eza",
+        "pigz",
+        "pixz",
+        "joe",
+        "wget",
+        "curl",
+        "vim",
+        "bat",
+        "htop",
+        "tar",
+        "gzip",
+        "bzip2",
+        "xz-utils",
+        "zip",
+        "unzip",
+        "lrzsz",
+        "proxychains4",
+        "inetutils-telnet",
+        "ca-certificates",
+        "sudo",
+        "adduser"
+      ]
+    },
+    {
+      "id": "user",
+      "title": "日常账号、sudo 与项目目录",
+      "order": 20,
+      "packages": [
+        "sudo",
+        "adduser"
+      ]
+    },
+    {
+      "id": "wsl",
+      "title": "默认登录用户与 systemd",
+      "order": 30,
+      "packages": [
+        "systemd",
+        "systemd-sysv",
+        "dbus"
+      ]
+    },
+    {
+      "id": "git",
+      "title": "双账号 Git 配置",
+      "order": 40,
+      "packages": [
+        "git"
+      ]
+    },
+    {
+      "id": "zsh",
+      "title": "Zsh 与所选插件",
+      "versions": {"ohmyzsh":"85eb471f60886ff4344dc7ede65b247640ccb287"},
+      "order": 50,
+      "packages": [
+        "zsh",
+        "zsh-common",
+        "zsh-autosuggestions",
+        "zsh-syntax-highlighting"
+      ]
+    },
+    {
+      "id": "ssh",
+      "title": "OpenSSH Server",
+      "order": 60,
+      "packages": [
+        "openssh-server",
+        "iproute2"
+      ]
+    },
+    {
+      "id": "docker",
+      "title": "Docker 与所选扩展",
+      "order": 70,
+      "packages": [
+        "docker.io",
+        "docker-cli",
+        "docker-compose",
+        "docker-buildx",
+        "containerd"
+      ]
+    },
+    {
+      "id": "fnm",
+      "title": "fnm 与所选运行时",
+      "order": 80,
+      "packages": [
+        "curl",
+        "ca-certificates",
+        "unzip",
+        "tar",
+        "gzip",
+        "libatomic1"
+      ],
+      "sha256": {
+        "linux": "7807664f39d39fc518da1c35ba0181e4b3267603c4b1dedeb4b5fc6ae440a224",
+        "node": "1866b4e5a0116e006cdffd40c32980429760613406df18fa5e8900efd0a662cd"
+      },
+      "integrity": {
+        "pnpm": "sha512-0JdxXTt7A5M0KP4GdNvOvY/rpz0IoF2eAoATiEa0rv7PVti/gJ/KDNfnNi8o4Wy1/dX82e/9W0QmnamJXUrHqQ==",
+        "pnpm-linux-x64": "sha512-WMPwIwsKex7d1yHcJt+cbaDV3cgqG26kVf3+0D4lk0UbjdPwi2OpTh2lj7XaeC9yLvcY4ymwwDaK6P+TLrP5aQ=="
+      },
+      "versions": {
+        "fnm": "1.39.0",
+        "node": "26.15.1",
+        "pnpm": "12.30.1"
+      }
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+main:
+  push:
+    - docker:
+        image: ubuntu:24.04
+      stages:
+        - name: Validate Windows binaries
+          timeout: 120m
+          script: bash scripts/ci/build/pipeline.sh validate cnb
+  pull_request:
+    - docker:
+        image: ubuntu:24.04
+      stages:
+        - name: Validate proposed changes
+          timeout: 120m
+          script: bash scripts/ci/build/pipeline.sh validate cnb
+
+'v*':
+  tag_push:
+    - docker:
+        image: ubuntu:24.04
+      stages:
+        - name: Build, publish and verify Windows release
+          timeout: 120m
+          script: bash scripts/ci/build/pipeline.sh release cnb

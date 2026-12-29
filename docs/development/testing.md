@@ -1,0 +1,45 @@
+# Testing and acceptance
+
+Run automated checks in isolation. Only an authorized, recoverable Windows test machine can supply hardware results. The user's successful Windows 11 LTSC install was WSL DevKit 3.0.0-alpha.26. Record wslctl acceptance independently.
+
+## Required automated checks
+
+Prepare the [toolchain and resources](index.md), including the MSVC standard library. From the repository root run the following checks. On Linux the shared validation script sets the LLVM flags and bundled helper for cross-checking.
+
+~~~sh
+node scripts/ci/setup/resources.mjs
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo check --workspace --all-targets --locked --target x86_64-pc-windows-msvc
+pnpm install --frozen-lockfile
+pnpm docs:check
+pnpm docs:build
+~~~
+
+`bash scripts/ci/build/validate.sh` runs the integrated suite including the Windows release build, MSVC-target Clippy and isolated release tests. Never start host management operations as a substitute for fixtures.
+
+- Exercise English and Chinese messages, help, malformed arguments, nested commands, JSON shape and exit codes. Test language changes on the current page, during progress and in confirmation dialogs.
+- With temporary data, test identity mismatch, conflicting directory, task ownership, concurrent writes, interrupted commits, malformed metadata and tampered backups. Include prior disk markers and copied DevKit records.
+- Build from a fresh checkout. Validate both embedded helpers, executable subsystems and ZIP. Test tag mismatch, denied upload, duplicate release and interrupted retry without sending real credentials. Check [CI results](../ci/index.md) separately per host.
+
+## Independent Windows checklist
+
+Prepare disposable Windows 10 LTSC 2021 and Windows 11 LTSC 2024 x64 machines with restore points and known inventories. Record the starting state. Use snapshots of suitable failures instead of damaging a working setup.
+
+| Scenario | Evidence to collect |
+| --- | --- |
+| Host and language | Standard and elevated checks, Chinese path, 960 × 680 window, smaller sizes and display scaling. Preview creates no installation directory. Switch languages without losing the draft |
+| UAC and restart | Cancel once (130), approve under the same SID and test restart (3), sign-in opt-out, moved program, different account, stale login entry and second UAC |
+| Platform update | Verify update → version check → online list. Test default failure, explicit web or MSI retry, an additional reboot, a single Debian result and reuse of a healthy runtime |
+| Deployment | Fresh distribution only and configured Debian, name and junction conflicts, low space, interrupted download, pause after registration and continuation without duplicate registration |
+| Guest | Check registered path, architecture, release, UID, default login, project directory, systemd, Git, Zsh, SSH listener, local Docker, Compose, Buildx, Node.js and pnpm against the actual plan |
+| APT and recovery | Inspect account conflict, occupied lock, partial transaction, certificate package script failure, declined fallback, deferred dependency and later configuration. Confirm a clean audit and dependency recheck after any approved repair |
+| Coexistence | Check original DevKit data, external and protected registrations, SSH identities, linked VHDX protection and other running instances before and after operations |
+| Backup and restore | Export selected guests only. Reject interruption, low space and modified archives. Restore a trusted copy with a distinct ID in a fresh directory. Compare sample hashes, permissions, links and application data while isolated |
+| Removal | Use disposable copies only. Test invalid confirmations, external consent, default replacement and duplicate names. Verify a failed backup prevents unregistering. Recheck unrelated registrations and restored copies |
+| Diagnostics | Check exit codes and stage transitions. Confirm that private keys, tokens, real identities, proxy URLs and unredacted terminal output are absent |
+
+## Record the result
+
+For each case record the commit, version, executable hashes, Windows build and architecture, starting snapshot, steps, expected and observed behavior, exit code, redacted evidence and retest reference. Use **passed**, **failed** or **unverified**. Report automated checks, publication by platform and Windows tests separately.

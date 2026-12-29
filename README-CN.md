@@ -1,0 +1,43 @@
+# wsl 管家（wslctl）
+
+[English](README.md) · [使用指南](docs/zh/guide/index.md) · [命令行参考](docs/zh/reference/cli.md) · [从源码构建](docs/zh/development/index.md)
+
+使用 Windows x64 图形向导或命令行管理 Linux 子系统。可以安装 WSL、创建受管 Debian 开发环境、安装其他发行版或重新关联已备份的 WSL 2 磁盘。各实例可单独管理软件、登录自启、SSH 密钥和备份。
+
+## 下载与校验
+
+在 GitHub、Gitee 或 CNB 的 wslctl 仓库中打开**发行版（Releases）**，选择已发布版本，从同一发行版下载 `wslctl-<版本>-windows-x64.zip` 和 `SHA256SUMS`。建议使用完整 ZIP。用命令行设置登录自启时，两个程序需放在同一目录。局域网 Gitea 仅托管源码。
+
+以 0.1.0 为例，在下载目录运行第一条命令，确认 ZIP 的摘要与清单一致后再解压。进入解压目录运行后两条，逐一核对程序摘要。任何摘要不匹配时请停止。初版程序未签名。
+
+~~~powershell
+certutil -hashfile wslctl-0.1.0-windows-x64.zip SHA256
+certutil -hashfile wslctl.exe SHA256
+certutil -hashfile wslctl-cli.exe SHA256
+~~~
+
+## 首次使用
+
+准备 Windows 10/11 x64（内部版本 19041 及以上）、硬件虚拟化、网络连接和至少 4 GiB 目标磁盘空间。变更 Windows 功能前请保存工作，启用功能与更新平台可能需要管理员授权和重启。
+
+1. 双击 `wslctl.exe`，从 **English** 切换到**简体中文**。向导会为当前 Windows 账号保存语言选择。
+2. 先做环境检测。按提示准备 WSL 平台，再选择发行版、未使用的名称和本地目录。
+3. 创建受管 Debian 时，核对 Linux 账号、软件源和组件后确认。重启续装期间请保留程序原位置。
+
+自动化使用 `wslctl-cli.exe`。每次运行默认为英文，可单独指定中文。先进行只读检测和预览。
+
+~~~powershell
+.\wslctl-cli.exe doctor --json
+.\wslctl-cli.exe install --distribution Debian --distro Debian-work --windows-only --dry-run
+.\wslctl-cli.exe --lang zh-CN --help
+~~~
+
+[安装与重启](docs/zh/guide/installation.md) · [故障恢复](docs/zh/guide/recovery.md) · [备份与卸载](docs/zh/guide/backup.md)
+
+## 项目说明
+
+wsl 管家从 WSL DevKit 3.0.0-alpha.26 独立开发。已有 DevKit 实例继续由原程序管理。用户反馈 Windows 11 LTSC 安装成功的是该旧版，wsl 管家另按[验收流程](docs/zh/development/testing.md)验证。
+
+[参与开发](AGENTS-CN.md) · [版本发布](docs/zh/ci/release.md) · [变更记录](CHANGELOG.md)
+
+本项目由地上马开发。感谢乐乐提供大模型调用额度，龙港市 OPC 社区提供服务器和办公场所，以及每一位参与测试和反馈的用户。

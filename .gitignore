@@ -1,0 +1,14 @@
+/.tools/
+/target/
+/dist/
+.env
+.env.*
+*.log
+*.key
+*.pem
+/download/
+/assets/fnm/fnm-linux.zip
+*.exe
+node_modules/
+/docs/.vitepress/cache/
+/docs/.vitepress/dist/

@@ -1,0 +1,22 @@
+version: '1.0'
+name: release
+displayName: wslctl Windows release
+triggers:
+  push:
+    tags:
+      prefix: [v]
+strategy:
+  blocking: true
+  stepTimeout: 120
+ref_variable:
+  - WSLCTL_GITEE_REPO
+  - WSLCTL_GITEE_TOKEN
+stages:
+  - stage: release
+    steps:
+      - step: build@gcc
+        name: release
+        displayName: Build and publish Windows binaries
+        gccVersion: '10.3'
+        commands: |
+          bash scripts/ci/build/pipeline.sh release gitee

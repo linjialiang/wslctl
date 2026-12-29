@@ -1,0 +1,21 @@
+version: '1.0'
+name: validate
+displayName: wslctl Windows validation
+triggers:
+  push:
+    branches:
+      precise: [main]
+  pr:
+    branches:
+      precise: [main]
+strategy:
+  stepTimeout: 120
+stages:
+  - stage: validate
+    steps:
+      - step: build@gcc
+        name: validate
+        displayName: Verify Windows binaries and documentation
+        gccVersion: '10.3'
+        commands: |
+          bash scripts/ci/build/pipeline.sh validate gitee

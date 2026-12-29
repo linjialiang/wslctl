@@ -1,0 +1,26 @@
+[package]
+name = "wslctl-agent"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true
+wslctl-catalog.workspace = true
+serde_json.workspace = true
+wslctl-engine.workspace = true
+wslctl-protocol.workspace = true
+tempfile.workspace = true
+sha2.workspace = true
+tar = {version="0.4.47",default-features=false}
+flate2="1"
+base64="0.22"
+semver="1"
+rustix = { version = "1", features = ["fs","process"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+command-fds = "0.3.4"

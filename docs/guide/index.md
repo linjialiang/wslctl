@@ -1,0 +1,24 @@
+# Getting started
+
+Use a regular Windows account to [verify and open the application](installation.md). The wizard starts in English. Select **简体中文** in the language selector to change the current page and remember that choice. The CLI defaults to English independently. Use `--lang zh-CN` for one command.
+
+## Inspect before changing anything
+
+Run these commands from the folder containing both programs.
+
+~~~powershell
+.\wslctl-cli.exe doctor --json
+.\wslctl-cli.exe instances --json
+.\wslctl-cli.exe install --distro Debian-work --user dev --components none --dry-run --json
+~~~
+
+A successful diagnostic means the report was collected. Check `prerequisitesMet`, `registered`, `targetEmpty` and the runtime fields. An unknown feature may require the same user to run elevated. The install preview checks arguments and resolves the plan. Check actual disk space, name availability and connectivity separately.
+
+## Choose your path
+
+- Prepare [only the WSL platform](platform.md) and close the wizard once the runtime is ready.
+- For a new environment, [choose Debian or another distribution](distributions.md). A managed Debian environment can receive extra tools later.
+- After reinstalling Windows, [link an existing VHDX](instances.md) or [restore an archive](backup.md). Preserve the source first.
+- For an interrupted job, [resume it](recovery.md) under the original user.
+
+Switching to administrator mode opens another process. Save your work before changing privilege, verify the program path in UAC, and use the same account. Select the intended instance again in the elevated window. A language switch alone keeps the current form and task.

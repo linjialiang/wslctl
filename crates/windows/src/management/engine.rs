@@ -1,0 +1,721 @@
+use super::*;
+use crate::progress::{Event, send, work};
+
+fn targets(items: &[&Instance]) {
+    send(Event::Targets(
+        items.iter().map(|i| i.name.clone()).collect(),
+    ));
+}
+fn item_status(index: usize, status: &'static str) {
+    send(Event::Item { index, status });
+}
+fn preparation_count(count: usize, backup: bool) -> usize {
+    count * if backup { 2 } else { 1 }
+}
+
+use serde_json::json;
+use std::{fs, path::Path};
+pub(crate) fn denied() -> Failure {
+    Failure::new(
+        "instances",
+        "instance.protected",
+        "目标受保护或身份无法核实，请刷新实例列表",
+    )
+}
+fn default_err() -> Failure {
+    Failure::new(
+        "uninstall",
+        "instance.default",
+        "请指定另一可用实例作为新的默认发行版",
+    )
+}
+pub(crate) use wslctl_engine::protected_instance as protected;
+fn identity<'a>(all: &'a [Instance], name: &str) -> Result<&'a Instance> {
+    let mut iter = all
+        .iter()
+        .filter(|i| i.name.to_lowercase() == name.to_lowercase());
+    let item = iter.next().ok_or_else(denied)?;
+    if iter.next().is_some() || item.name != name || item.kind == Kind::Unknown {
+        return Err(denied());
+    }
+    Ok(item)
+}
+fn find<'a>(all: &'a [Instance], name: &str) -> Result<&'a Instance> {
+    let i = identity(all, name)?;
+    if !i.backup() || protected(name) {
+        return Err(denied());
+    }
+    Ok(i)
+}
+pub(crate) fn validate_snapshot(items: &[Instance]) -> Result<()> {
+    if !items.is_empty() && items.iter().filter(|i| i.default).count() != 1 {
+        return Err(denied());
+    }
+    for (n, i) in items.iter().enumerate() {
+        if i.id.is_empty()
+            || i.location.is_empty()
+            || items[..n].iter().any(|other| {
+                other.id.eq_ignore_ascii_case(&i.id)
+                    || other.name.to_lowercase() == i.name.to_lowercase()
+            })
+        {
+            return Err(denied());
+        }
+    }
+    Ok(())
+}
+fn same(a: &Instance, b: &Instance) -> bool {
+    a.id == b.id
+        && a.name == b.name
+        && a.location == b.location
+        && a.version == b.version
+        && a.kind == b.kind
+}
+fn ensure_current(item: &Instance, all: &[Instance], stopped: bool) -> Result<()> {
+    validate_snapshot(all)?;
+    let live = identity(all, &item.name)?;
+    if !same(live, item) || live.default != item.default || (stopped && live.running) {
+        return Err(denied());
+    }
+    Ok(())
+}
+fn others(before: &[Instance], after: &[Instance], skip: &str) -> Result<()> {
+    if before
+        .iter()
+        .any(|a| a.id != skip && !after.iter().any(|b| same(a, b)))
+    {
+        return Err(Failure::new(
+            "verify",
+            "instance.changed",
+            "其他实例登记信息已变化，请检查实际状态，禁止自动重试",
+        ));
+    }
+    Ok(())
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub(crate) enum PlatformStep {
+    Runtime,
+    LinuxSubsystem,
+    VirtualMachinePlatform,
+}
+impl PlatformStep {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Runtime => "WSL 运行时",
+            Self::LinuxSubsystem => "Microsoft-Windows-Subsystem-Linux",
+            Self::VirtualMachinePlatform => "VirtualMachinePlatform",
+        }
+    }
+}
+pub(crate) trait Backend {
+    fn platform_plan(&self) -> Result<Vec<PlatformStep>>;
+    fn remove_component(&self, step: PlatformStep) -> Result<bool>;
+    fn snapshot(&self) -> Result<Vec<Instance>>;
+    fn directory(&self, dir: &Path, all: &[Instance], space: u64) -> Result<()>;
+    fn estimate(&self, item: &Instance) -> Result<u64>;
+    fn command(&self, args: &[&str]) -> Result<()>;
+    fn restored(&self, item: &Instance, digest: &str) -> Result<()>;
+    fn clear_startup(&self, _item: &Instance) -> Result<()> {
+        Ok(())
+    }
+    fn retired(&self, item: &Instance, backup: Option<&Path>) -> Result<()>;
+}
+fn path(p: &Path) -> Result<&str> {
+    p.to_str().ok_or_else(denied)
+}
+fn save(
+    host: &impl Backend,
+    item: &Instance,
+    root: &Path,
+) -> Result<(std::path::PathBuf, archive::Metadata)> {
+    let all = host.snapshot()?;
+    ensure_current(item, &all, false)?;
+    host.directory(root, &all, host.estimate(item)?)?;
+    fs::create_dir_all(root).map_err(|_| archive::BAD)?;
+    host.directory(root, &all, 0)?;
+    archive::create(root, item, |file| {
+        stop(host, item)?;
+        stage("导出 Linux 文件系统");
+        host.command(&["--export", &item.name, path(file)?])?;
+        ensure_current(item, &host.snapshot()?, true)
+    })
+}
+struct Saved {
+    dir: std::path::PathBuf,
+    expected: archive::Metadata,
+    _guard: [fs::File; 3],
+}
+
+fn intact(before: &[Instance], now: &[Instance]) -> Result<()> {
+    validate_snapshot(now)?;
+    others(before, now, "")?;
+    if now.len() != before.len()
+        || before
+            .iter()
+            .any(|i| i.default && !now.iter().any(|j| j.default && same(i, j)))
+    {
+        return Err(denied());
+    }
+    Ok(())
+}
+fn stop(host: &impl Backend, item: &Instance) -> Result<()> {
+    stage("检查并停止选中实例");
+    let now = host.snapshot()?;
+    ensure_current(item, &now, false)?;
+    if identity(&now, &item.name)?.running {
+        host.command(&["--terminate", &item.name])?
+    }
+    stage("确认目标实例已停止");
+    let mut stopped = false;
+    for _ in 0..20 {
+        #[cfg(not(test))]
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        let now = host.snapshot()?;
+        ensure_current(item, &now, false)?;
+        let running = identity(&now, &item.name)?.running;
+        if stopped {
+            if running {
+                return Err(Failure::new(
+                    "management",
+                    "instance.restarted",
+                    "实例停止后又被启动，请先退出相关终端、编辑器和后台服务。",
+                ));
+            }
+            return Ok(());
+        }
+        stopped = !running;
+    }
+    Err(Failure::new(
+        "management",
+        "instance.stop",
+        "未确认实例已停止，请关闭使用它的应用后刷新列表。",
+    ))
+}
+fn remove_one(
+    host: &impl Backend,
+    before: &[Instance],
+    item: &Instance,
+    new: Option<&Instance>,
+    saved: Option<&Saved>,
+) -> Result<()> {
+    let current = host.snapshot()?;
+    intact(before, &current)?;
+    ensure_current(item, &current, true)?;
+    if let Some(b) = saved {
+        host.directory(&b.dir, &current, 0)?;
+        if archive::read(&b.dir)? != b.expected {
+            return Err(archive::BAD);
+        }
+    }
+    let mut expected = before.to_vec();
+    if let Some(other) = new {
+        stage("切换默认发行版");
+        host.command(&["--set-default", &other.name])?;
+        for i in &mut expected {
+            i.default = i.id == other.id
+        }
+    }
+    let last = host.snapshot()?;
+    intact(&expected, &last)?;
+    ensure_current(identity(&expected, &item.name)?, &last, true)?;
+    stage(if saved.is_some() {
+        "注销已备份的实例"
+    } else {
+        "无备份注销实例"
+    });
+    let uncertain = Failure::new(
+        "uninstall",
+        "uninstall.verify",
+        "已尝试注销，无法核实最终状态。请刷新实例列表并核对默认项，勿直接重试",
+    );
+    host.command(&["--unregister", &item.name])
+        .map_err(|e| if e.code == 130 { e } else { uncertain })?;
+    stage("核实注销结果");
+    let after = host.snapshot().map_err(|_| uncertain)?;
+    if after.len() + 1 != last.len()
+        || after
+            .iter()
+            .any(|i| i.id == item.id || i.name.eq_ignore_ascii_case(&item.name))
+        || last.iter().any(|i| {
+            i.default && i.id != item.id && !after.iter().any(|j| j.default && i.id == j.id)
+        })
+    {
+        return Err(uncertain);
+    }
+    others(&last, &after, &item.id).map_err(|_| uncertain)?;
+    let startup = host.clear_startup(item);
+    if matches!(item.kind, Kind::Managed | Kind::Restored) {
+        host.retired(item, saved.map(|b| b.dir.as_path()))?;
+    }
+    startup
+}
+
+fn uninstall(
+    host: &impl Backend,
+    all: &[Instance],
+    mut items: Vec<&Instance>,
+    root: Option<&Path>,
+    replacement: Option<&str>,
+    dry: bool,
+    platform_steps: usize,
+) -> Result<Value> {
+    // Keep the current default until the last operation, even on partial failure.
+    items.sort_by_key(|i| i.default);
+    let remaining = all
+        .iter()
+        .filter(|i| i.backup() && !items.contains(i))
+        .collect::<Vec<_>>();
+    let new = if items.iter().any(|i| i.default) && !remaining.is_empty() {
+        Some(
+            *remaining
+                .iter()
+                .find(|i| Some(i.name.as_str()) == replacement)
+                .ok_or_else(default_err)?,
+        )
+    } else if replacement.is_some() {
+        return Err(default_err());
+    } else {
+        None
+    };
+    if let Some(dir) = root.filter(|_| !items.is_empty()) {
+        let total = items
+            .iter()
+            .try_fold(0u64, |n, i| host.estimate(i).map(|b| n.saturating_add(b)))?;
+        host.directory(dir, all, total)?;
+    }
+    if dry {
+        let mut v = json!({"targets":items,"backupRoot":root,"skipBackup":root.is_none(),"newDefault":new,
+            "requiresExternalConsent":items.iter().any(|i|i.kind==Kind::External),
+            "preserved":all.iter().filter(|i|!items.contains(i)).map(|i|&i.name).collect::<Vec<_>>()});
+        if items.len() == 1 {
+            v["uninstall"] = json!(items[0])
+        }
+        return Ok(v);
+    }
+    // Stage and verify the entire batch before the first irreversible operation.
+    let mut saved = vec![];
+    targets(&items);
+    let prep = preparation_count(items.len(), root.is_some());
+    let total = prep + items.len() + platform_steps;
+    for (index, item) in items.iter().enumerate() {
+        let done = preparation_count(index, root.is_some());
+        work(
+            done,
+            total,
+            Some(index),
+            if root.is_some() {
+                "备份实例"
+            } else {
+                "停止实例"
+            },
+        );
+        intact(all, &host.snapshot()?)?;
+        saved.push(if let Some(dir) = root {
+            let (dir, expected) = save(host, item, dir)?;
+            work(done + 1, total, Some(index), "复核备份");
+            host.directory(&dir, all, 0)?;
+            let guard = archive::seal(&dir, &expected)?;
+            Some(Saved {
+                dir,
+                expected,
+                _guard: guard,
+            })
+        } else {
+            stop(host, item)?;
+            None
+        });
+        item_status(
+            index,
+            if root.is_some() {
+                "已备份"
+            } else {
+                "已停止"
+            },
+        );
+    }
+    let ready = host.snapshot()?;
+    intact(all, &ready)?;
+    for i in &items {
+        ensure_current(i, &ready, true)?
+    }
+    let mut current = all.to_vec();
+    let mut results = vec![];
+    let mut failure = None;
+    for (index, (i, b)) in items.iter().zip(&saved).enumerate() {
+        let mut row = json!({"name":i.name,"backup":b.as_ref().map(|s|&s.dir)});
+        if failure.is_some() {
+            row["errorCode"] = json!("uninstall.skipped");
+            row["error"] = json!("前一项失败，未执行");
+        } else {
+            work(prep + index, total, Some(index), "注销实例");
+            match remove_one(
+                host,
+                &current,
+                i,
+                if i.default { new } else { None },
+                b.as_ref(),
+            ) {
+                Ok(()) => {
+                    current.retain(|x| x.id != i.id);
+                    row["removed"] = json!(i.name);
+                    item_status(index, "已注销");
+                }
+                Err(e) => {
+                    if items.len() == 1 {
+                        return Err(e);
+                    }
+                    row["errorCode"] = json!(e.reason);
+                    row["error"] = json!(e.message);
+                    failure = Some(e);
+                }
+            }
+        }
+        results.push(row)
+    }
+    if results.len() == 1 {
+        return Ok(results.remove(0));
+    }
+    Ok(
+        json!({"operation":"uninstall","results":results,"failed":failure.is_some(),"interrupted":failure.is_some_and(|e|e.code==130)}),
+    )
+}
+fn purge(
+    host: &impl Backend,
+    all: &[Instance],
+    root: Option<&Path>,
+    confirm: &[String],
+    ack: bool,
+    dry: bool,
+) -> Result<Value> {
+    if !dry
+        && (!ack || confirm.len() != all.len() || all.iter().any(|i| !confirm.contains(&i.name)))
+    {
+        return Err(Failure::new(
+            "uninstall",
+            "uninstall.confirm",
+            "彻底卸载需要确认系统级影响并逐一核对全部实例，包括应用内部实例",
+        ));
+    }
+    if all
+        .iter()
+        .any(|i| matches!(i.kind, Kind::Unknown | Kind::Linked))
+    {
+        return Err(denied());
+    }
+    let steps = host.platform_plan()?;
+    let mut data = uninstall(
+        host,
+        all,
+        all.iter().collect(),
+        root,
+        None,
+        dry,
+        steps.len(),
+    )?;
+    data["platformPlan"] = json!(steps);
+    data["scope"] = json!("currentUserAndSystemFeatures");
+    if dry || data["failed"] == true {
+        return Ok(data);
+    }
+    if data["removed"].is_string() {
+        data = json!({"operation":"uninstall","results":[data],"platformPlan":steps,"scope":"currentUserAndSystemFeatures","failed":false,"interrupted":false});
+    }
+    data["restartRequired"] = json!(false);
+    data["platformCompleted"] = json!([]);
+    let finished = preparation_count(all.len(), root.is_some()) + all.len();
+    for (index, step) in steps.iter().enumerate() {
+        work(
+            finished + index,
+            finished + steps.len(),
+            None,
+            "卸载系统组件",
+        );
+        stage(step.label());
+        let result = host.snapshot().and_then(|live| {
+            if !live.is_empty() {
+                return Err(denied());
+            }
+            host.remove_component(*step)
+        });
+        match result {
+            Ok(restart) => {
+                if restart {
+                    data["restartRequired"] = json!(true)
+                }
+                data["platformCompleted"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!(step));
+            }
+            Err(e) => {
+                data["failed"] = json!(true);
+                data["interrupted"] = json!(e.code == 130);
+                data["platformError"] = json!(format!("{}  {}", step.label(), e.message));
+                return Ok(data);
+            }
+        }
+    }
+    data["platformRemoved"] = json!(true);
+    Ok(data)
+}
+pub(crate) fn perform(
+    host: &impl Backend,
+    req: Request,
+    dry: bool,
+    bound: Option<Vec<Instance>>,
+) -> Result<Value> {
+    match &req {
+        Request::Verify { source } => {
+            let dir = Path::new(source);
+            host.directory(dir, &[], 0)?;
+            return Ok(json!({"verified":archive::verify(dir)?.0}));
+        }
+        Request::Backups { root } => {
+            let dir = Path::new(root);
+            host.directory(dir, &[], 0)?;
+            if !dir.try_exists().map_err(|_| archive::BAD)? {
+                return Ok(json!({"backups":[]}));
+            }
+            let mut records = vec![];
+            for entry in fs::read_dir(dir).map_err(|_| archive::BAD)? {
+                let p = entry.map_err(|_| archive::BAD)?.path();
+                if !p
+                    .file_name()
+                    .is_some_and(|s| s.to_string_lossy().starts_with("backup-"))
+                {
+                    continue;
+                }
+                let m = host.directory(&p, &[], 0).and_then(|_| archive::read(&p));
+                records.push(json!({"source":p,"metadata":m.ok()}))
+            }
+            records.sort_by(|a, b| b["source"].as_str().cmp(&a["source"].as_str()));
+            return Ok(json!({"backups":records}));
+        }
+        _ => (),
+    }
+    let all = host.snapshot()?;
+    if !matches!(req, Request::Instances) {
+        validate_snapshot(&all)?;
+    }
+    if let Some(old) = bound {
+        others(&old, &all, "")?;
+        if old.len() != all.len()
+            || old.iter().find(|x| x.default).map(|i| &i.id)
+                != all.iter().find(|x| x.default).map(|i| &i.id)
+        {
+            return Err(denied());
+        }
+    }
+    match req {
+        Request::Stop { name } => {
+            let item = find(&all, &name)?;
+            if !dry {
+                stop(host, item)?;
+            }
+            Ok(json!({"name":name,"wasRunning":item.running,"stopped":!dry || !item.running}))
+        }
+        Request::Instances => Ok(json!({"instances":all})),
+        Request::Backup { names, root } => {
+            let dir = Path::new(&root);
+            let mut items = vec![];
+            let mut space = 0u64;
+            if names.is_empty() {
+                return Err(denied());
+            }
+            for name in &names {
+                let i = find(&all, name)?;
+                if items.contains(&i) {
+                    return Err(denied());
+                }
+                space = space.saturating_add(host.estimate(i)?);
+                items.push(i)
+            }
+            host.directory(dir, &all, space)?;
+            if dry {
+                return Ok(json!({"backup":names,"root":root,"estimatedBytes":space}));
+            }
+            let mut results = vec![];
+            let mut failed = false;
+            let mut interrupted = false;
+            let count = items.len();
+            targets(&items);
+            for (index, item) in items.into_iter().enumerate() {
+                if interrupted {
+                    results.push(json!({"name":item.name,"error":"用户中断，未执行","errorCode":"backup.skipped"}));
+                    continue;
+                }
+                work(index, count, Some(index), "备份实例");
+                crate::progress::send(crate::progress::Event::Batch {
+                    index: index + 1,
+                    count,
+                });
+                match save(host, item, dir) {
+                    Ok((p, _)) => {
+                        item_status(index, "已备份");
+                        results.push(json!({"name":item.name,"backup":p}))
+                    }
+                    Err(e) => {
+                        item_status(index, "备份失败");
+                        failed = true;
+                        results
+                            .push(json!({"name":item.name,"error":e.message,"errorCode":e.reason}));
+                        interrupted = e.code == 130;
+                    }
+                }
+            }
+            Ok(json!({"results":results,"failed":failed,"interrupted":interrupted}))
+        }
+        Request::Purge {
+            root,
+            confirm,
+            platform_ack,
+        } => purge(
+            host,
+            &all,
+            root.as_deref().map(Path::new),
+            &confirm,
+            platform_ack,
+            dry,
+        ),
+        Request::Uninstall {
+            mut names,
+            all: every,
+            root,
+            confirm,
+            allow_external,
+            replacement,
+        } => {
+            if every {
+                if !names.is_empty() {
+                    return Err(denied());
+                }
+                names = all
+                    .iter()
+                    .filter(|i| i.backup() && i.kind != Kind::Linked)
+                    .map(|i| i.name.clone())
+                    .collect();
+            }
+            if names.is_empty() {
+                return Err(denied());
+            }
+            let mut items = vec![];
+            for name in &names {
+                let i = find(&all, name)?;
+                if items.contains(&i) {
+                    return Err(denied());
+                }
+                items.push(i)
+            }
+            if !dry && (confirm.len() != names.len() || names.iter().any(|n| !confirm.contains(n)))
+            {
+                return Err(Failure::new(
+                    "uninstall",
+                    "uninstall.confirm",
+                    "请逐一确认全部实例的完整名称",
+                ));
+            }
+            if items.iter().any(|i| i.kind == Kind::Linked) {
+                return Err(Failure::new(
+                    "uninstall",
+                    "instance.linked",
+                    "已关联的原始虚拟磁盘受保护，不能通过卸载删除。请另行备份。",
+                ));
+            }
+            if !dry && !allow_external && items.iter().any(|i| i.kind == Kind::External) {
+                return Err(Failure::new(
+                    "uninstall",
+                    "uninstall.external",
+                    "请核对外部发行版归属，命令行需额外指定 --allow-external",
+                ));
+            }
+            uninstall(
+                host,
+                &all,
+                items,
+                root.as_deref().map(Path::new),
+                replacement.as_deref(),
+                dry,
+                0,
+            )
+        }
+        Request::Restore {
+            source,
+            name,
+            location,
+        } => {
+            let src = Path::new(&source);
+            let dst = Path::new(&location);
+            host.directory(dst, &all, 0)?;
+            host.directory(src, &all, 0)?;
+            if dst.starts_with(src)
+                || wslctl_engine::validate_new_instance(&name).is_err()
+                || all.iter().any(|i| i.name.eq_ignore_ascii_case(&name))
+                || dst.try_exists().map_err(|_| denied())?
+            {
+                return Err(denied());
+            }
+            wslctl_engine::plan(
+                &wslctl_catalog::Catalog::embedded().map_err(|_| denied())?,
+                Some(&name),
+                None,
+            )
+            .map_err(|_| denied())?;
+            if !dry {
+                send(Event::Targets(vec![name.clone()]));
+                work(0, 3, Some(0), "校验备份");
+            }
+            let (m, _guard) = archive::verify(src)?;
+            host.directory(dst, &all, m.bytes)?;
+            if dry {
+                return Ok(json!({"restore":name,"location":dst,"metadata":m}));
+            }
+            let now = host.snapshot()?;
+            others(&all, &now, "")?;
+            if now.len() != all.len() {
+                return Err(denied());
+            }
+            fs::create_dir_all(dst.parent().ok_or_else(denied)?)
+                .and_then(|_| fs::create_dir(dst))
+                .map_err(|_| denied())?;
+            host.directory(dst, &now, m.bytes)?;
+            let last = host.snapshot()?;
+            others(&now, &last, "")?;
+            if last.len() != now.len() || fs::read_dir(dst).map_err(|_| denied())?.next().is_some()
+            {
+                return Err(denied());
+            }
+            work(1, 3, Some(0), "导入独立发行版");
+            stage("导入独立发行版");
+            host.command(&[
+                "--import",
+                &name,
+                &location,
+                path(&src.join("filesystem.tar"))?,
+                "--version",
+                &m.version.to_string(),
+            ])?;
+            work(2, 3, Some(0), "核对实例注册信息");
+            let after = host.snapshot()?;
+            others(&all, &after, "")?;
+            validate_snapshot(&after)?;
+            if after.len() != all.len() + 1
+                || all
+                    .iter()
+                    .any(|a| a.default && !after.iter().any(|b| b.default && same(a, b)))
+            {
+                return Err(denied());
+            }
+            let item = find(&after, &name)?;
+            if item.kind != Kind::External
+                || item.location.to_lowercase() != location.to_lowercase()
+                || item.version != m.version
+                || all.iter().any(|a| a.id == item.id)
+            {
+                return Err(denied());
+            }
+            host.restored(item, &m.sha256)?;
+            Ok(json!({"restored":name,"location":location,"registration":item.id}))
+        }
+        _ => unreachable!(),
+    }
+}

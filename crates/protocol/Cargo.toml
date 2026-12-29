@@ -1,0 +1,15 @@
+[package]
+name = "wslctl-protocol"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true
+wslctl-catalog.workspace = true
+serde_json.workspace = true
+wslctl-engine.workspace = true

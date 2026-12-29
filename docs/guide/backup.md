@@ -1,0 +1,37 @@
+# Backup, restore and removal
+
+## Export selected instances
+
+Save work, stop application writes and take application-specific database backups. Close terminals and IDE sessions. The backup stops selected instances one at a time and leaves them stopped. Mounted Windows drives, other volumes and host configuration need separate backups.
+
+Choose a restricted folder on a fixed disk outside the instance directories, preferably encrypted and on another drive. Ensure there is room for every export. The TAR is unencrypted and may contain secrets. Keep it out of repositories and issue reports.
+
+~~~powershell
+.\wslctl-cli.exe backup --distro Debian-work --distro Ubuntu-lab --output E:\WSL-Backups --dry-run
+~~~
+
+Review the list before replacing `--dry-run` with `--yes`. Check each result. Keep each completed `backup-…` directory intact with `filesystem.tar`, `metadata.json` and `SHA256SUMS`. Keep a trusted copy of the checksums separately. Ignore interrupted `.partial-` directories.
+
+## Verify and restore
+
+Use a real backup path from the scan. Scanning checks metadata and size. Full verification checks the archive hash and TAR structure. Restore only a backup with a trusted origin, including compatible DevKit backups.
+
+~~~powershell
+.\wslctl-cli.exe backups --root E:\WSL-Backups
+.\wslctl-cli.exe verify-backup --source E:\WSL-Backups\backup-123-Example
+.\wslctl-cli.exe restore --source E:\WSL-Backups\backup-123-Example --distro Debian-copy --install-location D:\WSL\Debian-copy --dry-run
+~~~
+
+Use a fresh name and a new directory. After review, replace `--dry-run` with `--yes`. The copy has an independent registration and keeps the source WSL version. Before first launch isolate the network, then check default user, keys, services, ports and application data. A failed restore may leave a partial registration. Inspect it before retrying.
+
+## Remove an instance
+
+**Unregistering permanently deletes the selected distribution's data.** Verify an independent backup first. In the removal wizard check the list and type the requested confirmation. The following command previews one removal.
+
+~~~powershell
+.\wslctl-cli.exe uninstall --distro Debian-work --backup-dir E:\WSL-Backups --new-default Ubuntu-lab --dry-run
+~~~
+
+`--new-default` is needed when removing the default while another regular instance remains. Check `--confirm-name` for every target and `--allow-external` for external instances. A backup directory or explicit `--no-backup` is required. Ordinary `--all` skips protected linked disks. Entries with uncertain identity require investigation.
+
+A platform purge includes application distributions such as Docker Desktop for the current account. It removes the runtime and disables Windows features for **all users**. It requires administrator permission, individual name confirmations and `--confirm-platform`. A linked disk blocks purge. Failure can leave some operations complete. Refresh the instance list and review the report.

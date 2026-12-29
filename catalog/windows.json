@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "kind": "windows",
+  "defaults": {
+    "distro": "Debian-wslctl",
+    "wslVersion": 2,
+    "minimumBuild": 19041
+  },
+  "sources": {
+    "wslRelease": "https://api.github.com/repos/microsoft/WSL/releases/latest"
+  },
+  "items": [
+    {
+      "id": "features",
+      "title": "检查虚拟化，启用 Windows 功能",
+      "order": 10,
+      "features": [
+        "Microsoft-Windows-Subsystem-Linux",
+        "VirtualMachinePlatform"
+      ]
+    },
+    {
+      "id": "runtime",
+      "title": "复用本机 WSL，按需通过微软安装或更新运行时",
+      "order": 20
+    },
+    {
+      "id": "import",
+      "title": "使用 WSL 原生命令安装 Debian，读取并核对实际版本",
+      "order": 30
+    },
+    {
+      "id": "configure",
+      "title": "运行 Debian 原生部署程序并验证基础组件",
+      "order": 40
+    }
+  ]
+}

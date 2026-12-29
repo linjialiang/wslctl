@@ -1,0 +1,847 @@
+use super::*;
+use serde_json::Value;
+use slint::{Model, ModelRc};
+use wslctl_windows::management::{self, Instance, Kind, Request};
+
+fn report(ui: &Wizard, text: &str, err: bool) {
+    ui.set_report(text.into());
+    ui.set_problem(err)
+}
+// Render labels independently from names and paths. The same verbatim list
+// is used for display and copying, including after a language switch.
+fn summary(ui: &Wizard, err: bool, render: impl Fn(Language) -> String) {
+    ui.set_summary_en(render(Language::English).into());
+    ui.set_summary_zh(render(Language::Chinese).into());
+    report(ui, "", err);
+}
+
+pub(super) fn removal_title(ui: &Wizard) -> String {
+    let title = if ui.get_purge() {
+        format!("彻底卸载WSL及{}个实例", ui.get_rows().row_count())
+    } else {
+        format!("删除{}个实例", ui.get_checked_count())
+    };
+    super::language(ui.get_chinese()).render(&title)
+}
+fn selection(ui: &Wizard) {
+    let checked = ui
+        .get_rows()
+        .iter()
+        .filter(|row| row.checked)
+        .map(|row| row.name)
+        .collect::<Vec<_>>();
+    let selectable = ui.get_rows().iter().filter(|row| row.allowed).count();
+    ui.set_all_checked(selectable > 0 && selectable == checked.len());
+    ui.set_has_selectable(selectable > 0);
+    ui.set_checked_count(checked.len() as i32);
+    ui.set_software_ready(
+        checked.len() == 1
+            && serde_json::from_str::<Vec<Instance>>(&ui.get_snapshot()).is_ok_and(|rows| {
+                rows.iter()
+                    .any(|r| r.kind == Kind::Managed && r.name == checked[0].as_str())
+            }),
+    );
+}
+fn render_list(ui: &Wizard, v: &Value) -> Result<()> {
+    let all: Vec<Instance> = serde_json::from_value(v["instances"].clone())
+        .map_err(|_| super::super::bad("无法读取实例列表"))?;
+    let rows = all
+        .iter()
+        .map(|i| {
+            let kind = match i.kind {
+                Kind::Managed => "受管",
+                Kind::Restored => "已恢复",
+                Kind::Linked => "已关联 · 原盘保护",
+                Kind::External => "外部",
+                Kind::Protected => "系统保护",
+                Kind::Unknown => "身份异常",
+            };
+            InstanceRow {
+                name: i.name.as_str().into(),
+                location: i.location.as_str().into(),
+                running: i.running,
+                keys: i.version == 2,
+                checked: ui.get_page() == 8
+                    && i.id == ui.get_guest_id().as_str()
+                    && i.name == ui.get_guest_name().as_str()
+                    && i.kind == Kind::External,
+                autostart: v["autostartIds"]
+                    .as_array()
+                    .is_some_and(|ids| ids.iter().any(|id| id == &i.id)),
+                allowed: if ui.get_page() == 10 {
+                    i.kind == Kind::Managed
+                } else {
+                    i.backup() && !(ui.get_page() == 8 && i.kind == Kind::Linked)
+                },
+                description: format!(
+                    "{}{} · WSL {} · {kind}",
+                    if i.default { "默认 · " } else { "" },
+                    if i.running { "运行中" } else { "已停止" },
+                    i.version
+                )
+                .into(),
+            }
+        })
+        .collect::<Vec<_>>();
+    if ui.get_page() == 8
+        && !ui.get_guest_id().is_empty()
+        && rows.iter().filter(|i| i.checked).count() != 1
+    {
+        return Err(crate::bad(
+            "原实例身份已变化，未选择任何卸载目标，请返回故障恢复重新检查。",
+        ));
+    }
+    if ui.get_page() == 8 && !ui.get_pending_remove() {
+        ui.set_guest_id("".into());
+    }
+    ui.set_startup_unavailable(v["autostartError"].is_string());
+    ui.set_snapshot(v["instances"].to_string().into());
+    ui.set_rows(ModelRc::from(rows.as_slice()));
+    selection(ui);
+    Ok(())
+}
+fn show(ui: &Wizard, v: Value, refresh: Option<Result<Value>>) {
+    if let Some(r) = refresh {
+        ui.set_page(3);
+        ui.set_rows(ModelRc::default());
+        ui.set_snapshot("".into());
+        selection(ui);
+        if let Ok(data) = r {
+            let _ = render_list(ui, &data);
+        }
+    }
+    if v.get("instances").is_some() {
+        match render_list(ui, &v) {
+            Ok(()) => {
+                let hint = if ui.get_page() == 8 && ui.get_pending_remove() {
+                    "已按注册 ID 选中原实例。请先保存数据并停止实例。可返回故障恢复保留进度，或确认放弃后再选择卸载。"
+                } else if ui.get_page() == 3 && v["autostartError"].is_string() {
+                    "无法读取登录启动项。请核对当前账号权限。备份和管理仍可用。"
+                } else if ui.get_page() == 10 {
+                    "选择一个受管实例，查看已安装软件或补装组件。"
+                } else if ui.get_page() == 8 {
+                    "关联原盘受保护，存在关联时禁止彻底卸载。彻底卸载包含应用内部实例。"
+                } else {
+                    "登录自启仅对当前 Windows 账号生效，请保留程序原位置。取消自启会保留当前运行状态。"
+                };
+                report(
+                    ui,
+                    &format!("共 {} 个实例。{hint}", ui.get_rows().row_count()),
+                    false,
+                )
+            }
+            Err(e) => report(ui, e.message, true),
+        }
+    } else if let Some(records) = v["backups"].as_array() {
+        let rows = records
+            .iter()
+            .map(|r| {
+                let m = &r["metadata"];
+                let path = r["source"].as_str().unwrap_or_default();
+                let id = std::path::Path::new(path)
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy();
+                ArchiveRow {
+                    title: format!(
+                        "{}  ·  {:.1} MiB  ·  {id}",
+                        m["distro"].as_str().unwrap_or("记录损坏"),
+                        m["bytes"].as_u64().unwrap_or(0) as f64 / 1048576.
+                    )
+                    .into(),
+                    path: path.into(),
+                    valid: !m.is_null(),
+                }
+            })
+            .collect::<Vec<_>>();
+        ui.set_archives(ModelRc::from(rows.as_slice()));
+        report(
+            ui,
+            &format!("找到 {} 条记录。选择一条记录后可校验或恢复。", rows.len()),
+            false,
+        )
+    } else if let Some(records) = v["results"].as_array() {
+        summary(ui, v["failed"] == true, |lang| {
+            let lines = records
+                .iter()
+                .map(|r| {
+                    let name = r["name"].as_str().unwrap_or_default();
+                    let status = r["error"].as_str().unwrap_or(if r["removed"].is_string() {
+                        "已注销"
+                    } else {
+                        "已备份"
+                    });
+                    let backup = r["backup"].as_str().map(str::to_owned).unwrap_or_else(|| {
+                        if v["operation"] == "uninstall" {
+                            lang.render("未创建备份")
+                        } else {
+                            String::new()
+                        }
+                    });
+                    format!("{name}   {}   {backup}", lang.render(status))
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            let heading = if let Some(msg) = v["platformError"].as_str() {
+                format!("系统卸载中止  {msg}\n")
+            } else if v["platformRemoved"] == true {
+                if v["restartRequired"] == true {
+                    "系统卸载已提交，请保存工作并重启 Windows。\n".to_string()
+                } else {
+                    "WSL 运行时及系统功能已处理。\n".to_string()
+                }
+            } else if v.get("platformPlan").is_some() {
+                "实例卸载未完成，未执行系统卸载。\n".to_string()
+            } else {
+                String::new()
+            };
+            format!("{}{lines}", lang.render(&heading))
+        })
+    } else if let Some(m) = v.get("verified") {
+        let name = m["distro"].as_str().unwrap_or_default();
+        report(
+            ui,
+            &format!(
+                "校验通过   {name}\nSHA256  {}",
+                m["sha256"].as_str().unwrap_or_default()
+            ),
+            false,
+        )
+    } else if let Some(name) = v["removed"].as_str() {
+        report(
+            ui,
+            &format!(
+                "已注销 {name}，备份  {}",
+                v["backup"].as_str().unwrap_or("未创建")
+            ),
+            false,
+        )
+    } else if let Some(name) = v["restored"].as_str() {
+        report(
+            ui,
+            &format!("已独立恢复 {name}，请先检查网络和服务身份再启动。"),
+            false,
+        )
+    }
+}
+pub(super) fn begin(ui: &Wizard, op: &str) {
+    ui.invoke_reset_clock();
+    ui.set_fraction(0.);
+    ui.set_busy(true);
+    ui.set_operation(
+        match op {
+            "stop" => "停止选中实例",
+            "autostart" => "设置实例登录启动",
+            "elevate" => "申请管理员权限",
+            "upgrade-agent" => "升级实例管理组件",
+            "backup" => "备份 WSL 实例",
+            "uninstall" if ui.get_purge() => "彻底卸载 WSL",
+            "uninstall" => "卸载 WSL 实例",
+            "restore" => "恢复 WSL 实例",
+            "verify" => "校验备份",
+            "diagnostics" => "导出完整诊断包",
+            "snapshot" => "导出进度快照",
+            "archives" => "扫描备份目录",
+            _ => "刷新实例列表",
+        }
+        .into(),
+    );
+}
+pub(super) fn end(ui: &Wizard) {
+    ui.set_busy(false);
+    ui.set_show_meter(true);
+    if !ui.get_problem() && !ui.get_reboot() {
+        ui.set_fraction(1.);
+    }
+}
+fn prepare_draft(ui: &Wizard, draft: &software::Draft, t: wslctl_storage::Task) {
+    ui.set_source_choice(2);
+    ui.set_user_error("".into());
+    ui.set_user_fixed(t.base_user.is_some());
+    software::reset(
+        ui,
+        draft,
+        wslctl_engine::SoftwareDraft::with_missing(
+            t.software.selection.clone(),
+            &t.software.missing(),
+        ),
+    );
+    ui.set_utilities(false);
+    ui.set_install_draft(false);
+    ui.set_configuring(true);
+    ui.set_minimal(false);
+    ui.set_distro(t.target.distro.into());
+    ui.set_location(t.target.location.into());
+    ui.set_user(t.base_user.unwrap_or_else(|| "dev".into()).into());
+    ui.set_can_update(draft.borrow().installed.has("ohmyzsh") && !t.software.pending);
+
+    ui.set_setup(1);
+    ui.set_page(0);
+    message(ui, "", false);
+}
+
+fn action(ui: &Wizard, op: &str, draft: &software::Draft) -> Result<()> {
+    if matches!(op, "deferred" | "enter")
+        && ui.get_page() == 2
+        && !ui.get_pending_list().is_empty()
+        && !ui.get_resuming()
+    {
+        let (t, upgrade) = wizard::settings(&ui.get_distro())?;
+        if upgrade.is_some()
+            || t.software.missing().is_empty()
+            || t.registration.as_deref() != Some(ui.get_selected_registration().as_str())
+        {
+            return Err(super::super::bad("请在软件管理中刷新并核实实例状态"));
+        }
+        if op == "enter" {
+            return wizard::open_terminal(&t);
+        }
+        ui.set_selected_registration(t.registration.clone().unwrap_or_default().into());
+        prepare_draft(ui, draft, t);
+        return Ok(());
+    }
+    if op == "removals" && !ui.get_pending_remove() && ui.get_page() != 8 {
+        ui.set_guest_id("".into());
+    }
+    if op != "removals"
+        && matches!(
+            op,
+            "refresh" | "apps" | "archives" | "install" | "doctor" | "reports" | "recovery"
+        )
+    {
+        ui.set_pending_remove(false);
+        ui.set_guest_id("".into());
+    }
+    use wizard::ManagerPage;
+    if matches!(op, "purge" | "remove" | "batch-remove") && ui.get_page() != 8
+        || op == "uninstall" && ui.get_page() != 5
+        || op == "purge" && ui.get_snapshot().is_empty()
+    {
+        return Err(super::super::bad("请在卸载管理中重新核对实例列表。"));
+    }
+    if (ui.get_resuming() || ui.get_recovery_blocked())
+        && matches!(
+            op,
+            "backup"
+                | "restore"
+                | "software"
+                | "upgrade-agent"
+                | "remove"
+                | "batch-remove"
+                | "purge"
+                | "uninstall"
+                | "elevate"
+        )
+    {
+        return Err(super::super::bad("请先继续安装或放弃进度。"));
+    }
+    if op == "install" && ui.get_page() == 0 && !ui.get_configuring() {
+        return Ok(());
+    }
+    if op == "elevate" || (op == "purge" && !ui.get_administrator()) {
+        if ui.get_administrator() {
+            return Ok(());
+        }
+        let destination = match (op, ui.get_page()) {
+            ("purge", 8) => ManagerPage::Review,
+            ("elevate", 10 | 11) => ManagerPage::Software,
+            ("elevate", 9) => ManagerPage::Recovery,
+            ("elevate", 8) => ManagerPage::Removals,
+            ("elevate", 4) => ManagerPage::Archives,
+            ("elevate", 6) => ManagerPage::Doctor,
+            ("elevate", 7) => ManagerPage::Reports,
+            ("elevate", 0 | 14) if !ui.get_configuring() => ManagerPage::Install,
+            ("elevate", 0 | 2) if ui.get_configuring() => ManagerPage::Software,
+            ("elevate", 0 | 2 | 3) => ManagerPage::Home,
+            _ => return Ok(()),
+        };
+        let previous = ui.get_report();
+        begin(ui, "elevate");
+        ui.set_report("请用当前 Windows 账号确认 UAC。".into());
+        let weak = ui.as_weak();
+        thread::spawn(move || {
+            let result = wizard::request_manager(destination);
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                ui.set_busy(false);
+                ui.set_report(previous);
+                match result {
+                    Ok(()) => {
+                        let _ = ui.hide();
+                    }
+                    Err(e) => {
+                        ui.set_elevation_error(e.message.into());
+                        ui.set_elevation_modal(true);
+                    }
+                }
+            });
+        });
+        return Ok(());
+    }
+    if matches!(
+        op,
+        "refresh"
+            | "apps"
+            | "removals"
+            | "archives"
+            | "install"
+            | "doctor"
+            | "reports"
+            | "diagnostics"
+            | "recovery"
+    ) {
+        if ui.get_page() == 5 {
+            ui.set_confirmation("".into());
+            ui.set_external_ack(false);
+            ui.set_skip_backup(false);
+            ui.set_replacement("".into());
+            ui.set_selected("".into());
+            ui.set_purge(false);
+        }
+        if ui.get_page() == 0 && op != "install" {
+            ui.set_git_name("".into());
+            ui.set_git_email("".into());
+            if ui.get_setup() == 3 && ui.get_needs_git() {
+                ui.set_setup(2);
+            }
+        }
+    }
+    ui.set_show_meter(false);
+    ui.set_reboot(false);
+    if op == "recovery" || (op == "install" && ui.get_recovery_blocked() && !ui.get_resuming()) {
+        recovery::show(ui);
+        return Ok(());
+    }
+    if op == "doctor" {
+        if ui.get_page() == 0 && ui.get_install_draft() {
+            ui.set_probe_name(ui.get_distro());
+            ui.set_probe_path(ui.get_location());
+        }
+        ui.set_page(6);
+        ui.invoke_detect();
+        return Ok(());
+    }
+    if op == "reports" {
+        ui.set_page(7);
+        if ui.get_archive_path().is_empty() && !ui.get_install_archive().is_empty() {
+            ui.set_archive_path(ui.get_install_archive());
+            ui.set_report_status(format!("本次安装快照\n{}", ui.get_install_archive()).into());
+            ui.set_report_problem(false);
+        }
+        return Ok(());
+    }
+    if op == "open-archive" {
+        if wizard::open_report(ui.get_archive_path().as_str()).is_err() {
+            ui.set_report_problem(true);
+            ui.set_report_status("打开失败，请核对 ZIP 路径或重新导出。".into());
+        }
+        return Ok(());
+    }
+    if matches!(op, "snapshot" | "diagnostics") {
+        let snapshot = op == "snapshot";
+        ui.set_page(7);
+        begin(ui, op);
+        report(
+            ui,
+            if snapshot {
+                "正在汇总本地事件…"
+            } else {
+                "正在检测环境和实例…"
+            },
+            false,
+        );
+        ui.set_archive_path("".into());
+        let weak = ui.as_weak();
+        thread::spawn(move || {
+            let result = wslctl_windows::report(snapshot, None);
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                ui.invoke_poll();
+                let (message, problem) = match result {
+                    Ok(v) => {
+                        let path = v["archive"].as_str().unwrap_or_default();
+                        ui.set_archive_path(path.into());
+                        let partial = v["incomplete"] == true
+                            || !snapshot
+                                && (v["hostAvailable"] != true || v["instancesAvailable"] != true);
+                        let title = if partial {
+                            "部分事件或环境信息不可用，已导出"
+                        } else if snapshot && v["events"] == 0 {
+                            "未找到本版本事件，快照内容有限"
+                        } else if snapshot {
+                            "已导出进度快照"
+                        } else {
+                            "已导出完整诊断包"
+                        };
+                        (format!("{title}\n{path}"), partial)
+                    }
+                    Err(e) => (e.message.to_owned(), true),
+                };
+                ui.set_report_status(message.into());
+                ui.set_report_problem(problem);
+                ui.set_problem(problem);
+                end(&ui);
+            });
+        });
+        return Ok(());
+    }
+    let root = ui.get_backup_root().to_string();
+    let source = ui.get_source().to_string();
+    let names: Vec<String> = ui
+        .get_rows()
+        .iter()
+        .filter(|r| r.checked)
+        .map(|r| r.name.to_string())
+        .collect();
+    let snapshot = || {
+        serde_json::from_str::<Vec<Instance>>(&ui.get_snapshot())
+            .map_err(|_| super::super::bad("请刷新列表"))
+    };
+    let mut bound = None;
+    let req = match op {
+        "software" => {
+            if names.len() != 1 || ui.get_resuming() {
+                return Err(super::super::bad("请勾选一个受管实例并完成待续装任务"));
+            }
+            let (t, upgrade) = wizard::settings(&names[0])?;
+            let original = snapshot()?;
+            if !original.iter().any(|r| {
+                r.kind == Kind::Managed
+                    && r.name == names[0]
+                    && Some(&r.id) == t.registration.as_ref()
+            }) {
+                return Err(super::super::bad("实例已更改，请刷新列表。"));
+            }
+            ui.set_selected_registration(t.registration.clone().unwrap_or_default().into());
+            if let Some(old) = upgrade {
+                ui.set_upgrade_version(old.into());
+                ui.set_upgrade_name(names[0].as_str().into());
+                ui.set_page(11);
+                report(
+                    ui,
+                    "升级只安装新版管理程序并核验原配置，已安装软件和旧程序都会保留。",
+                    false,
+                );
+                return Ok(());
+            }
+            prepare_draft(ui, draft, t);
+            return Ok(());
+        }
+        "install" | "debian-settings" => {
+            if !ui.get_saved_token().is_empty()
+                && let Some(registered) = wizard::waiting_install(ui.get_saved_token().as_str())?
+            {
+                restart::install(ui, registered, ui.get_auto(), false);
+                return Ok(());
+            }
+            if ui.get_install_draft() && !ui.get_resuming() {
+                ui.set_page(0);
+                message(ui, "", false);
+                return Ok(());
+            }
+            if op == "install" && !ui.get_resuming() {
+                library::open(ui);
+                return Ok(());
+            }
+            ui.set_install_draft(!ui.get_resuming());
+            if !ui.get_resuming() {
+                ui.set_minimal(false);
+                ui.set_user("dev".into());
+                ui.set_source_choice(0);
+                ui.set_user_error("".into());
+                ui.set_user_fixed(false);
+                ui.set_custom_location(false);
+                ui.invoke_target_edited();
+                ui.invoke_validate_name();
+            }
+            ui.set_utilities(false);
+            ui.set_configuring(false);
+            ui.set_can_update(false);
+            ui.set_setup(0);
+            software::reset(ui, draft, Default::default());
+            ui.set_page(0);
+            message(ui, "", false);
+            return Ok(());
+        }
+        "upgrade-agent" if ui.get_page() == 11 => {
+            let name = ui.get_upgrade_name().to_string();
+            let expected = ui.get_selected_registration().to_string();
+            begin(ui, op);
+            report(ui, "正在核对实例、日常账号和已装组件…", false);
+            let weak = ui.as_weak();
+            thread::spawn(move || {
+                let result = wslctl_windows::upgrade_agent(&name, Some(&expected));
+                let _ = weak.upgrade_in_event_loop(move |ui| {
+                    ui.invoke_poll();
+                    end(&ui);
+                    match result {
+                        Ok(_) => {
+                            ui.set_page(10);
+                            ui.invoke_manage("software".into());
+                        }
+                        Err(e) => report(
+                            &ui,
+                            &format!("{}  [{}]，原登记保留。", e.message, e.reason),
+                            true,
+                        ),
+                    }
+                });
+            });
+            return Ok(());
+        }
+        "refresh" | "apps" | "removals" | "refresh-review" => {
+            ui.set_page(match op {
+                "refresh" => 3,
+                "apps" => 10,
+                _ => 8,
+            });
+            ui.set_rows(ModelRc::default());
+            ui.set_snapshot("".into());
+            selection(ui);
+            Request::Instances
+        }
+        "archives" => {
+            ui.set_page(4);
+            ui.set_archives(ModelRc::default());
+            ui.set_source("".into());
+            Request::Backups { root }
+        }
+        "verify" => Request::Verify { source },
+        "restore" => {
+            let name = ui.get_restore_name().to_string();
+            let mut location = ui.get_destination().to_string();
+            if source.is_empty() || name.is_empty() {
+                return Err(super::super::bad("请选择备份并输入新实例名"));
+            }
+            if location.is_empty() {
+                location = wslctl_windows::location(&name)?
+            }
+            Request::Restore {
+                source,
+                name,
+                location,
+            }
+        }
+        "backup" => {
+            if names.is_empty() {
+                return Err(super::super::bad("请勾选要备份的实例"));
+            }
+            bound = Some(snapshot()?);
+            Request::Backup { names, root }
+        }
+        "select-all" => {
+            let select = ui.get_rows().iter().any(|r| r.allowed && !r.checked);
+            let rows = ui
+                .get_rows()
+                .iter()
+                .map(|mut r| {
+                    r.checked = r.allowed && select;
+                    r
+                })
+                .collect::<Vec<_>>();
+            ui.set_rows(ModelRc::from(rows.as_slice()));
+            selection(ui);
+            return Ok(());
+        }
+        "remove" | "batch-remove" | "purge" => {
+            if op == "remove" && names.len() != 1 {
+                return Err(super::super::bad(
+                    "单个卸载请勾选一个实例，已勾选多项时请选择批量卸载。",
+                ));
+            }
+            if op == "batch-remove" && names.len() < 2 {
+                return Err(super::super::bad("批量卸载请勾选至少两个实例。"));
+            }
+            let all = snapshot()?;
+            let purge = op == "purge";
+            if purge
+                && all
+                    .iter()
+                    .any(|i| matches!(i.kind, Kind::Unknown | Kind::Linked))
+            {
+                return Err(super::super::bad(
+                    "存在关联原盘或身份异常实例，无法彻底卸载。",
+                ));
+            }
+            ui.set_purge(purge);
+            let selected = all
+                .iter()
+                .filter(|i| {
+                    purge || (i.backup() && i.kind != Kind::Linked && names.contains(&i.name))
+                })
+                .collect::<Vec<_>>();
+            if !purge && (names.is_empty() || selected.len() != names.len()) {
+                return Err(super::super::bad(
+                    "请选择可卸载的实例。系统保护和身份异常实例将保留。",
+                ));
+            }
+            ui.set_external(purge || selected.iter().any(|i| i.kind == Kind::External));
+            ui.set_external_ack(false);
+            ui.set_skip_backup(false);
+            ui.set_selected(
+                if !purge && names.len() == 1 {
+                    names[0].clone()
+                } else {
+                    removal_title(ui)
+                }
+                .into(),
+            );
+            ui.set_change_default(
+                !purge
+                    && selected.iter().any(|i| i.default)
+                    && all.iter().any(|i| i.backup() && !names.contains(&i.name)),
+            );
+            ui.set_confirmation("".into());
+            let choices = std::iter::once(slint::SharedString::from(
+                super::language(ui.get_chinese()).render("请选择保留的发行版"),
+            ))
+            .chain(
+                all.iter()
+                    .filter(|i| i.backup() && !names.contains(&i.name))
+                    .map(|i| i.name.as_str().into()),
+            )
+            .collect::<Vec<_>>();
+            ui.set_choices(ModelRc::from(choices.as_slice()));
+            ui.set_replacement("".into());
+            ui.set_page(5);
+            summary(ui, false, |lang| {
+                let protected = lang.render("（应用内部）");
+                selected
+                    .iter()
+                    .map(|i| {
+                        let label = if i.kind == Kind::Protected {
+                            protected.as_str()
+                        } else {
+                            ""
+                        };
+                        format!("{}{label}   {}", i.name, i.location)
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            });
+            return Ok(());
+        }
+        "uninstall" => {
+            if ui.get_confirmation() != ui.get_selected() || (!ui.get_purge() && names.is_empty()) {
+                return Err(super::super::bad("请确认卸载目标"));
+            }
+            let all = snapshot()?;
+            let confirmed = all.iter().map(|i| i.name.clone()).collect();
+            bound = Some(all);
+            if ui.get_purge() {
+                Request::Purge {
+                    root: (!ui.get_skip_backup()).then_some(root),
+                    confirm: confirmed,
+                    platform_ack: ui.get_external_ack(),
+                }
+            } else {
+                Request::Uninstall {
+                    confirm: names.clone(),
+                    names,
+                    all: false,
+                    root: (!ui.get_skip_backup()).then_some(root),
+                    allow_external: ui.get_external() && ui.get_external_ack(),
+                    replacement: ui
+                        .get_change_default()
+                        .then(|| ui.get_replacement().to_string()),
+                }
+            }
+        }
+        _ => return Err(super::super::bad("未知操作")),
+    };
+    let write = matches!(
+        req,
+        Request::Restore { .. }
+            | Request::Purge { .. }
+            | Request::Uninstall { .. }
+            | Request::Backup { .. }
+    );
+    let review = op == "refresh-review" && ui.get_administrator();
+    begin(ui, op);
+    report(ui, "正在核对本机状态…", false);
+    let weak = ui.as_weak();
+    thread::spawn(move || {
+        let result = management::execute(req, false, bound);
+        let refresh =
+            (write && result.is_ok()).then(|| management::execute(Request::Instances, false, None));
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            ui.invoke_poll();
+            match result {
+                Ok(data) => {
+                    let reboot = data["restartRequired"] == true;
+                    ui.set_reboot(reboot);
+                    if reboot {
+                        let hint = if data["failed"] == true {
+                            "卸载未全部完成。已更改的系统组件需要重启，请先检查卸载结果。"
+                        } else {
+                            restart::PURGE
+                        };
+                        restart::show(&ui, hint, true);
+                        if data["restartReminderFailed"] == true {
+                            ui.set_restart_error(
+                                "无法保存提醒。请保存所有工作，在关闭程序前安排重启。".into(),
+                            );
+                        }
+                    }
+                    show(&ui, data, refresh);
+                }
+                Err(e) => {
+                    ui.set_confirmation("".into());
+                    ui.set_external_ack(false);
+                    report(&ui, &format!("{}  [{}]", e.message, e.reason), true)
+                }
+            }
+            end(&ui);
+            if review && !ui.get_problem() && !ui.get_snapshot().is_empty() {
+                ui.invoke_manage("purge".into());
+            }
+        });
+    });
+    Ok(())
+}
+pub(super) fn connect(ui: &Wizard, draft: software::Draft) {
+    ui.set_backup_root(wslctl_windows::backup_location().unwrap_or_default().into());
+    let weak = ui.as_weak();
+    ui.on_select_instance(move |name, on| {
+        if let Some(ui) = weak.upgrade()
+            && ui.get_page() == 10
+            && !ui.get_busy()
+        {
+            let rows = ui
+                .get_rows()
+                .iter()
+                .map(|mut row| {
+                    row.checked = on && row.allowed && row.name == name;
+                    row
+                })
+                .collect::<Vec<_>>();
+            ui.set_rows(ModelRc::from(rows.as_slice()));
+            selection(&ui);
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_selection_changed(move || {
+        if let Some(ui) = weak.upgrade() {
+            selection(&ui)
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_manage(move |op| {
+        if let Some(ui) = weak.upgrade()
+            && !ui.get_restart_modal()
+            && !ui.get_restarting()
+            && !ui.get_blocked()
+            && !ui.get_exporting()
+            && !ui.get_discard_modal()
+            && !ui.get_elevation_modal()
+            && !ui.get_busy()
+            && !ui.get_scanning()
+            && ui.get_page() != 1
+            && let Err(e) = action(&ui, &op, &draft)
+        {
+            if matches!(op.as_str(), "enter" | "deferred") {
+                ui.set_detail(e.message.into());
+            } else {
+                report(&ui, e.message, true)
+            }
+        }
+    })
+}

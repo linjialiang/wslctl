@@ -1,0 +1,77 @@
+import { Ui } from "labels.slint";
+import { En } from "../../../locales/en/gui.slint";
+import { Zh } from "../../../locales/zh-CN/gui.slint";
+import { LocalizedCombo } from "localized-combo.slint";
+import { LineEdit, CheckBox, Button, ScrollView } from "std-widgets.slint";
+component Heading inherits Text {
+    color: #14293d; font-size: 16px; font-weight: 700; vertical-alignment: center;
+}
+component Hint inherits Text {
+    color: #476176; font-size: 14px; wrap: word-wrap; vertical-alignment: center;
+}
+export component NetworkPanel inherits Rectangle {
+    in property <string> view;
+    in property <string> version;
+    in-out property <int> connection;
+    in-out property <string> endpoint;
+    in-out property <string> guest;
+    in-out property <string> distro;
+    in-out property <int> fnm;
+    in-out property <int> node;
+    in-out property <int> pnpm;
+    in property <bool> testing;
+    in property <bool> recommended;
+    in property <string> result;
+    in property <string> message;
+    callback action(string);
+    property <bool> about: view == "about";
+    property <bool> scores: view == "scores";
+    background: #ffffff; border-radius: 14px;
+    Heading { x: 28px; y: 22px; height: 38px; font-size: 23px; text: root.about ? Ui.about : root.scores ? Ui.scores : Ui.network-title; }
+    Button { x: 575px; y: 21px; width: 115px; height: 36px; text: Ui.close; clicked => { root.action("close"); } }
+    if root.about: Rectangle {
+        x: 28px; y: 95px; width: 662px; height: 405px; background: #f1f7f7; border-radius: 12px;
+        Image { x: 24px; y: 26px; width: 54px; height: 54px; source: @image-url("../assets/wslctl.svg"); }
+        Heading { x: 96px; y: 26px; height: 28px; font-size: 21px; text: Ui.product + "    v" + root.version; }
+        Hint { x: 96px; y: 54px; height: 26px; text: "Rust   ·   Windows x64   ·   Debian WSL 2"; }
+        Hint { x: 24px; y: 101px; width: 612px; height: 62px; text: Ui.about-info; }
+        Heading { x: 24px; y: 191px; height: 28px; text: Ui.credits; }
+        Hint { x: 24px; y: 223px; width: 612px; height: 155px; text: Ui.acknowledgments; }
+    }
+    if root.about: Hint { x: 30px; y: 526px; width: 653px; height: 52px; text: Ui.about-licenses; }
+    if root.view == "prefs": Rectangle {
+        x: 28px; y: 76px; width: 662px; height: 504px;
+        Hint { x: 0; y: 0; width: 660px; height: 43px; text: Ui.proxy-scope; }
+        Heading { x: 0; y: 63px; width: 100px; height: 36px; text: Ui.connection; }
+        LocalizedCombo { x: 103px; y: 62px; width: 182px; height: 38px; english: [En.system,En.direct,En.manual]; chinese: [Zh.system,Zh.direct,Zh.manual]; current-index <=> root.connection; }
+        LineEdit { x: 300px; y: 62px; width: 360px; height: 38px; enabled: root.connection == 2; text <=> root.endpoint; placeholder-text: "http://127.0.0.1:7890"; }
+        Heading { x: 0; y: 115px; width: 100px; height: 36px; text: Ui.wsl-proxy; }
+        LineEdit { x: 103px; y: 114px; width: 557px; height: 38px; enabled: root.connection != 1; text <=> root.guest; placeholder-text: Ui.proxy-hint; }
+        Hint { y: 164px; width: 660px; height: 47px; text: Ui.proxy-help; }
+        Rectangle { y: 235px; width: 662px; height: 135px; background: #eff6f8; border-radius: 10px;
+            for label[i] in ["fnm", "Node.js LTS", "pnpm"]: Heading { x: 14px + i * 216px; y: 10px; height: 26px; text: label; }
+            LocalizedCombo { x: 14px; y: 44px; width: 201px; height: 37px; english: [En.latest,En.bundled]; chinese: [Zh.latest,Zh.bundled]; current-index <=> root.fnm; }
+            LocalizedCombo { x: 230px; y: 44px; width: 201px; height: 37px; english: [En.official,En.npmmirror,En.tencent]; chinese: [Zh.official,Zh.npmmirror,Zh.tencent]; current-index <=> root.node; }
+            LocalizedCombo { x: 446px; y: 44px; width: 201px; height: 37px; english: [En.official,En.npmmirror,En.tencent]; chinese: [Zh.official,Zh.npmmirror,Zh.tencent]; current-index <=> root.pnpm; }
+            Hint { x: 14px; y: 90px; width: 634px; height: 34px; text: Ui.fnm-info; }
+        }
+        Hint { y: 379px; width: 657px; height: 54px; color: #95401b; text: root.message; }
+        Button { x: 0; y: 449px; width: 140px; height: 40px; text: Ui.reset; clicked => {root.action("reset");} }
+        Button { x: 152px; y: 449px; width: 198px; height: 40px; text: Ui.test-speed; clicked => {root.action("scores");} }
+        Button { x: 498px; y: 449px; width: 162px; height: 40px; primary: true; text: Ui.save; clicked => {root.action("save");} }
+    }
+    if root.scores: Rectangle {
+        x: 28px; y: 74px; width: 662px; height: 520px;
+        Hint { y: 0; width: 660px; height: 64px; text: Ui.scores-info; }
+        Button { x: 0; y: 79px; width: 150px; height: 38px; text: Ui.probe-windows; enabled: !root.testing; clicked => {root.action("windows");} }
+        LineEdit { x: 161px; y: 79px; width: 311px; height: 38px; text <=> root.distro; enabled: !root.testing; placeholder-text: Ui.managed-name; }
+        Button { x: 484px; y: 79px; width: 175px; height: 38px; text: Ui.probe-guest; enabled: !root.testing && root.distro != ""; clicked => {root.action("guest");} }
+        Rectangle { y: 139px; width: 660px; height: 294px; background: #edf6f6; border-radius: 12px;
+            ScrollView { x: 14px; y: 10px; width: 635px; height: 272px; viewport-height: max(272px, details.preferred-height); viewport-width: 607px;
+                details := Text { x: 0; y: 0; width: 605px; text: root.testing ? Ui.testing-mirrors : root.result; color: #154d46; font-size: 15px; wrap: word-wrap; }
+            }
+        }
+        Button { x: 0; y: 452px; width: 149px; height: 40px; text: Ui.back-settings; enabled: !root.testing; clicked => {root.action("back");} }
+        Button { x: 472px; y: 452px; width: 187px; height: 40px; text: Ui.use-recommendation; enabled: !root.testing && root.recommended; primary:true; clicked => {root.action("apply");} }
+    }
+}

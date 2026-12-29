@@ -1,0 +1,21 @@
+import { Ui } from "labels.slint";
+import { ComboBox } from "std-widgets.slint";
+
+// Slint resets a ComboBox to its first item when its model changes. Recreate
+// just the control on a language change and keep its index in the form.
+export component LocalizedCombo inherits Rectangle {
+    in property <[string]> english;
+    in property <[string]> chinese;
+    in property <bool> enabled: true;
+    in-out property <int> current-index;
+    if Ui.chinese: ComboBox {
+        width: parent.width; height: parent.height;
+        model: root.chinese; enabled: root.enabled;
+        current-index <=> root.current-index;
+    }
+    if !Ui.chinese: ComboBox {
+        width: parent.width; height: parent.height;
+        model: root.english; enabled: root.enabled;
+        current-index <=> root.current-index;
+    }
+}

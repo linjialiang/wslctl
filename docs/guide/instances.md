@@ -1,0 +1,37 @@
+# Manage instances
+
+Use the instance list to match the full name, folder, management status and current state. A name can be reused by Windows after removal. wslctl also checks the registration ID, version, account and location before changing an instance.
+
+| Status | Available workflow |
+| --- | --- |
+| Managed | Review the installation record, check the guest and add software |
+| External | Manage as a separate distribution, with extra confirmation for removal |
+| Restored | Keep the new registration separate from its source |
+| Linked | Back up the original disk. Individual removal is blocked, bulk removal skips it and platform purge is blocked |
+| Protected or unknown | Investigate ownership before attempting changes |
+
+WSL DevKit 3.0.0-alpha.26 has a separate state directory. Continue its pending tasks and manage its keys with that program. Ordinary DevKit distributions appear as external. Preserve DevKit's original disk protection records so wslctl can recognize previously linked disks. If identity or protection is uncertain, stop and verify the original disk.
+
+## Stop or start at sign-in
+
+~~~powershell
+.\wslctl-cli.exe instances --json
+.\wslctl-cli.exe stop --distro Debian-work --dry-run
+.\wslctl-cli.exe autostart --distro Debian-work --enable --dry-run
+.\wslctl-cli.exe autostart --distro Debian-work --disable --dry-run
+~~~
+
+Save all work before replacing `--dry-run` with `--yes`. Stopping terminates the selected instance's processes. Sign-in startup checks identity and uses `/bin/sleep infinity` to keep a compatible distribution alive after login. Finish first-run setup first. Disabling startup affects future sessions. Windows policy may delay it. Separate system services still need their own configuration.
+
+## Reconnect a disk after reinstalling Windows
+
+1. Back up the disk separately, retain encryption keys and verify access to the drive. Make sure another account or VM has not mounted it.
+2. Scan its parent folder. The scan checks the folder itself and its immediate subfolders for `ext4.vhdx`. Select one trusted, offline WSL 2 ext4 disk and choose an unused name.
+3. Check the full path and registration name in the preview. In-place registration uses the original file. Protect it from external `wsl --unregister` commands, which can delete it.
+
+~~~powershell
+.\wslctl-cli.exe scan-disks --root D:\WSL --json
+.\wslctl-cli.exe link --distro Debian-linked --path D:\WSL\Debian-work\ext4.vhdx --dry-run
+~~~
+
+After approval, verify registration with `wsl -l -v`. Check the default user, services, keys and mounts before resuming work. If the result is uncertain, keep the disk and inspect the registration before any retry. For an exported TAR, use [restore](backup.md).

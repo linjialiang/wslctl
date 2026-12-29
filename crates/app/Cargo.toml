@@ -1,0 +1,37 @@
+[package]
+name = "wslctl-app"
+default-run = "wslctl"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints.rust]
+# Slint generates scoped unsafe allowances in its item tables.
+unsafe_code = "deny"
+
+[dependencies]
+zeroize = "1"
+getrandom = "0.4"
+wslctl-windows.workspace = true
+wslctl-storage.workspace = true
+serde_json.workspace = true
+wslctl-catalog.workspace = true
+wslctl-engine.workspace = true
+clap.workspace = true
+
+[[bin]]
+name = "wslctl-cli"
+path = "src/cli.rs"
+
+[[bin]]
+name = "wslctl"
+path = "src/main.rs"
+
+[target.'cfg(all(windows,target_arch="x86_64"))'.dependencies]
+slint = {version="=1.13.1",default-features=false,features=["std","compat-1-2","backend-winit","renderer-software","raw-window-handle-06"]}
+raw-window-handle = "0.6"
+
+[target.'cfg(target_os="linux")'.dev-dependencies]
+slint = {version="=1.13.1", default-features=false, features=["std","compat-1-2","renderer-software"]}
+i-slint-core = {version="=1.13.1", features=["software-renderer-systemfonts"]}

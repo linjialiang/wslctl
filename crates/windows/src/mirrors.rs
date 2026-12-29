@@ -1,0 +1,698 @@
+//! Read-only comparison of the same target files over the selected network.
+use crate::{Failure, Result, preferences::Settings};
+#[cfg(any(windows, test))]
+use serde_json::Value;
+#[cfg(test)]
+use serde_json::json;
+#[cfg(any(windows, test))]
+use wslctl_engine::MIRRORS;
+use wslctl_engine::Sources;
+
+pub const UNAVAILABLE: Failure = Failure::new(
+    "network",
+    "network.sample",
+    "网络测试失败，请检查代理、DNS、证书或镜像同步情况",
+);
+pub const LABELS: [&str; 3] = ["官方", "npmmirror", "腾讯云"];
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Score {
+    pub source: &'static str,
+    pub label: &'static str,
+    pub checks: u8,
+    pub required: u8,
+    pub bytes_per_second: u64,
+    pub note: &'static str,
+}
+impl Score {
+    pub fn ready(&self) -> bool {
+        self.checks == self.required && self.bytes_per_second > 0
+    }
+}
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Comparison {
+    pub route: &'static str,
+    pub node_version: String,
+    pub pnpm_version: String,
+    pub node_baseline: bool,
+    pub pnpm_baseline: bool,
+    pub node: Vec<Score>,
+    pub pnpm: Vec<Score>,
+    pub github: bool,
+    pub github_file: bool,
+}
+impl Comparison {
+    pub fn recommendation(&self) -> Sources {
+        let best = |scores: &[Score]| {
+            scores
+                .iter()
+                .find(|s| s.ready())
+                .map(|s| s.source.to_owned())
+        };
+        Sources {
+            fnm: None,
+            node: best(&self.node),
+            pnpm: best(&self.pnpm),
+        }
+    }
+    pub fn summary(&self) -> String {
+        let mut out = format!(
+            "{}    GitHub API {}   发布文件 {}\n",
+            self.route,
+            if self.github { "可达" } else { "未证实" },
+            if self.github_file && !self.github {
+                "仅证实随包版"
+            } else if self.github_file {
+                "可达"
+            } else {
+                "未证实"
+            }
+        );
+        for (label, v, base, scores) in [
+            (
+                "Node.js",
+                &self.node_version,
+                self.node_baseline,
+                &self.node,
+            ),
+            ("pnpm", &self.pnpm_version, self.pnpm_baseline, &self.pnpm),
+        ] {
+            out.push_str(&format!(
+                "\n{label} {v}  {}\n",
+                if base {
+                    "随包基线，未确认最新"
+                } else {
+                    "官方版本"
+                }
+            ));
+            for (n, s) in scores.iter().enumerate() {
+                let rate = if !s.ready() {
+                    "—".into()
+                } else if s.bytes_per_second >= 1048576 {
+                    format!("{:.2} MiB/s", s.bytes_per_second as f64 / 1048576.)
+                } else {
+                    format!("{:.1} KiB/s", s.bytes_per_second as f64 / 1024.)
+                };
+                out.push_str(&format!(
+                    "{}   {}/{}   {}   {}{}\n",
+                    s.label,
+                    s.checks,
+                    s.required,
+                    rate,
+                    s.note,
+                    if n == 0 && s.ready() {
+                        " · 推荐"
+                    } else {
+                        ""
+                    }
+                ));
+            }
+        }
+        out
+    }
+}
+pub fn compare(settings: &Settings, distro: Option<&str>) -> Result<Comparison> {
+    settings.validate()?;
+    #[cfg(not(windows))]
+    {
+        let _ = distro;
+        Err(Failure::new(
+            "host",
+            "windows.unsupported",
+            "镜像检测仅适用于 Windows x64",
+        ))
+    }
+    #[cfg(windows)]
+    {
+        let endpoint = settings.endpoint(distro.is_some())?;
+        let task = distro.map(crate::host::probe_target).transpose()?;
+        run(
+            if task.is_some() {
+                "Debian 实测"
+            } else {
+                "Windows 预检"
+            },
+            &|url, archive| {
+                if let Some(t) = task.as_ref() {
+                    crate::host::probe_file(t, endpoint.as_deref(), url, archive)
+                } else {
+                    wslctl_download::https::sample(endpoint.as_deref(), url, archive).ok()
+                }
+            },
+        )
+    }
+}
+#[cfg(any(windows, test))]
+type Read<'a> = dyn Fn(&str, bool) -> Option<Vec<u8>> + Sync + 'a;
+#[cfg(any(windows, test))]
+fn run(route: &'static str, get: &Read<'_>) -> Result<Comparison> {
+    let c = wslctl_catalog::Catalog::embedded().map_err(|_| UNAVAILABLE)?;
+    let f = c
+        .base
+        .items
+        .iter()
+        .find(|v| v.id == "fnm")
+        .ok_or(UNAVAILABLE)?;
+    let read = |url: &str| serde_json::from_slice::<Value>(&metadata(get, url)?).ok();
+    let candidate = read("https://nodejs.org/dist/index.json").and_then(|j| {
+        j.as_array()?
+            .iter()
+            .filter(|v| linux_lts(v))
+            .filter_map(|v| stable(v["version"].as_str()?.strip_prefix('v')?))
+            .max()
+    });
+    let live = candidate.and_then(|v| {
+        let sha = node_hash(get, "https://nodejs.org/dist", &v)?;
+        Some((v.to_string(), sha))
+    });
+    let node_baseline = live.is_none();
+    let (node_version, node_sha) = live.unwrap_or_else(|| {
+        (
+            f.versions["node"].clone(),
+            f.sha256.get("node").cloned().unwrap_or_default(),
+        )
+    });
+    let live = pnpm_release(&read, &node_version);
+    let pnpm_baseline = live.is_none();
+    let (pnpm_version, app, platform) = live.unwrap_or_else(|| {
+        (
+            f.versions["pnpm"].clone(),
+            f.integrity.get("pnpm").cloned().unwrap_or_default(),
+            f.integrity.get("pnpm-linux-x64").cloned(),
+        )
+    });
+    let evaluate = |i: usize| {
+        let key = MIRRORS[i];
+        let roots = Sources {
+            fnm: None,
+            node: Some(key.into()),
+            pnpm: Some(key.into()),
+        };
+        let mut node = Score {
+            source: key,
+            label: LABELS[i],
+            checks: 0,
+            required: 3,
+            bytes_per_second: 0,
+            note: "版本缺失或超时",
+        };
+        let mut pnpm = Score {
+            required: if platform.is_some() { 4 } else { 2 },
+            ..node.clone()
+        };
+        let root = roots.node_url();
+        if read(&format!("{root}/index.json")).and_then(|j| {
+            Some(
+                j.as_array()?
+                    .iter()
+                    .any(|r| r["version"] == format!("v{node_version}") && linux_lts(r)),
+            )
+        }) == Some(true)
+        {
+            node.checks += 1;
+            node.note = "校验清单不匹配或不可用";
+            if node_hash(get, root, &node_version).as_ref() == Some(&node_sha) {
+                node.checks += 1;
+                measure(
+                    get,
+                    &mut node,
+                    &format!("{root}/v{node_version}/node-v{node_version}-linux-x64.tar.gz"),
+                );
+            }
+        }
+        let root = roots.pnpm_url();
+        for (name, file, hash) in [
+            ("pnpm", "pnpm", Some(&app)),
+            (
+                "@pnpm%2fexe.linux-x64",
+                "@pnpm/exe.linux-x64",
+                platform.as_ref(),
+            ),
+        ] {
+            let Some(hash) = hash else { continue };
+            let native = file != "pnpm";
+            let Some(p) = read(&format!("{root}/{name}/{pnpm_version}")) else {
+                pnpm.note = if native {
+                    "缺少 Linux x64 平台包或超时"
+                } else {
+                    "缺少目标包或超时"
+                };
+                break;
+            };
+            if !package_matches(
+                &p,
+                file,
+                &pnpm_version,
+                &node_version,
+                platform.is_some(),
+                i == 0,
+            ) || integrity(&p).as_ref() != Some(hash)
+            {
+                pnpm.note = "版本或校验信息不符";
+                break;
+            }
+            pnpm.checks += 1;
+            let leaf = file.rsplit('/').next().unwrap_or(file);
+            let file_url = format!("{root}/{file}/-/{leaf}-{pnpm_version}.tgz");
+            if !measure(get, &mut pnpm, &file_url) {
+                if native {
+                    pnpm.note = "Linux x64 平台文件不可读";
+                }
+                break;
+            }
+        }
+        (node, pnpm)
+    };
+    let (mut node, mut pnpm): (Vec<_>, Vec<_>) = std::thread::scope(|scope| {
+        let jobs: Vec<_> = (0..3).map(|i| scope.spawn(move || evaluate(i))).collect();
+        jobs.into_iter().filter_map(|h| h.join().ok()).unzip()
+    });
+    rank(&mut node);
+    rank(&mut pnpm);
+    let github_asset = read("https://api.github.com/repos/Schniz/fnm/releases/latest")
+        .and_then(|v| fnm_release(&v));
+    let github = github_asset.is_some();
+    let file = github_asset.unwrap_or_else(|| {
+        format!(
+            "https://github.com/Schniz/fnm/releases/download/v{}/fnm-linux.zip",
+            f.versions["fnm"]
+        )
+    });
+    let github_file =
+        get(&file, true).is_some_and(|d| d.len() >= 1024 && d.starts_with(b"PK\x03\x04"));
+    Ok(Comparison {
+        node,
+        pnpm,
+        route,
+        node_version,
+        pnpm_version,
+        node_baseline,
+        pnpm_baseline,
+        github,
+        github_file,
+    })
+}
+#[cfg(any(windows, test))]
+fn metadata(get: &Read<'_>, url: &str) -> Option<Vec<u8>> {
+    get(url, false).filter(|bytes| !bytes.is_empty() && bytes.len() <= 4 << 20)
+}
+#[cfg(any(windows, test))]
+fn stable(s: &str) -> Option<semver::Version> {
+    semver::Version::parse(s).ok().filter(|v| {
+        v.pre.is_empty() && v.build.is_empty() && v.major > 0 && s.len() <= 32 && v.to_string() == s
+    })
+}
+#[cfg(any(windows, test))]
+fn linux_lts(v: &Value) -> bool {
+    v["lts"].as_str().is_some_and(|s| !s.is_empty())
+        && v["files"]
+            .as_array()
+            .is_some_and(|files| files.iter().any(|f| f == "linux-x64"))
+}
+
+#[cfg(any(windows, test))]
+fn fnm_release(v: &Value) -> Option<String> {
+    if v["draft"] != false || v["prerelease"] != false {
+        return None;
+    }
+    let version = stable(v["tag_name"].as_str()?.strip_prefix('v')?)?;
+    let expected =
+        format!("https://github.com/Schniz/fnm/releases/download/v{version}/fnm-linux.zip");
+    let mut matching = v["assets"]
+        .as_array()?
+        .iter()
+        .filter(|a| a["name"] == "fnm-linux.zip");
+    let asset = matching.next()?;
+    let hash = asset["digest"].as_str()?.strip_prefix("sha256:")?;
+    (matching.next().is_none()
+        && asset["browser_download_url"] == expected
+        && hash.len() == 64
+        && hash.bytes().all(|b| b.is_ascii_hexdigit())
+        && (1..=67_108_864).contains(&asset["size"].as_u64()?))
+    .then_some(expected)
+}
+
+#[cfg(any(windows, test))]
+fn compatible(v: &Value, node: &str) -> bool {
+    let Some(node) = stable(node) else {
+        return false;
+    };
+    v["engines"]["node"].as_str().is_some_and(|s| {
+        s.split("||").any(|rule| {
+            semver::VersionReq::parse(&rule.split_ascii_whitespace().collect::<Vec<_>>().join(", "))
+                .is_ok_and(|req| req.matches(&node))
+        })
+    })
+}
+
+#[cfg(any(windows, test))]
+fn package_matches(
+    doc: &Value,
+    file: &str,
+    version: &str,
+    node: &str,
+    platform: bool,
+    official: bool,
+) -> bool {
+    let leaf = file.rsplit('/').next().unwrap_or(file);
+    if doc["name"] != file
+        || doc["version"] != version
+        || doc["dependencies"]
+            .as_object()
+            .is_some_and(|d| !d.is_empty())
+        || (official
+            && doc["dist"]["tarball"]
+                != format!("https://registry.npmjs.org/{file}/-/{leaf}-{version}.tgz"))
+    {
+        return false;
+    }
+    if file == "pnpm" {
+        compatible(doc, node)
+            && (!platform || doc["optionalDependencies"]["@pnpm/exe.linux-x64"] == version)
+    } else {
+        doc["os"] == serde_json::json!(["linux"])
+            && doc["cpu"] == serde_json::json!(["x64"])
+            && doc["libc"] == serde_json::json!(["glibc"])
+    }
+}
+
+// Follow the same stable-tag and platform rules as the guest downloader.
+#[cfg(any(windows, test))]
+fn pnpm_release(
+    read: &impl Fn(&str) -> Option<Value>,
+    node: &str,
+) -> Option<(String, String, Option<String>)> {
+    let mut package = read("https://registry.npmjs.org/pnpm/latest")?;
+    let current = stable(package["version"].as_str()?)?;
+    if !compatible(&package, node) {
+        let tags = read("https://registry.npmjs.org/-/package/pnpm/dist-tags")?;
+        let mut candidates: Vec<_> = tags
+            .as_object()?
+            .iter()
+            .filter_map(|(key, val)| {
+                let ver = stable(val.as_str()?)?;
+                (ver < current && ver.major >= 8 && key == &format!("latest-{}", ver.major))
+                    .then_some(ver)
+            })
+            .collect();
+        candidates.sort_unstable();
+        for candidate in candidates.into_iter().rev().take(8) {
+            let older = read(&format!("https://registry.npmjs.org/pnpm/{candidate}"))?;
+            if older["version"] != candidate.to_string() {
+                return None;
+            }
+            if compatible(&older, node) {
+                package = older;
+                break;
+            }
+        }
+    }
+    let version = package["version"].as_str()?;
+    let native = stable(version)?.major >= 12;
+    if !package_matches(&package, "pnpm", version, node, native, true) {
+        return None;
+    }
+    let app = integrity(&package)?;
+    let platform = if native {
+        let doc = read(&format!(
+            "https://registry.npmjs.org/@pnpm%2fexe.linux-x64/{version}"
+        ))?;
+        if !package_matches(&doc, "@pnpm/exe.linux-x64", version, node, true, true) {
+            return None;
+        }
+        Some(integrity(&doc)?)
+    } else {
+        None
+    };
+    Some((version.to_owned(), app, platform))
+}
+
+#[cfg(any(windows, test))]
+fn integrity(v: &Value) -> Option<String> {
+    use base64::Engine;
+    let h = v["dist"]["integrity"].as_str()?;
+    (base64::engine::general_purpose::STANDARD
+        .decode(h.strip_prefix("sha512-")?)
+        .ok()?
+        .len()
+        == 64)
+        .then(|| h.to_owned())
+}
+#[cfg(any(windows, test))]
+fn node_hash(get: &Read<'_>, root: &str, ver: &impl std::fmt::Display) -> Option<String> {
+    let bytes = metadata(get, &format!("{root}/v{ver}/SHASUMS256.txt"))?;
+    let mut matches = std::str::from_utf8(&bytes).ok()?.lines().filter_map(|l| {
+        let mut parts = l.split_ascii_whitespace();
+        let hash = parts.next()?;
+        let path = parts.next()?;
+        (path == format!("node-v{ver}-linux-x64.tar.gz")
+            && parts.next().is_none()
+            && hash.len() == 64
+            && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| hash.to_ascii_lowercase())
+    });
+    let value = matches.next()?;
+    matches.next().is_none().then_some(value)
+}
+#[cfg(any(windows, test))]
+fn measure(get: &Read<'_>, score: &mut Score, url: &str) -> bool {
+    let now = std::time::Instant::now();
+    score.note = "无法读取目标文件";
+    let Some(sample) = get(url, true).filter(|s| {
+        (1024..=524288).contains(&s.len()) && s.starts_with(&[0x1f, 0x8b, 0x08]) && s[3] & 0xe0 == 0
+    }) else {
+        return false;
+    };
+    let speed = (sample.len() as f64 / now.elapsed().as_secs_f64().max(0.001)) as u64;
+    score.checks += 1;
+    score.bytes_per_second = if score.bytes_per_second == 0 {
+        speed
+    } else {
+        speed.min(score.bytes_per_second)
+    };
+    score.note = "目标资源可读";
+    true
+}
+#[cfg(any(windows, test))]
+fn rank(scores: &mut [Score]) {
+    use std::cmp::Reverse;
+    scores.sort_by_key(|s| {
+        Reverse((
+            s.ready(),
+            s.checks,
+            s.bytes_per_second,
+            s.source == "official",
+        ))
+    });
+    // Prefer the official source when its measured rate is within five
+    // percent of the fastest complete sample. Keep ordering deterministic.
+    if let Some(best) = scores.first().filter(|s| s.ready())
+        && let Some(pos) = scores.iter().position(|s| {
+            s.ready()
+                && s.source == "official"
+                && u128::from(s.bytes_per_second) * 100 >= u128::from(best.bytes_per_second) * 95
+        })
+    {
+        scores[..=pos].rotate_right(1);
+        if pos > 0 {
+            scores[0].note = "速度接近，优先官方";
+        }
+    }
+}
+#[test]
+fn offline_and_invalid_responses_never_win() {
+    let r = run("fixture", &|_, _| Some(b"<html>login".to_vec())).unwrap();
+    assert!(r.node_baseline && r.pnpm_baseline);
+    assert!(r.recommendation().is_empty());
+    assert!(stable("1.2.3-rc.4").is_none());
+    assert!(integrity(&json!({"dist":{"integrity":"wrong"}})).is_none());
+}
+#[test]
+fn complete_artifacts_outrank_incomplete_fast_mirrors() {
+    let mut r = run("fixture", &|_, _| None).unwrap();
+    r.node[2].checks = 3;
+    r.node[2].bytes_per_second = 1000;
+    r.node[1].bytes_per_second = 999999;
+    rank(&mut r.node);
+    assert_eq!(r.recommendation().node.as_deref(), Some("tencent"));
+}
+
+#[cfg(test)]
+mod fixtures {
+    use super::*;
+    use base64::{Engine, engine::general_purpose::STANDARD};
+
+    fn metadata(file: &str, ver: &str) -> Value {
+        let leaf = file.rsplit('/').next().unwrap();
+        let hash = STANDARD.encode([if file == "pnpm" { 7 } else { 19 }; 64]);
+        json!({
+            "name":file,"version":ver,"os":["linux"],"cpu":["x64"],"libc":["glibc"],
+            "optionalDependencies":{"@pnpm/exe.linux-x64":ver},
+            "engines":{"node":">=18"},
+            "dist":{"tarball":format!("https://registry.npmjs.org/{file}/-/{leaf}-{ver}.tgz"),"integrity":format!("sha512-{hash}")}
+        })
+    }
+    fn fixture(url: &str, archive: bool) -> Option<Vec<u8>> {
+        if archive {
+            if url == "https://github.com/Schniz/fnm/releases/download/v1.40.0/fnm-linux.zip" {
+                let mut zip = vec![0; 1024];
+                zip[..4].copy_from_slice(b"PK\x03\x04");
+                return Some(zip);
+            }
+            if !url.ends_with(".tgz") && !url.ends_with("-linux-x64.tar.gz") {
+                return None;
+            }
+            let mut sample = vec![0; 4096];
+            sample[..3].copy_from_slice(&[31, 139, 8]);
+            return Some(sample);
+        }
+        let doc = if url.ends_with("/index.json") {
+            json!([
+                {"version":"v28.0.0","lts":false,"files":["linux-x64"]},
+                {"version":"v27.1.0","lts":"","files":["linux-x64"]},
+                {"version":"v26.1.0","lts":"LTS","files":["linux-x64"]}])
+        } else if url.ends_with("/v26.1.0/SHASUMS256.txt") {
+            return Some(
+                format!("{}  node-v26.1.0-linux-x64.tar.gz\n", "a".repeat(64)).into_bytes(),
+            );
+        } else if url.ends_with("/pnpm/latest") || url.ends_with("/pnpm/12.0.2") {
+            metadata("pnpm", "12.0.2")
+        } else if url.ends_with("/@pnpm%2fexe.linux-x64/12.0.2") {
+            metadata("@pnpm/exe.linux-x64", "12.0.2")
+        } else if url.ends_with("/releases/latest") {
+            json!({"tag_name":"v1.40.0","draft":false,"prerelease":false,"assets":[{
+                "name":"fnm-linux.zip","size":2048,"digest":format!("sha256:{}","a".repeat(64)),
+                "browser_download_url":"https://github.com/Schniz/fnm/releases/download/v1.40.0/fnm-linux.zip"}]})
+        } else {
+            return None;
+        };
+        serde_json::to_vec(&doc).ok()
+    }
+
+    #[test]
+    fn complete_samples_rank_by_rate_with_official_tie_preference() {
+        let mut r = run("fixture", &fixture).unwrap();
+        assert!(r.github && r.github_file);
+        assert!(!r.node_baseline && !r.pnpm_baseline);
+        assert_eq!(r.node_version, "26.1.0");
+        assert_eq!(r.pnpm_version, "12.0.2");
+        assert_eq!((r.node.len(), r.pnpm.len()), (3, 3));
+        assert!(r.node.iter().chain(&r.pnpm).all(Score::ready));
+        for s in &mut r.node {
+            s.bytes_per_second = match s.source {
+                "official" => 950,
+                "tencent" => 1000,
+                _ => 400,
+            };
+        }
+        for s in &mut r.pnpm {
+            s.bytes_per_second = match s.source {
+                "official" => 949,
+                "tencent" => 1000,
+                _ => 400,
+            };
+        }
+        rank(&mut r.node);
+        rank(&mut r.pnpm);
+        assert_eq!(r.recommendation().node.as_deref(), Some("official"));
+        assert_eq!(r.recommendation().pnpm.as_deref(), Some("tencent"));
+    }
+
+    #[test]
+    fn invalid_release_cannot_redirect_the_probe_or_claim_the_latest_archive() {
+        let r = run("fixture", &|url, archive| {
+            if url.ends_with("/releases/latest") {
+                let mut release: Value = serde_json::from_slice(&fixture(url, archive)?).ok()?;
+                release["assets"][0]["browser_download_url"] =
+                    json!("https://example.invalid/file");
+                return serde_json::to_vec(&release).ok();
+            }
+            assert!(!url.contains("example.invalid"));
+            if url.ends_with("/fnm-linux.zip") {
+                return fixture(
+                    "https://github.com/Schniz/fnm/releases/download/v1.40.0/fnm-linux.zip",
+                    archive,
+                );
+            }
+            fixture(url, archive)
+        })
+        .unwrap();
+        assert!(!r.github && r.github_file);
+        assert!(r.summary().contains("仅证实随包版"));
+    }
+
+    #[test]
+    fn missing_native_metadata_invalid_payload_and_wrong_architecture_do_not_win() {
+        let r = run("fixture", &|url, archive| {
+            if url.contains("@pnpm") {
+                if url.starts_with("https://registry.npmmirror.com/") {
+                    return None;
+                }
+                if url.starts_with("https://mirrors.tencent.com/") {
+                    let mut bad = metadata("@pnpm/exe.linux-x64", "12.0.2");
+                    bad["cpu"] = json!(["arm64"]);
+                    return serde_json::to_vec(&bad).ok();
+                }
+                if archive {
+                    return Some(b"<html>Error</html>".repeat(100));
+                }
+            }
+            fixture(url, archive)
+        })
+        .unwrap();
+        assert_eq!(r.pnpm.len(), 3);
+        assert!(r.recommendation().pnpm.is_none());
+        assert!(r.pnpm.iter().all(|s| s.required == 4 && !s.ready()));
+        assert_eq!(r.pnpm[0].checks, 3);
+        assert_eq!(r.pnpm[1].checks, 2);
+        assert!(r.recommendation().node.is_some());
+    }
+
+    #[test]
+    fn no_partial_download_or_duplicate_node_digest_counts_as_a_valid_sample() {
+        let r = run("fixture", &|url, archive| {
+            let mut data = fixture(url, archive)?;
+            if url.ends_with("/SHASUMS256.txt") && url.contains("npmmirror.com") {
+                data.extend_from_within(..)
+            }
+            if url.ends_with("tar.gz") {
+                data.truncate(512);
+            }
+            Some(data)
+        })
+        .unwrap();
+        assert!(r.recommendation().node.is_none());
+        assert_eq!(
+            r.node
+                .iter()
+                .find(|s| s.source == "npmmirror")
+                .unwrap()
+                .checks,
+            1
+        );
+    }
+
+    #[test]
+    fn incompatible_latest_pnpm_uses_latest_compatible_stable_tag() {
+        let r = pnpm_release(
+            &|url| {
+                if url.ends_with("/pnpm/latest") {
+                    let mut pkg = metadata("pnpm", "12.0.2");
+                    pkg["engines"]["node"] = json!(">=28");
+                    Some(pkg)
+                } else if url.ends_with("/dist-tags") {
+                    Some(json!({"next-12":"12.0.1","latest-11":"11.24.0","latest-10":"10.3.1"}))
+                } else if url.ends_with("/pnpm/11.24.0") {
+                    Some(metadata("pnpm", "11.24.0"))
+                } else {
+                    None
+                }
+            },
+            "26.1.0",
+        )
+        .unwrap();
+        assert_eq!(r.0, "11.24.0");
+        assert!(r.2.is_none());
+    }
+}

@@ -1,0 +1,27 @@
+# Network and mirrors
+
+## Distinguish host and guest traffic
+
+Network settings belong to the current Windows account and apply to wslctl. System mode checks `HTTPS_PROXY`, `ALL_PROXY`, `HTTP_PROXY` and the Windows static proxy in order. Direct mode skips proxies. Manual mode accepts an unauthenticated `http://host:port` address. Leave credentials out of all URLs. A separate WSL address can be set if the Windows proxy is unreachable from the guest. Under NAT, guest loopback typically refers to Linux itself.
+
+~~~powershell
+.\wslctl-cli.exe network show --json
+.\wslctl-cli.exe doctor --network --json
+.\wslctl-cli.exe network test --json
+.\wslctl-cli.exe network test --distro Debian-work --json
+~~~
+
+The last command starts a managed instance. A Windows probe alone cannot verify Linux connectivity. Review each status, including `unverified`, and confirm that version metadata, archives and digests are all available before choosing by speed. Apply the recommendation explicitly. Native WSL commands, Microsoft Store and APT use their own network settings.
+
+## Choose a source
+
+| Resource | Setting |
+| --- | --- |
+| Tool proxy | `network set --mode system`, `direct` or `manual` with `--address` and optional `--wsl-address`. Review and add `--yes` to save |
+| Debian | `--apt-source ustc` or `official`. New environments default to USTC. Adding software keeps existing sources by default |
+| fnm | `--fnm-source github` or `builtin` |
+| Node.js and pnpm | `--node-source` and `--pnpm-source` independently support `official`, `npmmirror` or `tencent` |
+
+APT checks the signed release, codename and candidate packages using isolated indexes. It saves the affected files under `/var/lib/wslctl/apt-backups/` before activating `/etc/apt/sources.list.d/wslctl.sources`. Unexpected third-party changes block replacement. Treat backups as private. A source rollback restores configuration only.
+
+fnm and Oh My Zsh include fallback resources. A stalled fnm download can switch to the bundled copy when offered. Offline Node.js, pnpm and APT additions require complete, verified archives. A recorded baseline alone cannot supply the files. For download failures see [recovery](recovery.md).
