@@ -24,7 +24,7 @@ const note = [
 const version = JSON.parse(readFileSync("catalog/base.json")).items
   .find((item) => item.id === "fnm").versions.fnm;
 const docs = [
-  "README.md", "README-CN.md", "AGENTS.md", "AGENTS-CN.md", "CHANGELOG.md",
+  "LICENSE.txt", "README.md", "README-CN.md", "AGENTS.md", "AGENTS-CN.md", "CHANGELOG.md",
   ...readdirSync("docs", { recursive: true })
     .filter((item) => !item.startsWith(".") && item.endsWith(".md"))
     .sort().map((item) => join("docs", item)),

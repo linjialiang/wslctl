@@ -41,3 +41,7 @@ wslctl starts a separate product line from WSL DevKit 3.0.0-alpha.26. Existing D
 [Contributing](AGENTS.md) · [Publishing](docs/ci/release.md) · [Changelog](CHANGELOG.md)
 
 Developed by 地上马. Thanks to 乐乐 for model access, 龙港市 OPC 社区 for facilities and servers, and the users who tested deployments and shared reports.
+
+## License
+
+wslctl is available under the [MIT License](LICENSE.txt). Third-party components retain their own licenses.

@@ -41,3 +41,7 @@ wsl 管家从 WSL DevKit 3.0.0-alpha.26 独立开发。已有 DevKit 实例继�
 [参与开发](AGENTS-CN.md) · [版本发布](docs/zh/ci/release.md) · [变更记录](CHANGELOG.md)
 
 本项目由地上马开发。感谢乐乐提供大模型调用额度，龙港市 OPC 社区提供服务器和办公场所，以及每一位参与测试和反馈的用户。
+
+## 开源协议
+
+wsl 管家采用 [MIT 许可证](LICENSE.txt)。第三方组件沿用各自的许可证。
