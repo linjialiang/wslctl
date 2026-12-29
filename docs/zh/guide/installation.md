@@ -8,11 +8,11 @@
 
 1. 打开 GitHub、Gitee 或 CNB 上 wslctl 仓库的**发行版（Releases）**页面，选择目标版本。带 `alpha` 等预发布标识的版本用于测试。
 2. 在同一平台、同一版本下载 `wslctl-<版本>-windows-x64.zip` 和 `SHA256SUMS`。选择构建附件，平台自动生成的源码压缩包只含源码。
-3. 在 Windows 终端核对 ZIP 的完整摘要。以 0.1.0 为例，先执行下方第一条命令。通过后解压到个人可控的固定目录，在该目录运行后两条命令，逐项按文件名对照摘要。
+3. 在 Windows 终端核对 ZIP 的完整摘要。以 0.1.0-rc.1 为例，先执行下方第一条命令。通过后解压到个人可控的固定目录，在该目录运行后两条命令，逐项按文件名对照摘要。
 4. 来源无法确认或摘要不匹配时停止。首版未签名，验收请使用获授权且可恢复的独立测试机。
 
 ~~~powershell
-certutil -hashfile wslctl-0.1.0-windows-x64.zip SHA256
+certutil -hashfile wslctl-0.1.0-rc.1-windows-x64.zip SHA256
 certutil -hashfile wslctl.exe SHA256
 certutil -hashfile wslctl-cli.exe SHA256
 ~~~

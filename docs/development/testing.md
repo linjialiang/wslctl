@@ -21,7 +21,7 @@ pnpm docs:build
 
 - Exercise English and Chinese messages, help, malformed arguments, nested commands, JSON shape and exit codes. Test language changes on the current page, during progress and in confirmation dialogs.
 - With temporary data, test identity mismatch, conflicting directory, task ownership, concurrent writes, interrupted commits, malformed metadata and tampered backups. Include prior disk markers and copied DevKit records.
-- Build from a fresh checkout. Validate both embedded helpers, executable subsystems and ZIP. Test tag mismatch, denied upload, duplicate release and interrupted retry without sending real credentials. Check [CI results](../ci/index.md) separately per host.
+- Build from a fresh checkout. Validate both embedded helpers, executable subsystems and ZIP. Use mock credentials to test a main push, PR isolation, build failure, tag creation and conflicts, denied uploads, duplicate releases and interrupted retries. Check [CI results](../ci/index.md) separately per host.
 
 ## Independent Windows checklist
 

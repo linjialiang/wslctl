@@ -6,12 +6,12 @@
 
 ## 下载与校验
 
-在 GitHub、Gitee 或 CNB 的 wslctl 仓库中打开**发行版（Releases）**，选择已发布版本，从同一发行版下载 `wslctl-<版本>-windows-x64.zip` 和 `SHA256SUMS`。建议使用完整 ZIP。用命令行设置登录自启时，两个程序需放在同一目录。局域网 Gitea 仅托管源码。
+在 GitHub、Gitee 或 CNB 的 wslctl 仓库中打开**发行版（Releases）**，试用候选版时，请在预发布列表中查找对应标签（如 `v0.1.0-rc.1`）。从同一发行版下载 `wslctl-<版本>-windows-x64.zip` 和 `SHA256SUMS`。建议使用完整 ZIP。用命令行设置登录自启时，两个程序需放在同一目录。局域网 Gitea 仅托管源码。
 
-以 0.1.0 为例，在下载目录运行第一条命令，确认 ZIP 的摘要与清单一致后再解压。进入解压目录运行后两条，逐一核对程序摘要。任何摘要不匹配时请停止。初版程序未签名。
+以 0.1.0-rc.1 为例，在下载目录运行第一条命令，确认 ZIP 的摘要与清单一致后再解压。进入解压目录运行后两条，逐一核对程序摘要。任何摘要不匹配时请停止。初版程序未签名。
 
 ~~~powershell
-certutil -hashfile wslctl-0.1.0-windows-x64.zip SHA256
+certutil -hashfile wslctl-0.1.0-rc.1-windows-x64.zip SHA256
 certutil -hashfile wslctl.exe SHA256
 certutil -hashfile wslctl-cli.exe SHA256
 ~~~

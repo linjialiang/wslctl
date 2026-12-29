@@ -4,11 +4,11 @@ import { chmodSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, r
 import { join, resolve } from "node:path";
 import { executables, hash, metadata, readBundle, sums, verifyExe } from "./files.mjs";
 
-if (process.argv.length > 3 || (process.argv[2] && process.argv[2] !== "--local")) {
-  throw new Error("Usage: node scripts/ci/package/bundle.mjs [--local]");
+if (process.argv.length !== 3 || !["--local", "github", "gitee", "cnb"].includes(process.argv[2])) {
+  throw new Error("Usage: node scripts/ci/package/bundle.mjs --local|github|gitee|cnb");
 }
 const local = process.argv[2] === "--local";
-const info = metadata(local);
+const info = metadata(process.argv[2]);
 const target = process.env.CARGO_TARGET_DIR || "target";
 const agent = readFileSync(join(target, "x86_64-unknown-linux-musl/release/wslctl-agent"));
 if (agent.toString("hex", 0, 6) !== "7f454c460201" || agent.readUInt16LE(18) !== 62) {

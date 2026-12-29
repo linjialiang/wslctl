@@ -12,8 +12,8 @@ A runner is the machine that executes a workflow. A workflow selects the events,
 ## Prepare the repositories
 
 1. On the internal Gitea repository, select `main` as its default branch. In repository settings, open the repository features or units section, clear **Actions** and save. Check this before the first push. Gitea can discover `.github/workflows`. The GitHub jobs also check the hosting URL. [Gitea workflow configuration](https://docs.gitea.com/administration/config-cheat-sheet/)
-2. Have the operator of the publishing computer configure the three public repositories independently. Set `main` as their default branch and restrict `v*` tag creation to release maintainers.
-3. Send the reviewed source to each site. Complete the provider setup linked above and test a branch run. Each provider validates `main` updates and pull requests targeting `main`.
-4. Send the same reviewed commit and [version tag](release.md) to each destination from the publishing computer. Only the receiving site runs its release workflow.
+2. Set `main` as the default branch on each public host and protect it. Require review of workflow changes. Let only the release identity and authorized maintainers create `v*` tags. Prevent tag updates and deletions.
+3. Follow the provider guides above before the first push. When migrating, remove any old tag triggers in the pipeline editor. Pull requests targeting `main` only validate the build.
+4. Send the same approved `main` commit to all three hosts. Each host runs its own [release workflow](release.md). A push to Gitea alone does not update the public copies.
 
 Each provider checks its own package. Take the ZIP and checksums from the same site. See [build environment](build-environment.md) and [troubleshooting](troubleshooting.md).

@@ -6,12 +6,12 @@ Manage Windows Subsystem for Linux from a Windows x64 wizard or the command line
 
 ## Download and verify
 
-Open **Releases** in the wslctl repository on GitHub, Gitee or CNB. Select a published version and take `wslctl-<version>-windows-x64.zip` and `SHA256SUMS` from the same release. The ZIP includes both programs, which must stay together for the CLI to configure sign-in startup. The local Gitea repository stores source only.
+Open **Releases** in the wslctl repository on GitHub, Gitee or CNB. For a release candidate, look for the prerelease tag (for example, `v0.1.0-rc.1`). Download `wslctl-<version>-windows-x64.zip` and `SHA256SUMS` from the same release. The ZIP includes both programs, which must stay together for the CLI to configure sign-in startup. The local Gitea repository stores source only.
 
-For version 0.1.0, run these commands from the download folder. Compare the first hash with the ZIP entry before extraction, then run the other two from the extracted folder and compare both executable hashes. Stop on a mismatch. The initial build is unsigned.
+For version 0.1.0-rc.1, run these commands from the download folder. Compare the first hash with the ZIP entry before extraction, then run the other two from the extracted folder and compare both executable hashes. Stop on a mismatch. The initial build is unsigned.
 
 ~~~powershell
-certutil -hashfile wslctl-0.1.0-windows-x64.zip SHA256
+certutil -hashfile wslctl-0.1.0-rc.1-windows-x64.zip SHA256
 certutil -hashfile wslctl.exe SHA256
 certutil -hashfile wslctl-cli.exe SHA256
 ~~~

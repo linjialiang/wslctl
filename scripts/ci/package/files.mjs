@@ -14,20 +14,30 @@ export function versionOf(manifest) {
   return version;
 }
 
-export function metadata(local) {
+// Gitee Go reports the target branch and target commit even for a pull request.
+export function mainPush(platform, env = process.env) {
+  let commit;
+  if (platform === "github" && env.GITHUB_SERVER_URL === "https://github.com"
+      && env.GITHUB_EVENT_NAME === "push" && env.GITHUB_REF === "refs/heads/main") {
+    commit = env.GITHUB_SHA;
+  } else if (platform === "gitee" && ["main", "refs/heads/main"].includes(env.GITEE_BRANCH)
+      && !env.GITEE_PULL_ID && !env.GITEE_SOURCE_BRANCH && !env.GITEE_TAG) {
+    commit = env.GITEE_COMMIT;
+  } else if (platform === "cnb" && env.CNB_EVENT === "push" && env.CNB_BRANCH === "main") {
+    commit = env.CNB_COMMIT;
+  }
+  if (!/^[0-9a-f]{40}$/.test(commit)) throw new Error("Expected a main push with a full commit SHA");
+  return commit;
+}
+
+export function metadata(platform) {
   const version = versionOf(readFileSync("Cargo.toml", "utf8"));
   const tag = `v${version}`;
   const archive = `wslctl-${version}-windows-x64.zip`;
-  if (local) return { tag, archive, commit: "local working tree" };
-  const event = process.env.WSLCTL_COMMIT;
-  if (process.env.WSLCTL_TAG !== tag || !/^[a-f0-9]{40}$/.test(event)) {
-    throw new Error("Tag or source commit missing or inconsistent with Cargo");
-  }
-  // A tag push can carry the annotated tag object or its peeled commit.
-  const resolve = (ref) => execFileSync("git", ["rev-parse", "--verify", `${ref}^{commit}`],
-    { encoding: "utf8" }).trim();
-  const commit = resolve("HEAD");
-  if (resolve(event) !== commit) throw new Error("Tag and checkout commit differ");
+  if (platform === "--local") return { tag, archive, commit: "local working tree" };
+  const commit = mainPush(platform);
+  const head = execFileSync("git", ["rev-parse", "--verify", "HEAD"], { encoding: "utf8" }).trim();
+  if (commit !== head) throw new Error("Push and checkout commit differ");
   execFileSync("git", ["diff", "--quiet", "HEAD", "--"]);
   return { tag, archive, commit };
 }

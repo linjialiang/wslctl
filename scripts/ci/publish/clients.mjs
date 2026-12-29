@@ -8,18 +8,41 @@ function repoPath(name) {
   return name;
 }
 
+function commitSha(value) {
+  const sha = typeof value === "string" ? value : value?.sha;
+  if (!/^[a-f0-9]{40}$/.test(sha)) throw new Error("Invalid remote commit");
+  return sha;
+}
+
 function github({ GITHUB_REPOSITORY, GH_TOKEN, GITHUB_SERVER_URL }) {
   if (!GH_TOKEN || GITHUB_SERVER_URL !== "https://github.com") {
     throw new Error("Expected GitHub.com Actions and release token");
   }
   const repo = repoPath(GITHUB_REPOSITORY);
+  const call = api(`https://api.github.com/repos/${repo}`, `Bearer ${GH_TOKEN}`);
   function gh(...args) {
-    return execFileSync("gh", args, { maxBuffer: 128 << 20,
+    return execFileSync("gh", args, { maxBuffer: 128 << 20, stdio: "pipe",
       env: { PATH: process.env.PATH, HOME: process.env.HOME, GH_TOKEN, GH_REPO: repo } });
   }
   return {
-    verifyTag(tag, commit) {
-      return gh("api", `repos/${repo}/commits/${tag}`, "--jq", ".sha").toString().trim() === commit;
+    releasesUrl: `https://github.com/${repo}/releases`,
+    async mainCommit() {
+      return commitSha((await call("branches/main")).commit);
+    },
+    async tagCommit(tag) {
+      // /commits/<name> can also resolve branches. Require the exact tag ref.
+      const ref = await call(`git/ref/tags/${tag}`, { allowMissing: true });
+      if (ref === undefined) return undefined;
+      if (ref.ref !== `refs/tags/${tag}`) throw new Error("Unexpected GitHub ref");
+      let target = ref.object;
+      for (let depth = 0; target.type === "tag" && depth < 5; depth++) {
+        target = (await call(`git/tags/${commitSha(target)}`)).object;
+      }
+      if (target.type !== "commit") throw new Error("Expected a commit tag");
+      return commitSha(target);
+    },
+    createTag(tag, commit) {
+      return call("git/refs", { method: "POST", body: { ref: `refs/tags/${tag}`, sha: commit } });
     },
     async find(tag) {
       // Draft releases are visible to the author using the list API.
@@ -46,7 +69,7 @@ function github({ GITHUB_REPOSITORY, GH_TOKEN, GITHUB_SERVER_URL }) {
 async function request(url, options = {}, allowMissing = false) {
   const response = await fetch(url, { ...options, redirect: "manual", signal: AbortSignal.timeout(180000) });
   if (response.ok || (allowMissing && response.status === 404)) return response;
-  throw new Error(`Release API returned HTTP ${response.status}`);
+  throw Object.assign(new Error(`Release API returned HTTP ${response.status}`), { status: response.status });
 }
 
 function https(url) {
@@ -87,18 +110,28 @@ function api(base, authorization) {
   };
 }
 
-function gitee({ WSLCTL_GITEE_REPO, WSLCTL_GITEE_TOKEN }) {
+function gitee({ WSLCTL_GITEE_REPO, WSLCTL_GITEE_TOKEN, GITEE_REPO }) {
   if (!WSLCTL_GITEE_TOKEN) throw new Error("Missing Gitee Go private variable");
-  const call = api(`https://gitee.com/api/v5/repos/${repoPath(WSLCTL_GITEE_REPO)}`,
-    `Bearer ${WSLCTL_GITEE_TOKEN}`);
+  const repo = repoPath(WSLCTL_GITEE_REPO);
+  if (repo.split("/").length !== 2 || ![repo, repo.split("/")[1]].includes(GITEE_REPO)) {
+    throw new Error("Unexpected Gitee Go repository");
+  }
+  const call = api(`https://gitee.com/api/v5/repos/${repo}`, `Bearer ${WSLCTL_GITEE_TOKEN}`);
   return {
-    async verifyTag(tag, commit) {
+    releasesUrl: `https://gitee.com/${repo}/releases`,
+    async mainCommit() {
+      return commitSha((await call("branches/main")).commit);
+    },
+    async tagCommit(tag) {
       for (let page = 1; ; page++) {
         const tags = await call(`tags?sort=updated&direction=desc&per_page=100&page=${page}`);
         const match = tags.find((item) => item.name === tag);
-        if (match) return match.commit.sha === commit;
-        if (tags.length < 100) return false;
+        if (match) return commitSha(match.commit);
+        if (tags.length < 100) return undefined;
       }
+    },
+    createTag(tag, commit) {
+      return call("tags", { method: "POST", body: new URLSearchParams({ tag_name: tag, refs: commit }) });
     },
     async find(tag) {
       const entry = await call(`releases/tags/${tag}`, { allowMissing: true });
@@ -122,11 +155,21 @@ function gitee({ WSLCTL_GITEE_REPO, WSLCTL_GITEE_TOKEN }) {
 
 function cnb({ CNB_REPO_SLUG, CNB_TOKEN }) {
   if (!CNB_TOKEN) throw new Error("Missing CNB job token");
-  const call = api(`https://api.cnb.cool/${repoPath(CNB_REPO_SLUG)}/-`, `Bearer ${CNB_TOKEN}`);
+  const repo = repoPath(CNB_REPO_SLUG);
+  const call = api(`https://api.cnb.cool/${repo}/-`, `Bearer ${CNB_TOKEN}`);
   return {
-    async verifyTag(tag, commit) {
-      const ref = await call(`git/tags/${tag}`);
-      return ref.commit?.sha === commit || (ref.target_type === "commit" && ref.target === commit);
+    releasesUrl: `https://cnb.cool/${repo}/-/releases`,
+    async mainCommit() {
+      return commitSha((await call("git/branches/main")).commit);
+    },
+    async tagCommit(tag) {
+      const ref = await call(`git/tags/${tag}`, { allowMissing: true });
+      if (ref === undefined) return undefined;
+      if (ref.name !== tag) throw new Error("Unexpected CNB tag");
+      return commitSha(ref.target_type === "commit" ? ref.target : ref.commit);
+    },
+    createTag(tag, commit) {
+      return call("git/tags", { method: "POST", body: { name: tag, target: commit } });
     },
     find(tag) {
       return call(`releases/tags/${tag}`, { allowMissing: true });

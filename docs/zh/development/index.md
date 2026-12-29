@@ -20,7 +20,7 @@ bash scripts/ci/build/windows.sh
 node scripts/ci/package/bundle.mjs --local
 ~~~
 
-构建脚本先编译面向 musl 的 `wslctl-agent`，核验静态 ELF 并将 `WSLCTL_AGENT` 设为该文件路径，再构建 Windows GNU 图形程序和命令行程序。产物位于 `target/x86_64-pc-windows-gnu/release/` 或指定的 Cargo 目标目录。生成的包用于本地测试，正式发行通过[标签工作流](../ci/release.md)完成。
+构建脚本先编译面向 musl 的 `wslctl-agent`，核验静态 ELF 并将 `WSLCTL_AGENT` 设为该文件路径，再构建 Windows GNU 图形程序和命令行程序。产物位于 `target/x86_64-pc-windows-gnu/release/` 或指定的 Cargo 目标目录。生成的包用于本地测试，各站通过 [main 分支流水线](../ci/release.md)发布新版本。
 
 ## 维护手册
 

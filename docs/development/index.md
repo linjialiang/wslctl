@@ -20,7 +20,7 @@ bash scripts/ci/build/windows.sh
 node scripts/ci/package/bundle.mjs --local
 ~~~
 
-The build script compiles `wslctl-agent` for musl, verifies the static ELF and sets `WSLCTL_AGENT` to that file before building the GUI and CLI for Windows GNU. See `target/x86_64-pc-windows-gnu/release/` or the selected Cargo target directory. The bundle is a local test artifact. Only [tag workflows](../ci/release.md) publish releases.
+The build script compiles `wslctl-agent` for musl, verifies the static ELF and sets `WSLCTL_AGENT` to that file before building the GUI and CLI for Windows GNU. See `target/x86_64-pc-windows-gnu/release/` or the selected Cargo target directory. The bundle is a local test artifact. The [main branch workflows](../ci/release.md) publish new versions.
 
 ## Work on the handbook
 

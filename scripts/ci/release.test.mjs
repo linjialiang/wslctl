@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import childProcess from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 import { test } from "node:test";
-import { executables, verifyExe, versionOf } from "./package/files.mjs";
+import { executables, mainPush, sums, verifyExe, versionOf } from "./package/files.mjs";
 import { client } from "./publish/clients.mjs";
 import { publish } from "./publish/release.mjs";
 
@@ -35,13 +35,52 @@ test("release PE verification checks subsystem, architecture and embedded binary
 });
 
 const info = { tag: "v0.1.0-beta.2", commit: "b".repeat(40) };
-const files = new Map([...executables, "app.zip", "SHA256SUMS"]
+const later = { ...info, commit: "c".repeat(40) };
+const files = new Map([...executables, "app.zip"]
   .map((name) => [name, Buffer.from(name)]));
+files.set("SHA256SUMS", Buffer.from(sums(files)));
+
+test("only main push events supply release commits, even if a PR targets main", () => {
+  const github = { GITHUB_SHA: info.commit, GITHUB_SERVER_URL: "https://github.com",
+    GITHUB_REF: "refs/heads/main", GITHUB_EVENT_NAME: "push" };
+  const gitee = { GITEE_BRANCH: "main", GITEE_COMMIT: info.commit };
+  const cnb = { CNB_EVENT: "push", CNB_BRANCH: "main", CNB_COMMIT: info.commit };
+  for (const [platform, env, invalid] of [
+    ["github", github, [{ GITHUB_EVENT_NAME: "pull_request" }, { GITHUB_EVENT_NAME: "workflow_dispatch" },
+      { GITHUB_SERVER_URL: "https://gitea.example.org" }, { GITHUB_REF: "refs/tags/v0.1.0" }]],
+    ["gitee", gitee, [{ GITEE_BRANCH: "feature/test" }, { GITEE_PULL_ID: "23" },
+      { GITEE_SOURCE_BRANCH: "main" }, { GITEE_TAG: info.tag }]],
+    ["cnb", cnb, [{ CNB_EVENT: "pull_request" }, { CNB_EVENT: "tag_push" },
+      { CNB_BRANCH: "other" }, { CNB_COMMIT: "1234" }]],
+  ]) {
+    assert.equal(mainPush(platform, env), info.commit);
+    for (const override of invalid) assert.throws(() => mainPush(platform, { ...env, ...override }));
+  }
+  assert.throws(() => client("gitee", { WSLCTL_GITEE_REPO: "a/repo",
+    GITEE_REPO: "another/repo", WSLCTL_GITEE_TOKEN: "fixture" }));
+});
 
 test("GitHub publishes a verified draft once and never overwrites attachments", async (t) => {
   const remote = client("github", { GH_TOKEN: "fixture", GITHUB_REPOSITORY: "org/repo",
     GITHUB_SERVER_URL: "https://github.com" });
   const releases = [];
+  let ref;
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(url.host, "api.github.com");
+    assert.equal(options.headers.Authorization, "Bearer fixture");
+    const base = "/repos/org/repo";
+    if (url.pathname === `${base}/branches/main`) return Response.json({ commit: { sha: info.commit } });
+    if (url.pathname === `${base}/git/ref/tags/${info.tag}`) {
+      return ref ? Response.json(ref) : new Response(null, { status: 404 });
+    }
+    assert.equal(url.pathname, `${base}/git/refs`);
+    assert.equal(options.method, "POST");
+    assert.equal(ref, undefined);
+    const body = JSON.parse(options.body);
+    assert.deepEqual(body, { ref: `refs/tags/${info.tag}`, sha: info.commit });
+    ref = { ref: body.ref, object: { type: "commit", sha: body.sha } };
+    return Response.json(ref, { status: 201 });
+  });
   const commands = t.mock.method(childProcess, "execFileSync", (program, args, options) => {
     assert.equal(program, "gh");
     assert.equal(options.env.GH_REPO, "org/repo");
@@ -53,6 +92,7 @@ test("GitHub publishes a verified draft once and never overwrites attachments", 
     const [release] = releases;
     switch (args[1]) {
       case "create":
+        assert.equal(ref.object.sha, info.commit);
         assert(args.includes("--verify-tag") && args.includes("--draft") && args.includes("--prerelease"));
         releases.push({ id: 1, tag_name: info.tag, draft: true, prerelease: true,
           body: args[args.indexOf("--notes") + 1], assets: [] });
@@ -74,8 +114,9 @@ test("GitHub publishes a verified draft once and never overwrites attachments", 
   });
   syncBuiltinESMExports();
   try {
-    await publish(remote, info, files);
-    await publish(remote, info, files);
+    assert.equal(await publish(remote, info, files), "published");
+    assert.equal(await publish(remote, info, files), "skipped");
+    assert.equal(await publish(remote, later, files), "skipped");
     assert.equal(releases.length, 1);
     assert.equal(releases[0].draft, false);
     assert.equal(releases[0].assets.length, files.size);
@@ -89,7 +130,7 @@ test("partial publication retries missing files only and detects conflicts befor
   const uploaded = [];
   let release;
   const remote = {
-    verifyTag: () => true,
+    tagCommit: () => info.commit,
     find: () => release,
     create(fields) {
       assert.equal(fields.prerelease, true);
@@ -107,22 +148,26 @@ test("partial publication retries missing files only and detects conflicts befor
   assert.deepEqual(uploaded, [...files.keys()]);
   await publish(remote, info, files);
   assert.equal(uploaded.length, files.size);
+  release.assets.shift();
+  await assert.rejects(publish(remote, later, files), /Remote tag mismatch/);
   const rebuilt = new Map(files).set("SHA256SUMS", Buffer.from("another build"));
   await assert.rejects(publish(remote, info, rebuilt), /checksum manifest/);
-  release.assets.shift();
   release.assets[0].bytes = Buffer.from("different");
   await assert.rejects(publish(remote, info, files), /conflicting/);
   assert.equal(uploaded.length, files.size);
-  remote.verifyTag = () => false;
-  await assert.rejects(publish(remote, info, files), /Remote tag mismatch/);
+  release.assets[0].bytes = files.get(release.assets[0].name);
+  await publish(remote, info, files);
+  assert.deepEqual(uploaded.slice(files.size), [executables[0]]);
+  remote.tagCommit = () => undefined;
+  await assert.rejects(publish(remote, info, files), /Unexpected release identity/);
 });
 
 for (const platform of ["gitee", "cnb"]) {
   test(`${platform} verifies the upstream tag, uploads and re-downloads the exact bytes`, async (t) => {
-    const env = { WSLCTL_GITEE_REPO: "owner/project", WSLCTL_GITEE_TOKEN: "fixture",
+    const env = { GITEE_REPO: "project", WSLCTL_GITEE_REPO: "owner/project", WSLCTL_GITEE_TOKEN: "fixture",
       CNB_REPO_SLUG: "org/repo", CNB_TOKEN: "fixture" };
     const remote = client(platform, env);
-    let release;
+    let release, tag;
     const assets = [];
     const bytes = new Map();
     t.mock.method(globalThis, "fetch", async (input, options) => {
@@ -137,14 +182,30 @@ for (const platform of ["gitee", "cnb"]) {
         return new Response(bytes.get(path.slice(1)));
       }
       assert.equal(options.headers.Authorization, "Bearer fixture");
-      const tag = { name: info.tag, commit: { sha: info.commit } };
-      if (path.endsWith("/tags")) return Response.json([tag]);
-      if (path.includes("/git/tags/")) return Response.json(tag);
+      if (path.endsWith("/branches/main")) return Response.json({ commit: { sha: info.commit } });
+      if (path.endsWith("/tags")) {
+        if (options.method === "GET") return Response.json(tag ? [tag] : []);
+        assert.equal(options.method, "POST");
+        assert.equal(tag, undefined);
+        if (platform === "gitee") {
+          assert.deepEqual(Object.fromEntries(options.body), { tag_name: info.tag, refs: info.commit });
+          tag = { name: info.tag, commit: { sha: info.commit } };
+        } else {
+          assert.deepEqual(JSON.parse(options.body), { name: info.tag, target: info.commit });
+          tag = { name: info.tag, target_type: "commit", target: info.commit };
+        }
+        return Response.json(tag, { status: 201 });
+      }
+      if (path.includes("/git/tags/")) return tag ? Response.json(tag) : new Response(null, { status: 404 });
       if (path.includes("/releases/tags/")) {
-        return release ? Response.json({ ...release, assets }) : new Response(null, { status: 404 });
+        if (release) return Response.json({ ...release, assets });
+        return platform === "gitee" ? Response.json(null) : new Response(null, { status: 404 });
       }
       if (path.endsWith("/releases")) {
+        assert.equal(tag.name, info.tag);
+        assert.equal(release, undefined);
         const body = platform === "gitee" ? Object.fromEntries(options.body) : JSON.parse(options.body);
+        assert.equal(body.target_commitish, info.commit);
         release = { ...body, id: 7, prerelease: String(body.prerelease) === "true" };
         return Response.json(release);
       }
@@ -176,9 +237,120 @@ for (const platform of ["gitee", "cnb"]) {
       }
       throw new Error(`Unexpected endpoint ${path}`);
     });
-    await publish(remote, info, files);
+    assert.equal(await publish(remote, info, files), "published");
     assert.deepEqual(bytes, files);
-    await publish(remote, info, files);
+    assert.equal(await publish(remote, later, files), "skipped");
     assert.equal(assets.length, files.size);
   });
 }
+
+test("stale builds, denied writes, competing commits and missing tag readback cannot create a release", async () => {
+  let tagWrites = 0;
+  const remote = {
+    tagCommit: () => undefined,
+    find: () => undefined,
+    mainCommit: () => later.commit,
+    createTag() { tagWrites++; throw Object.assign(new Error("HTTP 403"), { status: 403 }); },
+    create: () => assert.fail("unexpected release"),
+  };
+  await assert.rejects(publish(remote, info, files), /Remote main has moved/);
+  assert.equal(tagWrites, 0);
+  remote.mainCommit = () => info.commit;
+  await assert.rejects(publish(remote, info, files), /HTTP 403/);
+  assert.equal(tagWrites, 1);
+  remote.createTag = () => {};
+  await assert.rejects(publish(remote, info, files), /mismatch after creation/);
+  remote.createTag = () => {
+    remote.tagCommit = () => later.commit;
+    throw Object.assign(new Error("concurrent creation"), { status: 409 });
+  };
+  await assert.rejects(publish(remote, info, files), /mismatch after creation/);
+  await assert.rejects(publish(remote, info, files), /Remote tag mismatch/);
+});
+
+test("concurrent creation of the same tag can finish its stable release, never a moved tag", async () => {
+  const stable = { ...info, tag: "v0.1.0" };
+  let release, published = false;
+  const remote = {
+    tagCommit: () => undefined,
+    find: () => release,
+    mainCommit: () => info.commit,
+    createTag() {
+      remote.tagCommit = () => info.commit;
+      throw Object.assign(new Error("ref already exists"), { status: 422 });
+    },
+    create(fields) {
+      assert.equal(fields.prerelease, false);
+      release = { ...fields, id: 1, draft: true, assets: [] };
+      return release;
+    },
+    upload(_release, name, bytes) {
+      release.assets.push({ name, bytes });
+      if (name === "SHA256SUMS") remote.tagCommit = () => later.commit;
+    },
+    download: (_release, asset) => asset.bytes,
+    finish() { published = true; release.draft = false; },
+  };
+  await assert.rejects(publish(remote, stable, files), /Tag changed during upload/);
+  assert.equal(published, false);
+  remote.tagCommit = () => info.commit;
+  assert.equal(await publish(remote, stable, files), "published");
+  assert.equal(published, true);
+  assert.equal(release.assets.length, files.size);
+  const original = release.assets[0].bytes;
+  release.assets[0].bytes = Buffer.from("broken executable");
+  await assert.rejects(publish(remote, { ...stable, commit: later.commit }, files), /checksum manifest/);
+  release.assets[0].bytes = original;
+  release.assets.at(-1).bytes = Buffer.from("bad checksums");
+  await assert.rejects(publish(remote, stable, files), /checksum manifest/);
+});
+
+test("a denied upload stops immediately and leaves the original tag available for recovery", async () => {
+  let release;
+  const attempts = [];
+  const remote = {
+    tagCommit: () => info.commit,
+    find: () => release,
+    create(fields) {
+      release = { ...fields, id: 1, assets: [] };
+      return release;
+    },
+    upload(_release, name) {
+      attempts.push(name);
+      throw Object.assign(new Error("HTTP 403"), { status: 403 });
+    },
+  };
+  await assert.rejects(publish(remote, info, files), /HTTP 403/);
+  assert.deepEqual(attempts, [executables[0]]);
+  await assert.rejects(publish(remote, later, files), /Remote tag mismatch/);
+  assert.equal(release.assets.length, 0);
+});
+
+test("GitHub peels annotated tags and never treats permission errors as a missing ref", async (t) => {
+  const remote = client("github", { GH_TOKEN: "fixture", GITHUB_REPOSITORY: "org/repo",
+    GITHUB_SERVER_URL: "https://github.com" });
+  const ref = `refs/tags/${info.tag}`;
+  let denied = false;
+  t.mock.method(globalThis, "fetch", (url, options) => {
+    assert.equal(options.method, "GET");
+    if (denied) return new Response(null, { status: 403 });
+    if (url.pathname.endsWith(`/git/ref/tags/${info.tag}`)) {
+      return Response.json({ ref, object: { type: "tag", sha: later.commit } });
+    }
+    assert(url.pathname.endsWith(`/git/tags/${later.commit}`));
+    return Response.json({ object: { type: "commit", sha: info.commit } });
+  });
+  assert.equal(await remote.tagCommit(info.tag), info.commit);
+  denied = true;
+  await assert.rejects(publish(remote, info, files), /HTTP 403/);
+});
+
+test("Gitee checks all tag pages before treating a version as new", async (t) => {
+  const remote = client("gitee", { GITEE_REPO: "a/b", WSLCTL_GITEE_REPO: "a/b", WSLCTL_GITEE_TOKEN: "fixture" });
+  t.mock.method(globalThis, "fetch", (url, options) => {
+    assert.equal(options.method, "GET");
+    return Response.json(url.searchParams.get("page") === "1"
+      ? Array(100).fill({ name: "other" }) : [{ name: info.tag, commit: info.commit }]);
+  });
+  assert.equal(await remote.tagCommit(info.tag), info.commit);
+});
