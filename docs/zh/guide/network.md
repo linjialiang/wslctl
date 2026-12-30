@@ -1,5 +1,13 @@
 # 网络与镜像
 
+## 在向导中配置下载
+
+1. 在左侧栏「开发与网络」下选择**代理设置**，在右侧选择连接方式和下载源。
+2. 需要比较镜像时，可在 Windows 上预检，或填写受管 Debian 实例名，启动实例并在 Linux 中实测。采用推荐或恢复默认只会更新当前表单。
+3. 保存后设置生效并返回原页面。取消或从侧栏切换到其他页面会放弃未保存的修改。
+
+软件下载失败时，也可从错误提示中进入代理设置。保存或取消后会返回原提示，由你选择重试或暂停安装。
+
 ## 区分宿主与实例网络
 
 网络设置按当前 Windows 账号保存，作用于 wsl 管家。系统模式依次读取 `HTTPS_PROXY`、`ALL_PROXY`、`HTTP_PROXY` 和 Windows 静态代理。直连模式跳过代理。手动模式可填写无认证的 `http://主机:端口`。请勿在网址中填写凭据。若实例无法访问 Windows 代理，可另设 WSL 地址。NAT 模式下，来宾中的回环地址通常指向 Linux 自身。
@@ -37,7 +45,7 @@ fnm 和 Oh My Zsh 提供内置备用资源。fnm 下载停滞后，可按提示�
 | `daocloud` | `https://docker.m.daocloud.io` |
 | `1ms` | `https://docker.1ms.run` |
 
-在网络设置或 `network set` 中选择以后新装 Docker 时的默认来源。命令会同时设置代理模式，请先核对现有代理。下例使用系统代理。针对单个实例，选择 Docker 并给 `install` 或 `configure` 加上 `--docker-source`。要恢复官方源，请选择 `official`。
+在**代理设置**中或通过 `network set` 选择新装 Docker 时的默认来源。命令会同时设置代理模式，请先核对现有代理。下例使用系统代理。针对单个实例，选择 Docker 并给 `install` 或 `configure` 加上 `--docker-source`。要恢复官方源，请选择 `official`。
 
 ~~~powershell
 .\wslctl-cli.exe network show --json

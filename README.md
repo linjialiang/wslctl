@@ -20,8 +20,8 @@ certutil -hashfile wslctl-cli.exe SHA256
 
 Use Windows 10/11 x64 (build 19041 or later) with hardware virtualization, Internet access and at least 4 GiB free for the target. Save your work before changing Windows features. Feature activation and platform updates can require an administrator and a reboot.
 
-1. Open `wslctl.exe`. Select **English** or **简体中文**. The wizard remembers your selection for your Windows account.
-2. Inspect the host. Prepare the WSL platform if required, then select a distribution, an unused name and a local folder.
+1. Open `wslctl.exe`. Choose **English** or **简体中文** from the language menu in the upper right. The wizard remembers your choice for your Windows account.
+2. Select **System check** in the sidebar. Prepare the WSL platform if required, then select a distribution, an unused name and a local folder.
 3. For managed Debian, review the Linux account, package source and selected tools before confirming. Keep the program in place through any restart.
 
 When installing Git, the daily account defaults to saving HTTPS credentials in **plaintext**. Clear that option to opt out. You can also [host Gitea](docs/guide/software.md) in a local Docker container. Select it explicitly to enable the server. [Docker Hub downloads](docs/guide/network.md) use the official source by default, with DaoCloud and 1ms available per instance.
@@ -42,7 +42,7 @@ wslctl starts a separate product line from WSL DevKit 3.0.0-alpha.26. Existing D
 
 [Contributing](AGENTS.md) · [Publishing](docs/ci/release.md) · [Changelog](CHANGELOG.md)
 
-Developed by 地上马. Thanks to 乐乐 for model access, 龙港市 OPC 社区 for facilities and servers, and the users who tested deployments and shared reports.
+Developed by madnesslin. Thanks to 乐乐 for donating AI model usage credits, 龙港市产业OPC创客社区 for providing servers and office space, and everyone who tested wslctl and shared feedback.
 
 ## License
 

@@ -1,0 +1,82 @@
+import { Ui } from "labels.slint";
+import { Theme } from "theme.slint";
+
+export component LanguageMenu inherits Rectangle {
+    in property <bool> chinese;
+    callback selected(bool);
+    private property <[string]> names: ["English", "简体中文"];
+    private property <int> highlighted;
+    accessible-role: button;
+    accessible-label: Ui.language + " · " + root.names[root.chinese ? 1 : 0];
+    accessible-action-default => { root.open-menu(); }
+    forward-focus: trigger;
+    background: touch.has-hover ? #e7f4f0 : Theme.card;
+    border-width: 1px;
+    border-radius: Theme.radius;
+    border-color: trigger.has-focus ? Theme.focus : #d3dfe7;
+    Image { x: 12px; width: 18px; height: 18px; source: @image-url("../assets/ui/globe.svg"); }
+    Text {
+        x: 39px; width: parent.width - 70px; text: root.names[root.chinese ? 1 : 0];
+        font-size: 14px; font-weight: 600; color: Theme.ink; vertical-alignment: center;
+    }
+    Image { x: parent.width - 26px; width: 14px; height: 14px; source: @image-url("../assets/ui/chevron.svg"); }
+    function open-menu() {
+        root.highlighted = root.chinese ? 1 : 0;
+        menu.show();
+    }
+    function choose(index: int) {
+        menu.close();
+        if root.chinese != (index == 1) { root.selected(index == 1); }
+    }
+    trigger := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " || event.text == Key.DownArrow {
+                root.open-menu();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.open-menu(); } }
+    menu := PopupWindow {
+        x: 0; y: root.height + 4px;
+        width: root.width; height: 88px;
+        close-policy: close-on-click-outside;
+        forward-focus: choices;
+        choices := FocusScope {
+            key-pressed(event) => {
+                if event.text == Key.Escape || event.text == Key.Tab || event.text == Key.Backtab {
+                    menu.close();
+                    return accept;
+                }
+                if event.text == Key.UpArrow || event.text == Key.DownArrow {
+                    root.highlighted = 1 - root.highlighted;
+                    return accept;
+                }
+                if event.text == Key.Return || event.text == " " {
+                    root.choose(root.highlighted);
+                    return accept;
+                }
+                return reject;
+            }
+            Rectangle {
+                background: Theme.card; border-color: #bdcdd8; border-radius: 9px; border-width: 1px;
+                for name[index] in root.names: Rectangle {
+                    x: 5px; width: parent.width - 10px; height: 38px; y: 5px + index * 40px;
+                    border-radius: 6px;
+                    property <bool> active: root.chinese == (index == 1);
+                    background: option.has-hover || root.highlighted == index ? #e5f4ef : transparent;
+                    accessible-role: button; accessible-label: name;
+                    accessible-action-default => { root.choose(index); }
+                    if active: Image { x: 9px; width: 16px; height: 16px; source: @image-url("../assets/ui/tick.svg"); }
+                    Text {
+                        x: 34px; width: parent.width - 39px; text: name; font-size: 14px;
+                        color: active ? Theme.accent : Theme.ink; font-weight: active ? 600 : 400;
+                        vertical-alignment: center;
+                    }
+                    option := TouchArea { mouse-cursor: pointer; clicked => { root.choose(index); } }
+                }
+            }
+        }
+    }
+}

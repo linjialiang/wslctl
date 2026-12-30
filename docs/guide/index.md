@@ -1,6 +1,6 @@
 # Getting started
 
-Use a regular Windows account to [verify and open the application](installation.md). The wizard starts in English. Select **简体中文** in the language selector to change the current page and remember that choice. The CLI defaults to English independently. Use `--lang zh-CN` for one command.
+Use a regular Windows account to [verify and open the application](installation.md). The wizard starts in English. Open the language menu in the upper right and select **简体中文** to switch languages. The wizard keeps the current form and task and remembers your choice. The CLI defaults to English independently. Use `--lang zh-CN` for one command.
 
 ## Inspect before changing anything
 
@@ -21,4 +21,6 @@ A successful diagnostic means the report was collected. Check `prerequisitesMet`
 - After reinstalling Windows, [link an existing VHDX](instances.md) or [restore an archive](backup.md). Preserve the source first.
 - For an interrupted job, [resume it](recovery.md) under the original user.
 
-Switching to administrator mode opens another process. Save your work before changing privilege, verify the program path in UAC, and use the same account. Select the intended instance again in the elevated window. A language switch alone keeps the current form and task.
+Select [**Proxy settings**](network.md) in the sidebar to configure downloads. **About & credits** near the bottom of the sidebar shows the version, author and acknowledgments. Both pages open in the right pane.
+
+If you need administrator privileges, save your work and select **Run as admin** at the bottom of the sidebar. Verify the program path in UAC and use the same account. Select the intended instance again in the new window. A green **Administrator** indicator replaces the button.

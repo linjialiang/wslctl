@@ -20,6 +20,7 @@ pnpm docs:build
 `bash scripts/ci/build/validate.sh` runs the integrated suite including the Windows release build, MSVC-target Clippy and isolated release tests. Never start host management operations as a substitute for fixtures.
 
 - Exercise English and Chinese messages, help, malformed arguments, nested commands, JSON shape and exit codes. Test language changes on the current page, during progress and in confirmation dialogs.
+- Test sidebar destinations and selection in both languages. Check that proxy settings, mirror tests and credits open in the right pane. Verify that late test results cannot overwrite a new draft and that returning from settings leaves a failed download awaiting a decision.
 - With temporary data, test identity mismatch, conflicting directory, task ownership, concurrent writes, interrupted commits, malformed metadata and tampered backups. Include prior disk markers and copied DevKit records.
 - Build from a fresh checkout. Validate both embedded helpers, executable subsystems and ZIP. Use mock credentials to test a main push, PR isolation, build failure, tag creation and conflicts, denied uploads, duplicate releases and interrupted retries. Check [CI results](../ci/index.md) separately per host.
 
@@ -30,6 +31,8 @@ Prepare disposable Windows 10 LTSC 2021 and Windows 11 LTSC 2024 x64 machines wi
 | Scenario | Evidence to collect |
 | --- | --- |
 | Host and language | Standard and elevated checks, Chinese path, 960 × 680 window, smaller sizes and display scaling. Preview creates no installation directory. Switch languages without losing the draft |
+| Navigation | Check keyboard focus, mouse and keyboard selection in the language menu, dismissal with Esc or an outside click, and the administrator indicator after elevation. Check the bilingual credits against the [naming rules](i18n.md) |
+| Proxy settings | Test reset, mirror recommendations, save errors and cancellation. Verify that only a successful save changes preferences and that the installation prompt retains its original choices |
 | UAC and restart | Cancel once (130), approve under the same SID and test restart (3), sign-in opt-out, moved program, different account, stale login entry and second UAC |
 | Platform update | Verify update → version check → online list. Test default failure, explicit web or MSI retry, an additional reboot, a single Debian result and reuse of a healthy runtime |
 | Deployment | Fresh distribution only and configured Debian, name and junction conflicts, low space, interrupted download, pause after registration and continuation without duplicate registration |

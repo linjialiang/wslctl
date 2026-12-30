@@ -1,0 +1,67 @@
+// Shared desktop palette and actions. Keep the primary and destructive states
+// distinct even when several actions share a footer.
+export global Theme {
+    out property <color> sidebar: #14293d;
+    out property <color> selected: #205450;
+    out property <color> online: #90f3d9;
+    out property <color> amber: #f4b860;
+    out property <color> accent: #176b58;
+    out property <color> danger: #b42318;
+    out property <color> ink: #14293d;
+    out property <color> muted: #52677b;
+    out property <color> canvas: #f1f5f8;
+    out property <color> card: #fff;
+    out property <color> line: #dce5eb;
+    out property <color> focus: #218779;
+    out property <length> rail: 204px;
+    out property <length> toolbar: 44px;
+    out property <length> radius: 8px;
+}
+
+export component ActionButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in property <bool> primary;
+    in property <bool> destructive;
+    out property <bool> has-focus: keys.has-focus;
+    callback clicked();
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    forward-focus: keys;
+    private property <bool> solid: root.primary || root.destructive;
+    private property <color> tone: root.destructive ? Theme.danger : Theme.accent;
+    background: !enabled ? #edf1f4 : solid ?
+        (hit.pressed ? tone.darker(19%) : hit.has-hover ? tone.darker(9%) : tone)
+        : hit.pressed ? #e1ecee : hit.has-hover ? #f0f8f6 : Theme.card;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: !enabled ? #e3e9ed : solid ? transparent : hit.has-hover ? Theme.focus : #c5d2dd;
+    if root.has-focus && root.enabled: Rectangle {
+        x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px;
+        border-width: 2px; border-radius: Theme.radius + 3px; border-color: root.tone;
+    }
+    Text {
+        x: 4px; width: parent.width - 8px; height: parent.height;
+        text: root.text; font-size: 14px; font-weight: root.solid ? 600 : 500;
+        horizontal-alignment: center; vertical-alignment: center;
+        color: !root.enabled ? #758593 : root.solid ? white : Theme.ink;
+        accessible-role: none;
+    }
+    keys := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if root.enabled && (event.text == Key.Return || event.text == " ") {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    hit := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: self.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}

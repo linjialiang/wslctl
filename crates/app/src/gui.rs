@@ -392,6 +392,9 @@ fn result_rows(ui: &Wizard, data: &serde_json::Value) {
     }
 }
 fn finish(ui: &Wizard, out: Result<Outcome>, auto: bool) {
+    if !ui.get_workspace_view().is_empty() {
+        ui.invoke_preferences("close".into());
+    }
     distribution::clear(ui);
     runtime::clear(ui);
     ui.set_online_failure(matches!(&out, Err(e) if e.reason.starts_with("windows.wsl-online-")));
@@ -1052,6 +1055,10 @@ pub fn open(flag: Option<&str>, arg: Option<String>) -> ExitCode {
     let weak = ui.as_weak();
     ui.window().on_close_requested(move || {
         if let Some(ui) = weak.upgrade() {
+            if !ui.get_workspace_view().is_empty() {
+                ui.invoke_preferences("close".into());
+                return CloseRequestResponse::KeepWindowShown;
+            }
             if ui.get_panel() == "gitea" {
                 ui.invoke_gitea_action("close".into());
                 return CloseRequestResponse::KeepWindowShown;

@@ -1,5 +1,13 @@
 # Network and mirrors
 
+## Configure downloads in the wizard
+
+1. Select **Proxy settings** in the sidebar. In the right pane, choose the connection mode and download sources.
+2. To compare mirrors, test from Windows or enter a managed Debian instance name to start it and test from Linux. Applying a recommendation or resetting the form changes only the draft.
+3. Save to apply the settings and return to the previous page. Cancel or switch to another sidebar page to discard unsaved changes.
+
+If a software download fails, you can open the same settings from the error prompt. Saving or canceling returns you to that prompt. Choose whether to retry or pause the installation.
+
 ## Distinguish host and guest traffic
 
 Network settings belong to the current Windows account and apply to wslctl. System mode checks `HTTPS_PROXY`, `ALL_PROXY`, `HTTP_PROXY` and the Windows static proxy in order. Direct mode skips proxies. Manual mode accepts an unauthenticated `http://host:port` address. Leave credentials out of all URLs. A separate WSL address can be set if the Windows proxy is unreachable from the guest. Under NAT, guest loopback typically refers to Linux itself.
@@ -37,7 +45,7 @@ The [Docker daemon mirror](https://docs.docker.com/docker-hub/image-library/mirr
 | `daocloud` | `https://docker.m.daocloud.io` |
 | `1ms` | `https://docker.1ms.run` |
 
-Set your default for new Docker installations in the network panel or with `network set`. Review your current proxy settings first because this command also sets the proxy mode. The example selects the system proxy. For one instance, select Docker and use `install` or `configure` with `--docker-source`. To return to Docker Hub, select `official`.
+Set your default for new Docker installations in **Proxy settings** or with `network set`. Review your current proxy settings first because this command also sets the proxy mode. The example selects the system proxy. For one instance, select Docker and use `install` or `configure` with `--docker-source`. To return to Docker Hub, select `official`.
 
 ~~~powershell
 .\wslctl-cli.exe network show --json

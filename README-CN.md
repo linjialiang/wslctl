@@ -20,8 +20,8 @@ certutil -hashfile wslctl-cli.exe SHA256
 
 准备 Windows 10/11 x64（内部版本 19041 及以上）、硬件虚拟化、网络连接和至少 4 GiB 目标磁盘空间。变更 Windows 功能前请保存工作，启用功能与更新平台可能需要管理员授权和重启。
 
-1. 双击 `wslctl.exe`，从 **English** 切换到**简体中文**。向导会为当前 Windows 账号保存语言选择。
-2. 先做环境检测。按提示准备 WSL 平台，再选择发行版、未使用的名称和本地目录。
+1. 双击 `wslctl.exe`，在右上角的语言下拉菜单中选择**简体中文**。向导会为当前 Windows 账号保存语言选择。
+2. 在左侧栏选择**环境检测**。按提示准备 WSL 平台，再选择发行版、未使用的名称和本地目录。
 3. 创建受管 Debian 时，核对 Linux 账号、软件源和组件后确认。重启续装期间请保留程序原位置。
 
 新装 Git 时，日常账号默认以**明文**保存 HTTPS 凭据，可取消此选项。需要自建代码服务时，单独勾选 [Gitea](docs/zh/guide/software.md)，向导会自动带入本地 Docker Engine。[Docker Hub 镜像源](docs/zh/guide/network.md)默认使用官方源，各实例也可单独选择 DaoCloud 或 1ms。
@@ -42,7 +42,7 @@ wsl 管家从 WSL DevKit 3.0.0-alpha.26 独立开发。已有 DevKit 实例继�
 
 [参与开发](AGENTS-CN.md) · [版本发布](docs/zh/ci/release.md) · [变更记录](CHANGELOG.md)
 
-本项目由地上马开发。感谢乐乐提供大模型调用额度，龙港市 OPC 社区提供服务器和办公场所，以及每一位参与测试和反馈的用户。
+本项目由地上马开发。感谢乐乐无偿提供大模型调用额度（Token），感谢龙港市产业OPC创客社区提供服务器和办公场所，也感谢每一位参与测试和反馈的用户。
 
 ## 开源协议
 

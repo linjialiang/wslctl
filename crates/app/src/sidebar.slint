@@ -1,0 +1,136 @@
+import { Ui } from "labels.slint";
+import { Theme } from "theme.slint";
+
+component SidebarAction inherits Rectangle {
+    in property <string> label;
+    in property <image> icon;
+    in property <bool> enabled;
+    in property <bool> active;
+    in property <bool> elevation;
+    callback activated();
+
+    private property <color> foreground: !enabled ? #8da5b9 : elevation ? Theme.amber : active ? #b5ffec : #e1edf6;
+    private property <bool> hovered: enabled && touch.has-hover;
+    private property <bool> focused: enabled && keyboard.has-focus;
+    height: elevation ? 38px : 34px;
+    border-radius: 8px;
+    border-width: focused || elevation ? 1px : 0px;
+    border-color: focused ? #b8f4ff : enabled ? Theme.amber : #526679;
+    background: enabled && touch.pressed ? #294967
+        : active ? Theme.selected
+        : hovered ? (elevation ? #3e3d37 : #223f58) : transparent;
+    animate background { duration: 100ms; }
+
+    if active: Rectangle {
+        x: 0; width: 3px; height: 18px; border-radius: 1.5px;
+        background: root.enabled ? Theme.online : #8da5b9;
+    }
+    Image {
+        x: 12px; width: 18px; height: 18px; source: root.icon;
+        colorize: root.enabled && !root.active && !root.elevation ? #aac4d7 : root.foreground;
+    }
+    Text {
+        x: 41px; width: parent.width - 47px; height: parent.height;
+        vertical-alignment: center; overflow: elide;
+        text: root.label; color: root.foreground;
+        font-size: Ui.chinese ? 15px : 14px;
+        font-weight: root.active || root.elevation ? 600 : 500;
+        accessible-role: none;
+    }
+
+    forward-focus: keyboard;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-checkable: !root.elevation;
+    accessible-checked: root.active;
+    accessible-action-default => { if root.enabled { root.activated(); } }
+    keyboard := FocusScope {
+        width: 0;
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if root.enabled && (event.text == Key.Return || event.text == " ") {
+                root.activated();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: self.enabled ? pointer : default;
+        clicked => { root.activated(); }
+    }
+}
+
+export component Sidebar inherits Rectangle {
+    in property <int> active-tab;
+    in property <bool> locked;
+    in property <bool> administrator;
+    in property <bool> can-elevate;
+    in property <bool> resuming;
+    in property <string> version;
+    callback navigate(int);
+    callback elevate();
+
+    background: Theme.sidebar;
+    Image { x: 23px; y: 23px; width: 40px; height: 40px; source: @image-url("../assets/wslctl.svg"); }
+    Text {
+        x: 75px; y: 18px; height: 29px; vertical-alignment: center;
+        text: Ui.product; font-size: 20px; font-weight: 700; color: white;
+    }
+    Text {
+        x: 76px; y: 48px; height: 17px; vertical-alignment: center;
+        text: "Windows  ·  x64"; font-size: 12px; color: #a6bfd2;
+    }
+    for offset in [81px, root.height - 169px]: Rectangle {
+        x: 22px; y: offset; width: parent.width - 44px; height: 1px; background: #31495d;
+    }
+    for group[index] in [Ui.instances, Ui.development, Ui.maintenance]: Text {
+        x: 24px; y: [91px, 260px, 354px][index]; height: 21px; vertical-alignment: center;
+        text: group; color: #99b6cb; font-size: 12px; font-weight: 600;
+    }
+    // Keep keyboard order aligned with the visible groups, independent of the route IDs.
+    for item in [
+        { route: 0, top: 116px, label: Ui.my-instances, icon: @image-url("../assets/navigation/instances.svg") },
+        { route: 1, top: 151px, label: root.resuming ? Ui.resume : Ui.install, icon: @image-url("../assets/navigation/install.svg") },
+        { route: 2, top: 186px, label: Ui.backup, icon: @image-url("../assets/navigation/backup.svg") },
+        { route: 3, top: 221px, label: Ui.uninstall, icon: @image-url("../assets/navigation/uninstall.svg") },
+        { route: 4, top: 285px, label: Ui.software, icon: @image-url("../assets/navigation/software.svg") },
+        { route: 8, top: 320px, label: Ui.proxy, icon: @image-url("../assets/navigation/proxy.svg") },
+        { route: 5, top: 379px, label: Ui.doctor, icon: @image-url("../assets/navigation/doctor.svg") },
+        { route: 6, top: 414px, label: Ui.reports, icon: @image-url("../assets/navigation/reports.svg") },
+        { route: 7, top: 449px, label: Ui.recovery, icon: @image-url("../assets/navigation/recovery.svg") },
+        { route: 9, top: root.height - 159px, label: Ui.about, icon: @image-url("../assets/navigation/about.svg") },
+    ]: SidebarAction {
+        x: 12px; y: item.top; width: parent.width - 24px;
+        icon: item.icon; label: item.label;
+        active: item.route == root.active-tab;
+        enabled: !root.locked;
+        activated => { root.navigate(item.route); }
+    }
+    if !root.administrator: SidebarAction {
+        x: 12px; y: parent.height - 112px; width: parent.width - 24px;
+        icon: @image-url("../assets/navigation/shield.svg");
+        label: root.resuming ? Ui.resume-admin : Ui.admin;
+        elevation: true;
+        enabled: !root.locked && root.can-elevate;
+        activated => { root.elevate(); }
+    }
+    if root.administrator: Rectangle {
+        x: 12px; y: parent.height - 112px; width: parent.width - 24px; height: 38px;
+        border-radius: 8px; background: #183e43;
+        Image {
+            x: 12px; width: 18px; height: 18px;
+            source: @image-url("../assets/navigation/shield-check.svg"); colorize: Theme.online;
+        }
+        Text {
+            x: 41px; height: parent.height; vertical-alignment: center;
+            text: Ui.admin-enabled; color: Theme.online; font-size: 14px; font-weight: 600;
+        }
+    }
+    if root.version != "": Text {
+        x: 24px; y: parent.height - 54px; height: 24px; vertical-alignment: center;
+        text: "v" + root.version; font-size: 12px; color: #a6bfd2;
+    }
+}

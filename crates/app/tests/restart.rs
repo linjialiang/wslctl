@@ -13,6 +13,8 @@ slint::slint! { export { Wizard, OptionRow, InstanceRow, PlatformState } from "s
 mod catalog;
 #[path = "../src/gui/distribution.rs"]
 mod distribution;
+#[path = "../src/gui/preferences.rs"]
+mod preferences;
 #[path = "../src/gui/software.rs"]
 mod software;
 
@@ -25,6 +27,33 @@ impl Platform for Headless {
     }
 }
 
+fn click(ui: &Wizard, x: f32, y: f32) {
+    let position = slint::LogicalPosition::new(x, y);
+    let button = PointerEventButton::Left;
+    for event in [
+        WindowEvent::PointerPressed { position, button },
+        WindowEvent::PointerReleased { position, button },
+    ] {
+        ui.window().dispatch_event(event);
+    }
+    slint::platform::update_timers_and_animations();
+}
+
+fn key(ui: &Wizard, k: Key) {
+    for event in [
+        WindowEvent::KeyPressed { text: k.into() },
+        WindowEvent::KeyReleased { text: k.into() },
+    ] {
+        ui.window().dispatch_event(event);
+    }
+    slint::platform::update_timers_and_animations();
+}
+
+fn select_language(ui: &Wizard, chinese: bool) {
+    click(ui, 866., 22.);
+    click(ui, 866., if chinese { 106. } else { 66. });
+}
+
 #[test]
 fn platform_gate_restart_retry_and_catalog_errors() {
     use slint::Model;
@@ -34,17 +63,6 @@ fn platform_gate_restart_retry_and_catalog_errors() {
     let ui = Wizard::new().unwrap();
     win.set_size(slint::PhysicalSize::new(960, 680));
     ui.show().unwrap();
-    let click = |x, y| {
-        let position = slint::LogicalPosition::new(x, y);
-        let button = PointerEventButton::Left;
-        for event in [
-            WindowEvent::PointerPressed { position, button },
-            WindowEvent::PointerReleased { position, button },
-        ] {
-            ui.window().dispatch_event(event);
-        }
-        slint::platform::update_timers_and_animations();
-    };
     let (tx, rx) = std::sync::mpsc::channel();
     let manage = tx.clone();
     ui.on_manage(move |op| manage.send(op.to_string()).unwrap());
@@ -55,7 +73,7 @@ fn platform_gate_restart_retry_and_catalog_errors() {
     let error = |reason| Err(Failure::new("runtime", reason, "测试"));
     catalog::begin(&ui);
     assert!(!ui.get_selecting());
-    click(800., 615.);
+    click(&ui, 800., 631.);
     assert!(rx.try_recv().is_err());
     catalog::detected(&ui, Action::Install);
     catalog::finish(&ui, error("library.runtime-missing"));
@@ -63,19 +81,19 @@ fn platform_gate_restart_retry_and_catalog_errors() {
     assert_eq!(ui.get_platform_title(), "Install the WSL runtime");
     let (changes, switched) = std::sync::mpsc::channel();
     ui.on_language_changed(move |chinese| changes.send(chinese).unwrap());
-    click(904., 14.);
+    select_language(&ui, true);
     assert!(switched.try_recv().unwrap());
     assert!(ui.get_chinese());
     assert!(ui.get_platform_title().contains("安装"));
     assert!(!ui.get_selecting());
     assert!(ui.get_can_prepare());
-    click(800., 615.);
+    click(&ui, 800., 631.);
     assert_eq!(rx.try_recv().unwrap(), "elevate");
     ui.set_administrator(true);
-    click(800., 615.);
+    click(&ui, 800., 631.);
     assert_eq!(rx.try_recv().unwrap(), "prepare");
     ui.set_scanning(true);
-    click(800., 615.);
+    click(&ui, 800., 631.);
     assert!(rx.try_recv().is_err());
     ui.set_scanning(false);
     let hint = catalog::restart_hint(true, true, true, true);
@@ -85,7 +103,7 @@ fn platform_gate_restart_retry_and_catalog_errors() {
     ui.set_restart_hint(hint.into());
     ui.set_platform_state(PlatformState::Restart);
     assert!(!ui.get_can_prepare() && !ui.get_selecting());
-    click(800., 615.);
+    click(&ui, 800., 631.);
     assert!(ui.get_restart_modal());
     assert!(rx.try_recv().is_err());
     ui.set_restart_modal(false);
@@ -98,7 +116,7 @@ fn platform_gate_restart_retry_and_catalog_errors() {
     catalog::begin(&ui);
     catalog::finish(&ui, error("windows.wsl-version"));
     assert!(ui.get_can_prepare() && ui.get_platform_force() && !ui.get_selecting());
-    click(800., 615.);
+    click(&ui, 800., 631.);
     assert_eq!(rx.try_recv().unwrap(), "prepare");
     catalog::begin(&ui);
     assert!(!ui.get_platform_force());
@@ -111,7 +129,7 @@ fn platform_gate_restart_retry_and_catalog_errors() {
     catalog::finish(&ui, error("windows.wsl-online-timeout"));
     assert!(ui.get_selecting() && !ui.get_can_apply());
     assert!(ui.get_online_error().contains("windows.wsl-online-timeout"));
-    click(846., 282.);
+    click(&ui, 846., 298.);
     assert_eq!(rx.try_recv().unwrap(), "online");
     catalog::begin(&ui);
     catalog::detected(&ui, Action::Reuse([3, 0, 5]));
@@ -138,17 +156,6 @@ fn install_library_single_debian_offline_link_and_login_toggle() {
     let ui = Wizard::new().unwrap();
     win.set_size(slint::PhysicalSize::new(960, 680));
     ui.show().unwrap();
-    let click = |x, y| {
-        let position = slint::LogicalPosition::new(x, y);
-        let button = PointerEventButton::Left;
-        for event in [
-            WindowEvent::PointerPressed { position, button },
-            WindowEvent::PointerReleased { position, button },
-        ] {
-            ui.window().dispatch_event(event);
-        }
-        slint::platform::update_timers_and_animations();
-    };
     ui.set_page(14);
     ui.set_library_root(r"D:\WSL".into());
     ui.set_distro("test".into());
@@ -160,7 +167,7 @@ fn install_library_single_debian_offline_link_and_login_toggle() {
             count.set(count.get() + 1)
         }
     });
-    click(800., 615.);
+    click(&ui, 800., 631.);
     assert_eq!(applies.get(), 0);
     catalog::begin(&ui);
     catalog::detected(&ui, wslctl_windows::runtime::Action::Reuse([3, 0, 5]));
@@ -172,19 +179,19 @@ fn install_library_single_debian_offline_link_and_login_toggle() {
     );
     assert!(ui.get_can_apply());
     assert_eq!(ui.get_library_index(), 0);
-    click(800., 615.);
+    click(&ui, 800., 631.);
     assert_eq!(applies.get(), 1);
     ui.set_querying(true);
-    click(804., 220.);
+    click(&ui, 804., 236.);
     assert_eq!(ui.get_library_mode(), 2);
     ui.set_disks(slint::ModelRc::from(
         [r"D:\WSL\old\ext4.vhdx".into()].as_slice(),
     ));
     ui.set_library_index(0);
-    click(800., 615.);
+    click(&ui, 800., 631.);
     assert_eq!(applies.get(), 1);
-    click(252., 495.);
-    click(800., 615.);
+    click(&ui, 252., 511.);
+    click(&ui, 800., 631.);
     assert_eq!(applies.get(), 2);
     ui.set_querying(false);
     ui.set_page(3);
@@ -202,7 +209,7 @@ fn install_library_single_debian_offline_link_and_login_toggle() {
             }]
             .as_slice(),
         ));
-        click(742., 284.);
+        click(&ui, 742., 300.);
         assert_eq!(
             rx.try_recv().unwrap(),
             ("Ubuntu-lab".to_string(), !autostart)
@@ -214,47 +221,47 @@ fn install_library_single_debian_offline_link_and_login_toggle() {
     let action_tx = key_tx.clone();
     ui.on_ssh_open(move |name| key_tx.send(name.to_string()).unwrap());
     ui.on_ssh_action(move |op| action_tx.send(op.to_string()).unwrap());
-    click(550., 284.);
+    click(&ui, 550., 300.);
     assert_eq!(key_rx.try_recv().unwrap(), "Ubuntu-lab");
     ui.set_panel("keys".into());
-    click(685., 575.);
+    click(&ui, 685., 575.);
     assert!(key_rx.try_recv().is_err());
-    click(505., 575.);
+    click(&ui, 505., 575.);
     assert_eq!(key_rx.try_recv().unwrap(), "inspect");
     ui.set_key_binding("opaque".into());
-    click(685., 575.);
+    click(&ui, 685., 575.);
     assert_eq!(key_rx.try_recv().unwrap(), "apply");
     ui.set_key_authorized(true);
-    click(685., 575.);
+    click(&ui, 685., 575.);
     assert!(key_rx.try_recv().is_err());
     ui.set_panel("".into());
     for (page, x) in [(3, 675.), (8, 801.)] {
         ui.set_page(page);
-        click(x, 284.);
+        click(&ui, x, 300.);
         assert_eq!(ui.get_support_op(), "stop");
         assert!(rx.try_recv().is_err());
-        click(462., 417.);
+        click(&ui, 462., 417.);
         assert!(ui.get_support_op().is_empty());
         assert!(rx.try_recv().is_err());
-        click(x, 284.);
-        click(615., 417.);
+        click(&ui, x, 300.);
+        click(&ui, 615., 417.);
         assert_eq!(rx.try_recv().unwrap(), ("stop".into(), "Ubuntu-lab".into()));
     }
     ui.set_guest_name("Debian-wslctl".into());
     ui.set_guest_id("id".into());
     ui.set_page(9);
-    click(442., 497.);
+    click(&ui, 442., 513.);
     assert_eq!(
         rx.try_recv().unwrap(),
         ("open".into(), "Debian-wslctl".into())
     );
     ui.set_page(15);
     ui.set_guest_conflict(true);
-    click(449., 455.);
+    click(&ui, 449., 471.);
     assert_eq!(ui.get_support_op(), "skip");
-    click(462., 417.);
+    click(&ui, 462., 417.);
     assert!(rx.try_recv().is_err());
-    click(576., 565.);
+    click(&ui, 576., 581.);
     assert_eq!(
         rx.try_recv().unwrap(),
         ("removals".into(), "Debian-wslctl".into())
@@ -268,17 +275,6 @@ fn online_debian_picker_requires_fresh_confirmation_and_preserves_pause_and_repo
     let ui = Wizard::new().unwrap();
     win.set_size(slint::PhysicalSize::new(960, 680));
     ui.show().unwrap();
-    let click = |x, y| {
-        let position = slint::LogicalPosition::new(x, y);
-        let button = PointerEventButton::Left;
-        for event in [
-            WindowEvent::PointerPressed { position, button },
-            WindowEvent::PointerReleased { position, button },
-        ] {
-            ui.window().dispatch_event(event);
-        }
-        slint::platform::update_timers_and_animations();
-    };
     let show = |names: &[&str], previous| {
         let (tx, rx) = mpsc::channel();
         let names = names.iter().map(|s| s.to_string()).collect::<Vec<_>>();
@@ -302,46 +298,46 @@ fn online_debian_picker_requires_fresh_confirmation_and_preserves_pause_and_repo
     let exports = Rc::new(Cell::new(0));
     let count = exports.clone();
     ui.on_open_report(move || count.set(count.get() + 1));
-    click(618., 491.);
+    click(&ui, 618., 507.);
     assert_eq!(exports.get(), 1);
-    click(722., 410.);
+    click(&ui, 722., 426.);
     assert_eq!(first.try_recv().unwrap(), Some(0));
     ui.invoke_answer_distribution(true);
     assert!(first.try_recv().is_err());
     let unique = show(&["Debian-13"], None);
     assert!(!ui.get_distribution_placeholder());
     assert!(unique.try_recv().is_err());
-    click(722., 410.);
+    click(&ui, 722., 426.);
     assert_eq!(unique.try_recv().unwrap(), Some(0));
     let saved = show(&["Debian", "Debian-14"], Some("Debian-14"));
-    click(722., 410.);
+    click(&ui, 722., 426.);
     assert_eq!(saved.try_recv().unwrap(), Some(1));
     let refresh = show(&["Debian", "Debian-14"], None);
-    click(411., 410.);
+    click(&ui, 411., 426.);
     assert_eq!(refresh.try_recv().unwrap(), None);
     assert!(!ui.get_choosing_distribution());
     let missing = show(&["Debian"], Some("Debian-14"));
     assert!(ui.get_distribution_placeholder());
     assert!(ui.get_distribution_guidance().contains("重新选择"));
-    click(722., 410.);
+    click(&ui, 722., 426.);
     ui.invoke_answer_distribution(false);
     assert!(missing.try_recv().is_err());
     ui.set_distribution_index(1);
-    click(722., 410.);
+    click(&ui, 722., 426.);
     assert_eq!(missing.try_recv().unwrap(), Some(0));
     let paused = show(&["Debian-14", "Debian"], None);
     let weak = ui.as_weak();
     ui.on_pause_install(move || weak.unwrap().set_pausing(true));
-    click(761., 566.);
+    click(&ui, 761., 582.);
     assert!(ui.get_pausing());
-    click(722., 410.);
+    click(&ui, 722., 426.);
     ui.invoke_answer_distribution(true);
     distribution::clear(&ui);
     ui.set_pausing(false);
     ui.invoke_answer_distribution(false);
     assert_eq!(paused.try_recv(), Err(mpsc::TryRecvError::Disconnected));
     let reordered = show(&["Debian-14", "Debian"], None);
-    click(722., 410.);
+    click(&ui, 722., 426.);
     assert_eq!(reordered.try_recv().unwrap(), Some(1));
 }
 
@@ -352,29 +348,18 @@ fn runtime_choices_pause_and_name_validation_are_independent() {
     let ui = Wizard::new().unwrap();
     win.set_size(slint::PhysicalSize::new(960, 680));
     ui.show().unwrap();
-    let click = |x, y| {
-        let position = slint::LogicalPosition::new(x, y);
-        let button = PointerEventButton::Left;
-        for event in [
-            WindowEvent::PointerPressed { position, button },
-            WindowEvent::PointerReleased { position, button },
-        ] {
-            ui.window().dispatch_event(event);
-        }
-        slint::platform::update_timers_and_animations();
-    };
     let weak = ui.as_weak();
     ui.on_refresh_name(move || weak.unwrap().set_distro("Debian-1234abcd".into()));
-    click(525., 181.);
+    click(&ui, 525., 197.);
     assert_eq!(ui.get_distro(), "Debian-1234abcd");
     let started = Rc::new(Cell::new(false));
     let flag = started.clone();
     ui.on_start(move || flag.set(true));
     ui.set_distro_error("已占用".into());
-    click(745., 566.);
+    click(&ui, 745., 582.);
     assert!(!started.get());
     ui.set_distro_error("".into());
-    click(745., 566.);
+    click(&ui, 745., 582.);
     assert!(started.get());
 
     ui.set_page(1);
@@ -383,11 +368,11 @@ fn runtime_choices_pause_and_name_validation_are_independent() {
     let out = answer.clone();
     ui.on_answer_runtime(move |n| out.set(n));
     for (n, x) in [(0, 410.), (1, 550.), (2, 720.)] {
-        click(x, 410.);
+        click(&ui, x, 426.);
         assert_eq!(answer.get(), n);
     }
     ui.set_pausing(true);
-    click(410., 410.);
+    click(&ui, 410., 426.);
     assert_eq!(answer.get(), 2);
 }
 
@@ -405,31 +390,11 @@ fn restart_requires_explicit_confirmation() {
         counter.set(counter.get() + 1);
         weak.unwrap().set_restarting(true);
     });
-    let click = |x, y| {
-        let position = slint::LogicalPosition::new(x, y);
-        let button = PointerEventButton::Left;
-        for e in [
-            WindowEvent::PointerPressed { position, button },
-            WindowEvent::PointerReleased { position, button },
-        ] {
-            ui.window().dispatch_event(e)
-        }
-        slint::platform::update_timers_and_animations();
-    };
-    let key = |k: Key| {
-        for e in [
-            WindowEvent::KeyPressed { text: k.into() },
-            WindowEvent::KeyReleased { text: k.into() },
-        ] {
-            ui.window().dispatch_event(e)
-        }
-        slint::platform::update_timers_and_animations();
-    };
     ui.set_page(1);
     ui.set_can_pause(true);
     let weak = ui.as_weak();
     ui.on_pause_install(move || weak.unwrap().set_pausing(true));
-    click(761., 566.);
+    click(&ui, 761., 582.);
     assert!(ui.get_pausing());
     ui.set_pausing(false);
     let discarded = Rc::new(Cell::new(0));
@@ -438,18 +403,18 @@ fn restart_requires_explicit_confirmation() {
     ui.set_saved_token("token".into());
     ui.set_resuming(true);
     ui.set_page(0);
-    click(394., 569.);
+    click(&ui, 394., 585.);
     assert!(ui.get_discard_modal());
-    key(Key::Escape);
+    key(&ui, Key::Escape);
     assert!(!ui.get_discard_modal());
     ui.set_page(2);
-    click(397., 569.);
+    click(&ui, 397., 585.);
     assert!(ui.get_discard_modal());
-    key(Key::Return);
+    key(&ui, Key::Return);
     assert!(!ui.get_discard_modal());
     assert_eq!(discarded.get(), 0);
-    click(397., 569.);
-    click(614., 419.);
+    click(&ui, 397., 585.);
+    click(&ui, 614., 419.);
     assert_eq!(discarded.get(), 1);
     ui.set_discard_modal(false);
     ui.set_saved_token("".into());
@@ -458,45 +423,45 @@ fn restart_requires_explicit_confirmation() {
     let exports = Rc::new(Cell::new(0));
     let count = exports.clone();
     ui.on_open_report(move || count.set(count.get() + 1));
-    click(618., 491.);
+    click(&ui, 618., 507.);
     assert_eq!(exports.get(), 1);
     ui.set_exporting(true);
-    click(618., 491.);
+    click(&ui, 618., 507.);
     assert_eq!(exports.get(), 1);
     ui.set_exporting(false);
     ui.set_page(2);
-    click(82., 635.);
+    click(&ui, 82., 635.);
     assert!(!ui.get_restart_modal());
     ui.set_restart_hint("resume".into());
     ui.set_restart_modal(true);
     slint::platform::update_timers_and_animations();
-    key(Key::Return);
+    key(&ui, Key::Return);
     assert!(!ui.get_restart_modal(), "default action must defer");
-    click(82., 635.);
+    click(&ui, 82., 635.);
     assert!(ui.get_restart_modal());
-    key(Key::Escape);
+    key(&ui, Key::Escape);
     assert!(!ui.get_restart_modal());
-    click(82., 635.);
-    click(447., 445.);
+    click(&ui, 82., 635.);
+    click(&ui, 447., 445.);
     assert!(!ui.get_restart_modal());
     ui.set_page(3);
     ui.set_reboot(false);
     ui.set_busy(true);
-    click(83., 635.);
+    click(&ui, 83., 635.);
     assert!(!ui.get_restart_modal());
     ui.set_busy(false);
-    click(83., 635.);
+    click(&ui, 83., 635.);
     assert!(ui.get_restart_modal());
-    click(665., 232.);
+    click(&ui, 665., 232.);
     assert!(!ui.get_restart_modal());
     assert_eq!(calls.get(), 0);
-    click(83., 635.);
-    click(610., 445.);
-    click(610., 445.);
+    click(&ui, 83., 635.);
+    click(&ui, 610., 445.);
+    click(&ui, 610., 445.);
     assert_eq!(calls.get(), 1);
     ui.set_restarting(false);
     ui.set_restart_error("failed".into());
-    click(610., 445.);
+    click(&ui, 610., 445.);
     assert_eq!(calls.get(), 2);
 }
 
@@ -510,19 +475,7 @@ fn navigation_and_permission_switch_keep_the_same_destinations() {
     let actions = Rc::new(std::cell::RefCell::new(Vec::new()));
     let events = actions.clone();
     ui.on_manage(move |event| events.borrow_mut().push(event.to_string()));
-    let click = |x, y| {
-        let position = slint::LogicalPosition::new(x, y);
-        let button = PointerEventButton::Left;
-        for event in [
-            WindowEvent::PointerPressed { position, button },
-            WindowEvent::PointerReleased { position, button },
-        ] {
-            ui.window().dispatch_event(event);
-        }
-        slint::platform::update_timers_and_animations();
-    };
-    let prefs = actions.clone();
-    ui.on_preferences(move |a| prefs.borrow_mut().push(a.to_string()));
+    preferences::connect(&ui);
     let routes = [
         "refresh", "install", "archives", "removals", "apps", "doctor", "reports", "recovery",
     ];
@@ -545,7 +498,7 @@ fn navigation_and_permission_switch_keep_the_same_destinations() {
             ui.set_page(page);
             assert_eq!(ui.get_active_tab(), tab);
             for y in [132., 168., 203., 238., 302., 396., 431., 466.] {
-                click(72., y);
+                click(&ui, 72., y);
             }
             assert_eq!(
                 actions.borrow().as_slice(),
@@ -553,79 +506,83 @@ fn navigation_and_permission_switch_keep_the_same_destinations() {
                 "page {page} admin {administrator}"
             );
             actions.borrow_mut().clear();
-            click(70., 337.);
-            assert_eq!(actions.borrow().as_slice(), ["open"]);
-            actions.borrow_mut().clear();
-            click(70., 504.);
-            assert_eq!(ui.get_panel(), "about");
-            ui.set_panel("".into());
+            click(&ui, 70., 337.);
+            assert_eq!(ui.get_workspace_view(), "prefs");
+            assert_eq!(ui.get_active_tab(), 8);
+            click(&ui, 70., 538.);
+            assert_eq!(ui.get_workspace_view(), "about");
+            assert_eq!(ui.get_active_tab(), 9);
+            click(&ui, 290., 626.);
+            assert!(ui.get_workspace_view().is_empty());
+            assert_eq!(ui.get_active_tab(), tab);
+            assert!(actions.borrow().is_empty());
         }
         ui.set_page(1);
-        click(72., 187.);
+        click(&ui, 72., 187.);
         ui.set_page(3);
         ui.set_busy(true);
-        click(72., 237.);
+        click(&ui, 72., 237.);
         ui.set_busy(false);
         ui.set_scanning(true);
-        click(72., 264.);
+        click(&ui, 72., 264.);
         ui.set_scanning(false);
         assert!(actions.borrow().is_empty());
-        click(78., 585.);
+        click(&ui, 78., 585.);
         assert_eq!(ui.get_elevation_modal(), !administrator);
         if !administrator {
-            click(72., 187.);
-            click(459., 419.);
+            click(&ui, 72., 187.);
+            click(&ui, 459., 419.);
             assert!(!ui.get_elevation_modal());
             assert!(actions.borrow().is_empty());
-            click(78., 585.);
-            click(607., 419.);
+            click(&ui, 78., 585.);
+            click(&ui, 607., 419.);
             assert_eq!(actions.borrow().as_slice(), ["elevate"]);
             actions.borrow_mut().clear();
         }
     }
     ui.set_page(9);
     ui.set_recovery_blocked(true);
-    click(439., 569.);
+    click(&ui, 439., 585.);
     assert!(!ui.get_discard_modal());
     ui.set_recovery_token("confirmed-record".into());
-    click(439., 569.);
+    click(&ui, 439., 585.);
     assert!(ui.get_discard_modal());
-    click(447., 418.);
+    click(&ui, 447., 418.);
     assert!(!ui.get_discard_modal());
-    click(714., 568.);
+    click(&ui, 714., 584.);
     assert!(actions.borrow().is_empty());
-    click(714., 496.);
+    click(&ui, 714., 512.);
     assert_eq!(actions.borrow().as_slice(), ["snapshot"]);
     actions.borrow_mut().clear();
     ui.set_recovery_blocked(false);
     ui.set_page(7);
-    click(764., 226.);
-    click(764., 344.);
-    click(764., 568.);
+    click(&ui, 764., 242.);
+    click(&ui, 764., 360.);
+    click(&ui, 764., 584.);
     assert_eq!(actions.borrow().as_slice(), ["snapshot", "diagnostics"]);
     actions.borrow_mut().clear();
     ui.set_page(3);
     ui.set_checked_count(1);
     ui.set_software_ready(true);
-    click(569., 571.);
-    click(759., 571.);
+    click(&ui, 569., 587.);
+    click(&ui, 759., 587.);
     assert_eq!(actions.borrow().as_slice(), ["software", "backup"]);
     actions.borrow_mut().clear();
     ui.set_page(8);
     ui.set_snapshot("[]".into());
-    click(759., 571.);
+    click(&ui, 759., 587.);
     assert_eq!(actions.borrow().as_slice(), ["purge"]);
     actions.borrow_mut().clear();
     for count in [0, 1, 2] {
         ui.set_checked_count(count);
-        click(564., 571.);
+        click(&ui, 564., 587.);
     }
     assert_eq!(actions.borrow().as_slice(), ["remove", "batch-remove"]);
     actions.borrow_mut().clear();
     ui.set_resuming(true);
     ui.set_snapshot("[]".into());
-    click(596., 571.);
-    click(759., 571.);
+    click(&ui, 596., 587.);
+    click(&ui, 759., 587.);
     assert!(actions.borrow().is_empty());
 }
 
@@ -639,31 +596,20 @@ fn tab_presets_and_git_identity_do_not_leak_between_instances() {
     ui.show().unwrap();
     let draft = software::connect(&ui);
     ui.set_setup(1);
-    let click = |x, y| {
-        let position = slint::LogicalPosition::new(x, y);
-        let button = PointerEventButton::Left;
-        for event in [
-            WindowEvent::PointerPressed { position, button },
-            WindowEvent::PointerReleased { position, button },
-        ] {
-            ui.window().dispatch_event(event);
-        }
-        slint::platform::update_timers_and_animations();
-    };
-    click(635., 114.);
+    click(&ui, 635., 130.);
     assert_eq!(ui.get_dev_count(), "5/14");
     assert_eq!(ui.get_tool_count(), "0/18");
     ui.set_git_email("dev@example.org".into());
-    click(457., 113.);
+    click(&ui, 457., 129.);
     assert!(ui.get_utilities());
-    click(740., 114.);
+    click(&ui, 740., 130.);
     assert_eq!(ui.get_tool_count(), "18/18");
     assert_eq!(ui.get_total(), 23);
     ui.set_distro("Test-WSL".into());
     ui.set_location(r"D:\实例\Test-WSL".into());
     ui.set_source_choice(1);
-    for (x, chinese) in [(904., true), (840., false)] {
-        click(x, 14.);
+    for chinese in [true, false] {
+        select_language(&ui, chinese);
         assert_eq!(ui.get_chinese(), chinese);
         assert_eq!(ui.get_distro(), "Test-WSL");
         assert_eq!(ui.get_location(), r"D:\实例\Test-WSL");
@@ -673,14 +619,14 @@ fn tab_presets_and_git_identity_do_not_leak_between_instances() {
         assert!(ui.get_utilities());
     }
     ui.set_source_choice(0);
-    click(852., 114.);
+    click(&ui, 852., 130.);
     assert_eq!(ui.get_dev_count(), "5/14");
     assert_eq!(ui.get_tool_count(), "0/18");
     assert_eq!(ui.get_git_email(), "dev@example.org");
-    click(635., 114.);
+    click(&ui, 635., 130.);
     assert_eq!(ui.get_total(), 11);
-    click(294., 113.);
-    click(852., 114.);
+    click(&ui, 294., 129.);
+    click(&ui, 852., 130.);
     assert_eq!(ui.get_total(), 6);
     assert!(ui.get_git_email().is_empty());
     software::reset(
@@ -707,25 +653,25 @@ fn tab_presets_and_git_identity_do_not_leak_between_instances() {
     ui.set_user("debian".into());
     ui.invoke_validate_user(ui.get_user());
     assert!(!ui.get_user_error().is_empty());
-    click(741., 570.);
+    click(&ui, 741., 586.);
     assert_eq!(starts.get(), 0);
     ui.set_user("developer".into());
     ui.invoke_validate_user(ui.get_user());
-    click(741., 570.);
+    click(&ui, 741., 586.);
     assert_eq!(starts.get(), 1);
     ui.set_page(2);
     ui.set_saved_token("test".into());
     ui.set_problem(true);
     ui.set_can_switch_source(true);
-    click(632., 79.);
+    click(&ui, 632., 95.);
     assert_eq!(ui.get_page(), 13);
     assert_eq!(ui.get_new_source(), 1);
     assert_eq!(ui.get_source_choice(), 0);
-    click(366., 566.);
+    click(&ui, 366., 582.);
     assert_eq!(ui.get_page(), 2);
     ui.set_can_switch_source(false);
     ui.set_can_rename(true);
-    click(630., 80.);
+    click(&ui, 630., 96.);
     assert_eq!(ui.get_page(), 13);
     ui.invoke_validate_user("users".into());
     assert!(!ui.get_repair_error().is_empty());
@@ -734,25 +680,25 @@ fn tab_presets_and_git_identity_do_not_leak_between_instances() {
     ui.set_page(9);
     ui.set_can_rename(false);
     ui.set_can_migrate(true);
-    click(733., 384.);
+    click(&ui, 733., 400.);
     assert_eq!(ui.get_page(), 13);
     assert_eq!(ui.get_return_page(), 9);
-    click(366., 566.);
+    click(&ui, 366., 582.);
     assert_eq!(ui.get_page(), 9);
     ui.set_keep_migration_source(true);
     for saved in [1, 2] {
         ui.set_new_source(saved);
-        click(733., 384.);
+        click(&ui, 733., 400.);
         assert_eq!(ui.get_page(), 13);
         assert_eq!(ui.get_new_source(), saved);
-        click(366., 566.);
+        click(&ui, 366., 582.);
         assert_eq!(ui.get_page(), 9);
     }
     ui.set_page(6);
     let probes = Rc::new(Cell::new(0));
     let count = probes.clone();
     ui.on_network_probe(move || count.set(count.get() + 1));
-    click(562., 568.);
+    click(&ui, 562., 584.);
     assert_eq!(probes.get(), 1);
 }
 
@@ -768,32 +714,21 @@ fn scrolled_wizard_keeps_confirmation_reachable_and_upgrade_explicit() {
     let clicks = Rc::new(Cell::new(0));
     let started = clicks.clone();
     ui.on_start(move || started.set(started.get() + 1));
-    let click = |x, y| {
-        let position = slint::LogicalPosition::new(x, y);
-        let button = PointerEventButton::Left;
-        for event in [
-            WindowEvent::PointerPressed { position, button },
-            WindowEvent::PointerReleased { position, button },
-        ] {
-            ui.window().dispatch_event(event);
-        }
-        slint::platform::update_timers_and_animations();
-    };
     // Only Zsh is required when enabling suggestions.
-    click(245., 248.);
+    click(&ui, 245., 274.);
     assert_eq!(ui.get_dev_count(), "2/14");
     assert!(!ui.get_needs_git());
-    click(245., 248.);
+    click(&ui, 245., 274.);
     assert_eq!(ui.get_total(), 0);
     for (delta_x, delta_y) in [(-800., 0.), (0., -800.)] {
         ui.window().dispatch_event(WindowEvent::PointerScrolled {
-            position: slint::LogicalPosition::new(190., 288.),
+            position: slint::LogicalPosition::new(218., 288.),
             delta_x,
             delta_y,
         });
         slint::platform::update_timers_and_animations();
     }
-    click(580., 405.);
+    click(&ui, 580., 412.);
     assert_eq!(clicks.get(), 1);
     win.set_size(slint::PhysicalSize::new(960, 680));
     ui.set_page(11);
@@ -801,12 +736,12 @@ fn scrolled_wizard_keeps_confirmation_reachable_and_upgrade_explicit() {
     let events = actions.clone();
     ui.on_manage(move |event| events.borrow_mut().push(event.to_string()));
     ui.set_recovery_blocked(true);
-    click(800., 613.);
+    click(&ui, 800., 629.);
     assert!(actions.borrow().is_empty());
     ui.set_recovery_blocked(false);
-    click(312., 613.);
+    click(&ui, 312., 629.);
     assert_eq!(actions.borrow().as_slice(), ["apps"]);
-    click(800., 613.);
+    click(&ui, 800., 629.);
     assert_eq!(actions.borrow().as_slice(), ["apps", "upgrade-agent"]);
 }
 
@@ -817,30 +752,8 @@ fn offline_offer_is_explicit_and_settings_do_not_answer_the_installer() {
     let ui = Wizard::new().unwrap();
     win.set_size(slint::PhysicalSize::new(960, 680));
     ui.show().unwrap();
-    let click = |x, y| {
-        let position = slint::LogicalPosition::new(x, y);
-        let button = PointerEventButton::Left;
-        for e in [
-            WindowEvent::PointerPressed { position, button },
-            WindowEvent::PointerReleased { position, button },
-        ] {
-            ui.window().dispatch_event(e);
-        }
-        slint::platform::update_timers_and_animations();
-    };
     let (tx, rx) = std::sync::mpsc::channel();
-    let weak = ui.as_weak();
-    ui.on_preferences(move |op| {
-        let ui = weak.upgrade().unwrap();
-        ui.set_panel(
-            match op.as_str() {
-                "open" => "prefs",
-                "close" => "",
-                _ => panic!("unexpected preference action"),
-            }
-            .into(),
-        );
-    });
+    preferences::connect(&ui);
     let answers = tx.clone();
     ui.on_answer_software(move |answer| answers.send(answer.to_string()).unwrap());
     ui.on_manage(move |op| tx.send(op.to_string()).unwrap());
@@ -850,24 +763,31 @@ fn offline_offer_is_explicit_and_settings_do_not_answer_the_installer() {
     ui.set_allow_skip(true);
     ui.set_software_name("fnm".into());
     ui.set_fraction(0.4);
-    for (x, chinese) in [(904., true), (840., false)] {
-        click(x, 14.);
+    for chinese in [true, false] {
+        select_language(&ui, chinese);
         assert_eq!(ui.get_chinese(), chinese);
         assert_eq!(ui.get_page(), 1);
         assert_eq!(ui.get_fraction(), 0.4);
         assert!(ui.get_software_question() && ui.get_offer_offline());
         assert!(rx.try_recv().is_err());
     }
-    click(260., 432.);
-    assert_eq!(ui.get_panel(), "prefs");
-    click(286., 490.);
+    click(&ui, 260., 432.);
+    assert_eq!(ui.get_workspace_view(), "prefs");
+    assert!(ui.get_panel().is_empty());
+    // Even a valid form cannot be persisted on Linux. Keep the request pending.
+    click(&ui, 845., 626.);
+    assert!(!ui.get_network_message().is_empty());
+    assert_eq!(ui.get_workspace_view(), "prefs");
+    assert!(ui.get_software_question());
+    click(&ui, 286., 490.);
     assert!(rx.try_recv().is_err());
-    click(750., 68.);
-    assert_eq!(ui.get_panel(), "");
+    click(&ui, 705., 626.);
+    assert!(ui.get_workspace_view().is_empty());
+    assert!(ui.get_software_question());
     assert!(ui.get_offer_offline());
-    click(286., 490.);
+    click(&ui, 286., 490.);
     assert_eq!(rx.try_recv().unwrap(), "builtin");
-    click(496., 490.);
+    click(&ui, 496., 490.);
     assert!(!ui.get_offer_offline());
     assert!(rx.try_recv().is_err());
     ui.set_offer_online(true);
@@ -877,22 +797,158 @@ fn offline_offer_is_explicit_and_settings_do_not_answer_the_installer() {
         (540., "skip"),
         (690., "pause"),
     ] {
-        click(x, 490.);
+        click(&ui, x, 490.);
         assert_eq!(rx.try_recv().unwrap(), action);
     }
     ui.set_allow_skip(false);
-    click(540., 490.);
+    click(&ui, 540., 490.);
     assert!(rx.try_recv().is_err());
     ui.set_software_question(false);
     ui.set_page(2);
     ui.set_pending_list("fnm".into());
-    click(389., 571.);
+    click(&ui, 389., 587.);
     assert_eq!(rx.try_recv().unwrap(), "deferred");
-    click(562., 571.);
+    click(&ui, 562., 587.);
     assert_eq!(rx.try_recv().unwrap(), "enter");
     ui.set_administrator(true);
-    click(562., 571.);
+    click(&ui, 562., 587.);
     assert_eq!(rx.try_recv().unwrap(), "refresh");
+}
+
+#[test]
+fn small_window_keeps_language_and_software_pause_reachable() {
+    let win = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    slint::platform::set_platform(Box::new(Headless(win.clone()))).unwrap();
+    let ui = Wizard::new().unwrap();
+    win.set_size(slint::PhysicalSize::new(500, 340));
+    ui.set_page(1);
+    ui.set_software_question(true);
+    ui.show().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    ui.on_answer_software(move |answer| tx.send(answer.to_string()).unwrap());
+    click(&ui, 410., 22.);
+    click(&ui, 410., 106.);
+    assert!(ui.get_chinese());
+    assert!(rx.try_recv().is_err());
+    for (delta_x, delta_y) in [(-800., 0.), (0., -800.)] {
+        ui.window().dispatch_event(WindowEvent::PointerScrolled {
+            position: slint::LogicalPosition::new(10., 150.),
+            delta_x,
+            delta_y,
+        });
+        slint::platform::update_timers_and_animations();
+    }
+    click(&ui, 395., 245.);
+    assert_eq!(rx.try_recv().unwrap(), "pause");
+}
+
+#[test]
+fn language_menu_only_commits_a_new_selection_and_keeps_confirmation_open() {
+    let win = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    slint::platform::set_platform(Box::new(Headless(win.clone()))).unwrap();
+    let ui = Wizard::new().unwrap();
+    win.set_size(slint::PhysicalSize::new(960, 680));
+    ui.show().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    ui.on_language_changed(move |value| tx.send(value).unwrap());
+    ui.set_elevation_modal(true);
+    slint::platform::update_timers_and_animations();
+    select_language(&ui, false);
+    click(&ui, 866., 22.);
+    key(&ui, Key::DownArrow);
+    key(&ui, Key::Escape);
+    assert!(ui.get_elevation_modal());
+    click(&ui, 866., 22.);
+    click(&ui, 530., 30.);
+    click(&ui, 866., 106.);
+    assert!(!ui.get_chinese());
+    assert!(rx.try_recv().is_err());
+
+    click(&ui, 866., 22.);
+    key(&ui, Key::DownArrow);
+    assert!(!ui.get_chinese());
+    key(&ui, Key::Return);
+    assert!(rx.try_recv().unwrap());
+    assert!(ui.get_chinese() && ui.get_elevation_modal());
+    select_language(&ui, false);
+    assert!(!rx.try_recv().unwrap());
+    assert!(rx.try_recv().is_err());
+    assert!(ui.get_elevation_modal());
+    key(&ui, Key::Escape);
+    assert!(!ui.get_elevation_modal());
+}
+
+#[test]
+fn network_pages_isolate_drafts_and_discard_obsolete_measurements() {
+    let win = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    slint::platform::set_platform(Box::new(Headless(win.clone()))).unwrap();
+    let ui = Wizard::new().unwrap();
+    win.set_size(slint::PhysicalSize::new(960, 680));
+    preferences::connect(&ui);
+    ui.show().unwrap();
+    ui.set_page(0);
+    ui.set_setup(2);
+    ui.set_return_page(9);
+    ui.set_git_name("working copy".into());
+    ui.set_docker_source(1);
+    click(&ui, 70., 337.);
+    ui.set_connection(2);
+    ui.set_endpoint("invalid".into());
+    click(&ui, 845., 626.);
+    assert_eq!(ui.get_workspace_view(), "prefs");
+    assert!(!ui.get_network_message().is_empty());
+    click(&ui, 299., 626.);
+    assert_eq!(ui.get_connection(), 0);
+    assert!(ui.get_endpoint().is_empty());
+    ui.set_connection(2);
+    ui.set_endpoint("http://127.0.0.1:7890".into());
+    ui.set_docker_choice(2);
+    click(&ui, 450., 626.);
+    assert_eq!(ui.get_workspace_view(), "scores");
+    assert_eq!(ui.get_active_tab(), 8);
+    select_language(&ui, true);
+    ui.set_recommended_source(true);
+    ui.set_comparison("previous results".into());
+    click(&ui, 524., 205.);
+    ui.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: "a".into() });
+    ui.window()
+        .dispatch_event(WindowEvent::KeyReleased { text: "a".into() });
+    assert_eq!(ui.get_test_instance(), "a");
+    assert!(!ui.get_recommended_source());
+    assert!(ui.get_comparison().is_empty());
+    // Linux has a local unsupported-platform stub, so this never contacts mirrors.
+    click(&ui, 310., 205.);
+    assert!(ui.get_testing());
+    click(&ui, 310., 626.);
+    assert_eq!(ui.get_workspace_view(), "prefs");
+    assert!(!ui.get_testing());
+    assert_eq!(ui.get_docker_choice(), 2);
+    assert_eq!(ui.get_endpoint(), "http://127.0.0.1:7890");
+    click(&ui, 450., 626.);
+    let initial = ui.get_comparison();
+    assert!(!initial.is_empty());
+    i_slint_core::tests::slint_mock_elapsed_time(150);
+    assert_eq!(ui.get_comparison(), initial);
+    click(&ui, 70., 337.);
+    click(&ui, 705., 626.);
+    assert!(ui.get_endpoint().is_empty() && ui.get_workspace_view().is_empty());
+    assert_eq!(ui.get_docker_source(), 1);
+    assert_eq!(ui.get_page(), 0);
+    assert_eq!(ui.get_setup(), 2);
+    assert_eq!(ui.get_return_page(), 9);
+    assert_eq!(ui.get_git_name(), "working copy");
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    ui.on_manage(move |action| tx.send(action.to_string()).unwrap());
+    click(&ui, 70., 337.);
+    click(&ui, 450., 626.);
+    click(&ui, 310., 205.);
+    click(&ui, 70., 132.);
+    assert_eq!(rx.try_recv().unwrap(), "refresh");
+    assert!(ui.get_workspace_view().is_empty());
+    assert!(!ui.get_testing() && !ui.get_recommended_source());
+    assert!(ui.get_comparison().is_empty());
 }
 
 #[test]
@@ -912,12 +968,23 @@ fn gui_locales_expose_the_same_labels() {
             })
             .collect()
     }
-    let english = keys(include_str!("../../../locales/en/gui.slint"));
+    let en = include_str!("../../../locales/en/gui.slint");
+    let zh = include_str!("../../../locales/zh-CN/gui.slint");
+    for (locale, author) in [(en, "madnesslin"), (zh, "地上马")] {
+        assert!(
+            locale
+                .lines()
+                .any(|line| line.contains("about-info:") && line.contains(author))
+        );
+        let credits = locale
+            .lines()
+            .find(|line| line.contains("acknowledgments:"))
+            .unwrap();
+        assert!(credits.contains("乐乐") && credits.contains("龙港市产业OPC创客社区"));
+    }
+    let english = keys(en);
     assert!(!english.is_empty());
-    assert_eq!(
-        english,
-        keys(include_str!("../../../locales/zh-CN/gui.slint"))
-    );
+    assert_eq!(english, keys(zh));
     assert_eq!(english, keys(include_str!("../src/labels.slint")));
 }
 
@@ -937,14 +1004,7 @@ fn visible_combo_boxes_keep_the_chosen_sources_across_language_switches() {
     };
     let switch = |chinese| {
         draw();
-        let position = slint::LogicalPosition::new(if chinese { 904. } else { 840. }, 14.);
-        let button = PointerEventButton::Left;
-        for event in [
-            WindowEvent::PointerPressed { position, button },
-            WindowEvent::PointerReleased { position, button },
-        ] {
-            ui.window().dispatch_event(event);
-        }
+        select_language(&ui, chinese);
         draw();
         assert_eq!(ui.get_chinese(), chinese);
     };
@@ -971,7 +1031,7 @@ fn visible_combo_boxes_keep_the_chosen_sources_across_language_switches() {
     switch(false);
     assert_eq!(ui.get_platform_source(), 2);
 
-    ui.set_panel("prefs".into());
+    ui.set_workspace_view("prefs".into());
     ui.set_connection(2);
     ui.set_endpoint("http://127.0.0.1:7890".into());
     ui.set_fnm_choice(1);
@@ -987,7 +1047,7 @@ fn visible_combo_boxes_keep_the_chosen_sources_across_language_switches() {
         assert_eq!(ui.get_pnpm_choice(), 1);
         assert_eq!(ui.get_docker_choice(), 2);
     }
-    ui.set_panel("".into());
+    ui.set_workspace_view("".into());
     ui.set_page(0);
     ui.set_setup(2);
     ui.set_docker_selected(true);
