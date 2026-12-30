@@ -13,6 +13,8 @@ pub(super) struct SourceArgs {
     #[arg(help = wslctl_windows::i18n::text("pnpm 注册表"))]
     #[arg(long,value_parser=["official","npmmirror","tencent"])]
     pub pnpm_source: Option<String>,
+    #[arg(long,value_parser=["official","daocloud","1ms"],help=wslctl_windows::i18n::text("Docker Hub 镜像源，默认官方"))]
+    pub docker_source: Option<String>,
 }
 impl SourceArgs {
     pub fn sources(&self) -> Sources {
@@ -20,6 +22,7 @@ impl SourceArgs {
             fnm: self.fnm_source.clone(),
             node: self.node_source.clone(),
             pnpm: self.pnpm_source.clone(),
+            docker: self.docker_source.clone(),
         }
     }
 }

@@ -21,7 +21,28 @@ The last command starts a managed instance. A Windows probe alone cannot verify 
 | Debian | `--apt-source ustc` or `official`. New environments default to USTC. Adding software keeps existing sources by default |
 | fnm | `--fnm-source github` or `builtin` |
 | Node.js and pnpm | `--node-source` and `--pnpm-source` independently support `official`, `npmmirror` or `tencent` |
+| Docker Hub | `--docker-source official` (default), `daocloud` or `1ms` |
 
 APT checks the signed release, codename and candidate packages using isolated indexes. It saves the affected files under `/var/lib/wslctl/apt-backups/` before activating `/etc/apt/sources.list.d/wslctl.sources`. Unexpected third-party changes block replacement. Treat backups as private. A source rollback restores configuration only.
 
 fnm and Oh My Zsh include fallback resources. A stalled fnm download can switch to the bundled copy when offered. Offline Node.js, pnpm and APT additions require complete, verified archives. A recorded baseline alone cannot supply the files. For download failures see [recovery](recovery.md).
+
+## Docker Hub mirrors
+
+The [Docker daemon mirror](https://docs.docker.com/docker-hub/image-library/mirror/) affects **all Docker Hub pulls in the selected Debian instance**, including Gitea. It leaves other registries, Docker Desktop and other instances alone. The official setting uses Docker Hub directly. Choose a third-party mirror only if you trust its operator.
+
+| Choice | Endpoint |
+| --- | --- |
+| `official` | Docker Hub, no managed mirror |
+| `daocloud` | `https://docker.m.daocloud.io` |
+| `1ms` | `https://docker.1ms.run` |
+
+Set your default for new Docker installations in the network panel or with `network set`. Review your current proxy settings first because this command also sets the proxy mode. The example selects the system proxy. For one instance, select Docker and use `install` or `configure` with `--docker-source`. To return to Docker Hub, select `official`.
+
+~~~powershell
+.\wslctl-cli.exe network show --json
+.\wslctl-cli.exe network set --mode system --docker-source daocloud --yes
+.\wslctl-cli.exe configure --distro Debian-work --user dev --components docker --docker-source 1ms
+~~~
+
+wslctl manages only `registry-mirrors` in `/etc/docker/daemon.json`. It preserves unrelated options, backs up changes under `/var/lib/wslctl/docker-backups`, reloads Docker and checks the active mirror. If an existing mirror conflicts, review the daemon configuration and current service settings. Avoid deleting the configuration or backup to bypass a conflict.

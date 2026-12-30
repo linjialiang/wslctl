@@ -118,6 +118,14 @@ pub use apt::{APT_ARGS, APT_CHECK, AptCause, AptFrontend, AptPhase, AptResult, A
 #[serde(deny_unknown_fields)]
 pub struct Receipt {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_credential_store: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gitea: Option<wslctl_engine::Gitea>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gitea_fingerprint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docker_source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub component: Option<ComponentIssue>,
     #[serde(default)]
     pub apt: Option<AptIssue>,
@@ -136,6 +144,10 @@ pub struct Receipt {
 impl Receipt {
     pub fn new(action: Action, user: &str) -> Self {
         Self {
+            git_credential_store: None,
+            gitea: None,
+            gitea_fingerprint: None,
+            docker_source: None,
             component: None,
             apt: None,
             apt_result: None,
@@ -273,6 +285,12 @@ fn receipt_is_bound_to_request() {
 #[derive(Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_credential_store: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gitea: Option<wslctl_engine::Gitea>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gitea_password: Option<String>,
     #[serde(default)]
     pub sources: wslctl_engine::Sources,
     #[serde(default)]
@@ -303,13 +321,56 @@ pub fn revision(s: &str) -> bool {
             && rev.bytes().all(|b| b.is_ascii_hexdigit())
     })
 }
+impl Request {
+    pub fn valid_services(&self, action: Action) -> bool {
+        (self.git_credential_store.is_none() || self.selection.has("git"))
+            && (self.sources.docker.is_none() || self.selection.has("docker"))
+            && self.gitea.is_some() == self.selection.has("gitea")
+            && self.gitea.as_ref().is_none_or(wslctl_engine::Gitea::valid)
+            && self.gitea_password.as_deref().is_none_or(|p| {
+                action == Action::Finish
+                    && !self.update
+                    && self.gitea.is_some()
+                    && !self.rechecked.contains("docker")
+                    && valid_initial_password(p)
+            })
+    }
+}
+
+pub fn valid_initial_password(p: &str) -> bool {
+    p.strip_suffix("aA1!").is_some_and(|v| {
+        v.len() == 32
+            && v.bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    })
+}
+
 impl Receipt {
+    pub fn bind(&mut self, req: &Request) {
+        self.selection = req.selection.clone();
+        self.pending = req.pending;
+        self.git_credential_store = req.git_credential_store;
+        self.gitea.clone_from(&req.gitea);
+        self.docker_source.clone_from(&req.sources.docker);
+    }
+    pub fn requires_fingerprint(&self) -> bool {
+        self.gitea.as_ref().is_some_and(|v| v.lan_host.is_some())
+            && self.passed.iter().any(|v| v == "docker")
+    }
     pub fn bound(&self, req: &Request, action: Action, user: &str) -> bool {
         self.version == VERSION
             && self.action == action
             && self.user == user
             && self.selection == req.selection
             && self.pending == req.pending
+            && self.git_credential_store == req.git_credential_store
+            && self.docker_source == req.sources.docker
+            && self.gitea == req.gitea
+            && self.requires_fingerprint() == self.gitea_fingerprint.is_some()
+            && self
+                .gitea_fingerprint
+                .as_deref()
+                .is_none_or(wslctl_engine::valid_fingerprint)
             && self
                 .component
                 .as_ref()
@@ -337,6 +398,39 @@ impl Receipt {
             && self.passed == ["apt", "user", "wsl"]
             && code == 1
     }
+}
+#[test]
+fn service_receipts_bind_non_secret_choices_and_lan_certificate_only() {
+    let mut req = Request {
+        selection: wslctl_engine::Selection::parse("git,gitea").unwrap(),
+        git_credential_store: Some(true),
+        gitea: Some(wslctl_engine::Gitea {
+            lan_host: Some("git.lan".into()),
+            ..Default::default()
+        }),
+        gitea_password: Some(format!("{}aA1!", "a".repeat(32))),
+        ..Default::default()
+    };
+    req.sources.docker = Some("daocloud".into());
+    assert!(req.valid_services(Action::Finish));
+    for action in [Action::Check, Action::Initialize, Action::Prepare] {
+        assert!(!req.valid_services(action));
+    }
+    let mut receipt = Receipt::new(Action::Finish, "dev");
+    receipt.bind(&req);
+    receipt.passed.push("docker".into());
+    assert!(!receipt.bound(&req, Action::Finish, "dev"));
+    receipt.gitea_fingerprint = Some("b".repeat(64));
+    assert!(receipt.bound(&req, Action::Finish, "dev"));
+    let json = serde_json::to_string(&receipt).unwrap();
+    assert!(!json.contains("password") && !json.contains(req.gitea_password.as_deref().unwrap()));
+    req.sources.docker = Some("official".into());
+    assert!(!receipt.bound(&req, Action::Finish, "dev"));
+    req.gitea_password = Some("invalid".into());
+    assert!(!req.valid_services(Action::Finish));
+    req.gitea_password = None;
+    req.gitea = None;
+    assert!(!req.valid_services(Action::Check));
 }
 #[test]
 fn fallback_is_narrow() {

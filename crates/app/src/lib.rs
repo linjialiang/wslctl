@@ -40,6 +40,16 @@ struct Args {
 struct Choices {
     #[command(flatten)]
     sources: network::SourceArgs,
+    #[arg(long, value_parser=["on","off"],help=i18n::text("日常用户的 Git HTTPS 凭据明文保存，新装默认开启"))]
+    git_credential_store: Option<String>,
+    #[arg(long, value_parser=["local","lan"],help=i18n::text("Gitea 默认仅本机，局域网模式使用自签名 HTTPS"))]
+    gitea_access: Option<String>,
+    #[arg(long,help=i18n::text("局域网访问的私有 IPv4 地址或主机名"))]
+    gitea_host: Option<String>,
+    #[arg(long,help=i18n::text("Gitea 网页端口，默认 3000"))]
+    gitea_web_port: Option<u16>,
+    #[arg(long,help=i18n::text("Gitea SSH 端口，默认 2222"))]
+    gitea_ssh_port: Option<u16>,
     #[arg(help = wslctl_windows::i18n::text("Debian 软件源，新建默认 ustc，补装默认保留现有源"))]
     #[arg(long,value_parser=["ustc","official"])]
     apt_source: Option<String>,
@@ -61,6 +71,51 @@ struct Choices {
     sealed: Option<String>,
 }
 impl Choices {
+    fn services(&self, selected: &Selection, fresh: bool) -> Result<Option<wslctl_engine::Gitea>> {
+        if self.git_credential_store.is_some() && !selected.has("git") {
+            return Err(bad("未选择 Git"));
+        }
+        if self.sources.docker_source.is_some() && !selected.has("docker") {
+            return Err(bad("请先选择 Docker 或依赖它的组件"));
+        }
+        let explicit = self.gitea_access.is_some()
+            || self.gitea_host.is_some()
+            || self.gitea_web_port.is_some()
+            || self.gitea_ssh_port.is_some();
+        if !explicit && (!fresh || !selected.has("gitea")) {
+            return Ok(None);
+        }
+        let cfg = wslctl_engine::Gitea {
+            lan_host: self.gitea_host.clone(),
+            web_port: self.gitea_web_port.unwrap_or(3000),
+            ssh_port: self.gitea_ssh_port.unwrap_or(2222),
+        };
+        if !selected.has("gitea")
+            || (self.gitea_access.as_deref() == Some("lan")) != cfg.lan_host.is_some()
+            || !cfg.valid()
+        {
+            return Err(bad(
+                "请选择 Gitea，核对访问模式、局域网主机和两个不同的非零端口",
+            ));
+        }
+        Ok(Some(cfg))
+    }
+    fn warn(&self, selected: &Selection) {
+        if selected.has("git") && self.git_credential_store.as_deref() != Some("off") {
+            eprintln!(
+                "{}",
+                i18n::text(
+                    "启用 store 后，Git HTTPS 凭据将以明文保存在日常用户目录，实例备份也会包含它们。"
+                )
+            );
+        }
+        if self.gitea_access.as_deref() == Some("lan") {
+            eprintln!(
+                "{}",
+                i18n::text("Gitea 将监听所有接口，请限制防火墙访问并核对证书指纹。")
+            );
+        }
+    }
     fn source(&self, default: AptSource) -> AptSource {
         match self.apt_source.as_deref() {
             Some("ustc") => AptSource::Ustc,
@@ -70,6 +125,8 @@ impl Choices {
     }
     fn software(self, selection: Selection, machine: bool, default: AptSource) -> Result<Software> {
         let mut sw = Software {
+            gitea: self.services(&selection, default != AptSource::Keep)?,
+            git_credential_store: self.git_credential_store.as_deref().map(|v| v == "on"),
             apt_source: self.source(default),
             sources: self.sources.sources(),
             selection,
@@ -80,6 +137,14 @@ impl Choices {
             if self.git_identity_stdin || self.sealed.is_some() || sw.fallback {
                 return Err(bad("未选择 Git"));
             }
+            return Ok(sw);
+        }
+        if default == AptSource::Keep
+            && self.git_credential_store.is_some()
+            && !self.git_identity_stdin
+            && self.sealed.is_none()
+        {
+            // An existing identity stays in Debian. The host rejects a missing identity for new Git installs.
             return Ok(sw);
         }
         if let Some(data) = self.sealed {
@@ -134,7 +199,18 @@ enum Recovery {
     },
 }
 #[derive(Subcommand)]
+enum GiteaCommand {
+    #[command(about=i18n::text("仅在交互终端显示一次初始密码"))]
+    InitialPassword {
+        #[arg(long)]
+        distro: String,
+    },
+}
+
+#[derive(Subcommand)]
 enum Action {
+    #[command(subcommand,about=i18n::text("管理受管实例中的 Gitea"))]
+    Gitea(GiteaCommand),
     #[command(about = wslctl_windows::i18n::text("检查指定实例的 SSH 登录密钥，默认只读。允许启动实例，首次初始化请先在终端完成"))]
     SshKeys(keys::Options),
     #[command(about = wslctl_windows::i18n::text("独立代理、下载源配置与测速"))]
@@ -177,7 +253,7 @@ enum Action {
         choices: Choices,
         #[arg(long)]
         dry_run: bool,
-        #[arg(long,conflicts_with_all=["fnm_source","node_source","pnpm_source","profile","user","components","apt_source","allow_git_fallback","git_identity_stdin","sealed"])]
+        #[arg(long,conflicts_with_all=["fnm_source","node_source","pnpm_source","docker_source","git_credential_store","gitea_access","gitea_host","gitea_web_port","gitea_ssh_port","profile","user","components","apt_source","allow_git_fallback","git_identity_stdin","sealed"])]
         windows_only: bool,
         #[arg(long, conflicts_with = "dry_run")]
         yes: bool,
@@ -334,6 +410,23 @@ fn request(args: Args) -> Result<Value> {
     let mut base_user = None;
     let mut distribution = None;
     let (mode, t) = match args.action {
+        Action::Gitea(GiteaCommand::InitialPassword { distro }) => {
+            if args.json
+                || !io::stdin().is_terminal()
+                || !io::stdout().is_terminal()
+                || !io::stderr().is_terminal()
+            {
+                return Err(bad("仅在交互终端显示一次初始密码"));
+            }
+            let password =
+                zeroize::Zeroizing::new(wslctl_windows::gitea_initial_password(&distro, None)?);
+            eprintln!(
+                "{}  {}",
+                i18n::text("wslctl-admin 初始密码（仅显示一次，首次登录必须修改）"),
+                password.as_str()
+            );
+            return Ok(json!({"mode":"gitea","stage":"initial-password"}));
+        }
         Action::SshKeys(opts) => return keys::execute(opts),
         Action::Network(cmd) => return network::execute(cmd),
         Action::Library(cmd) => return library::execute(cmd),
@@ -404,7 +497,7 @@ fn request(args: Args) -> Result<Value> {
             let selected = if let Some(ids) = &choices.components {
                 Selection::parse(ids).map_err(bad)?
             } else if profile.is_some() {
-                Selection::full()
+                Selection::base()
             } else {
                 Selection::default()
             };
@@ -414,6 +507,18 @@ fn request(args: Args) -> Result<Value> {
                 plan["downloadSources"] = json!(wslctl_windows::preferences::resolve(
                     &choices.sources.sources()
                 )?);
+                let config = choices.services(&selected, true)?;
+                if selected.has("docker") && plan["downloadSources"]["docker"].is_null() {
+                    plan["downloadSources"]["docker"] = json!("official");
+                }
+                plan["gitCredentialStore"] = json!(selected.has("git").then(|| {
+                    choices
+                        .git_credential_store
+                        .as_deref()
+                        .map_or(c.base.defaults.git_credential_store, |v| v == "on")
+                }));
+                plan["giteaUrl"] = json!(config.as_ref().map(wslctl_engine::Gitea::url));
+                plan["gitea"] = json!(config);
                 let items = selected.items(&c, false);
                 plan["base"] = json!(items);
                 plan["aptSource"] = json!(choices.source(AptSource::Ustc));
@@ -439,6 +544,9 @@ fn request(args: Args) -> Result<Value> {
             if !windows_only {
                 if (profile.is_none() && choices.components.is_none()) || user.is_none() {
                     return Err(bad("请指定 --windows-only 或 --profile base --user 用户名"));
+                }
+                if !args.json {
+                    choices.warn(&selected);
                 }
                 software = choices.software(selected, args.json, AptSource::Ustc)?;
                 base_user = user;
@@ -499,10 +607,12 @@ fn request(args: Args) -> Result<Value> {
             let selected = if let Some(ids) = &choices.components {
                 Selection::parse(ids).map_err(bad)?
             } else {
-                Selection::full()
+                Selection::base()
             };
             wslctl_engine::plan(&c, Some(&t.distro), Some(&user)).map_err(bad)?;
+            choices.services(&selected, false)?;
             if !args.json {
+                choices.warn(&selected);
                 eprintln!(
                     "{}",
                     wslctl_windows::i18n::cli().render(&format!(
@@ -630,6 +740,42 @@ fn display(v: &Value) {
             "{}",
             wslctl_windows::i18n::cli().render(&format!("APT 软件源  {source}"))
         )
+    }
+    for settings in [&v["plan"], &v["windows"]] {
+        if settings["gitCredentialStore"] == true && v["mode"] == "dry-run" {
+            println!(
+                "{}",
+                i18n::text(
+                    "启用 store 后，Git HTTPS 凭据将以明文保存在日常用户目录，实例备份也会包含它们。"
+                )
+            );
+        }
+        if let Some(source) = settings["dockerSource"]
+            .as_str()
+            .or_else(|| settings["downloadSources"]["docker"].as_str())
+        {
+            println!("Docker Hub  {source}");
+        }
+        if let Some(url) = settings["giteaUrl"].as_str() {
+            println!("Gitea  {url}    SSH  {}", settings["gitea"]["sshPort"]);
+            if let Some(hash) = settings["giteaFingerprint"].as_str() {
+                println!("TLS SHA-256  {hash}");
+            }
+            if settings["giteaReachable"] == false {
+                println!(
+                    "{}",
+                    i18n::text(
+                        "Windows 未能连接 Gitea 的网页或 SSH 端口，请检查 WSL 网络和防火墙。"
+                    )
+                );
+            }
+            if let Some(distro) = settings["distro"].as_str() {
+                println!("wslctl-cli.exe gitea initial-password --distro {distro}");
+            }
+        }
+    }
+    if v["mode"] == "gitea" {
+        return;
     }
     if v.get("windows").is_some() {
         if v["mode"] == "doctor" {

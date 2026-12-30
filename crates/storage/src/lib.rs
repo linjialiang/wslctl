@@ -188,6 +188,7 @@ impl Task {
                     | "3.0.0-alpha.23"
                     | "3.0.0-alpha.24"
                     | "3.0.0-alpha.25"
+                    | "0.1.0-rc.1"
             )
     }
     /// Management may recognize completed receipts without upgrading the deployed agent.
@@ -217,6 +218,7 @@ impl Task {
                     | "3.0.0-alpha.23"
                     | "3.0.0-alpha.24"
                     | "3.0.0-alpha.25"
+                    | "0.1.0-rc.1"
             )
         {
             self.version_id.as_deref().is_some_and(valid_version_id)
@@ -238,6 +240,7 @@ impl Task {
                         | "3.0.0-alpha.23"
                         | "3.0.0-alpha.24"
                         | "3.0.0-alpha.25"
+                        | "0.1.0-rc.1"
                 ))
                 && valid_distribution(name)
         })
@@ -383,7 +386,9 @@ impl Store {
                 | "3.0.0-alpha.23"
                 | "3.0.0-alpha.24"
                 | "3.0.0-alpha.25"
-        ) || !t.recorded_release_valid()
+                | "0.1.0-rc.1"
+        ) || !t.software.legacy_services()
+            || !t.recorded_release_valid()
             || t.phase != Phase::Complete
             || t.base_user.is_none()
             || t.reboot_boot_time.is_some()
@@ -601,6 +606,7 @@ mod tests {
         raw.as_object_mut().unwrap().remove("product");
         for version in [
             "3.0.0-alpha.25",
+            "0.1.0-rc.1",
             "3.0.0-alpha.26",
             env!("CARGO_PKG_VERSION"),
         ] {
@@ -653,6 +659,7 @@ mod tests {
             "3.0.0-alpha.23",
             "3.0.0-alpha.24",
             "3.0.0-alpha.25",
+            "0.1.0-rc.1",
         ] {
             t.version = version.into();
             t.version_id = matches!(
@@ -665,6 +672,7 @@ mod tests {
                     | "3.0.0-alpha.23"
                     | "3.0.0-alpha.24"
                     | "3.0.0-alpha.25"
+                    | "0.1.0-rc.1"
             )
             .then(|| "13".to_owned());
             t.registration = Some("registration".into());
@@ -741,6 +749,7 @@ mod tests {
             "3.0.0-alpha.23",
             "3.0.0-alpha.24",
             "3.0.0-alpha.25",
+            "0.1.0-rc.1",
         ] {
             let mut other = t.clone();
             other.version = version.into();
@@ -754,6 +763,7 @@ mod tests {
                     | "3.0.0-alpha.23"
                     | "3.0.0-alpha.24"
                     | "3.0.0-alpha.25"
+                    | "0.1.0-rc.1"
             )
             .then(|| "13".to_owned());
             fs::write(&path, serde_json::to_vec(&other).unwrap()).unwrap();
@@ -893,6 +903,12 @@ mod tests {
 #[derive(Default, Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Software {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_credential_store: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gitea: Option<wslctl_engine::Gitea>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gitea_fingerprint: Option<String>,
     pub selection: wslctl_engine::Selection,
     #[serde(default, skip_serializing_if = "wslctl_engine::Sources::is_empty")]
     pub sources: wslctl_engine::Sources,
@@ -920,9 +936,24 @@ pub struct Software {
 }
 
 impl Software {
+    fn legacy_services(&self) -> bool {
+        self.git_credential_store.is_none()
+            && self.sources.docker.is_none()
+            && !self.selection.has("gitea")
+            && self.gitea.is_none()
+            && self.gitea_fingerprint.is_none()
+    }
+
     pub fn valid_choices(&self) -> bool {
         self.selection.valid()
             && self.sources.valid()
+            && (self.git_credential_store.is_none() || self.selection.has("git"))
+            && self.gitea.is_some() == self.selection.has("gitea")
+            && self.gitea.as_ref().is_none_or(wslctl_engine::Gitea::valid)
+            && self.gitea_fingerprint.as_deref().is_none_or(|hash| {
+                self.gitea.as_ref().is_some_and(|g| g.lan_host.is_some())
+                    && wslctl_engine::valid_fingerprint(hash)
+            })
             && self.rechecked.iter().all(|id| {
                 matches!(
                     id.as_str(),
@@ -990,6 +1021,18 @@ impl Software {
             .collect()
     }
 
+    /// A component-only change must not reset another service to user-wide defaults.
+    pub fn merge_choices(&mut self, settings: &Self) {
+        self.sources.override_with(&settings.sources);
+        if settings.git_credential_store.is_some() {
+            self.git_credential_store = settings.git_credential_store;
+        }
+        if settings.gitea.is_some() {
+            self.gitea.clone_from(&settings.gitea);
+        }
+        self.add_components(&settings.selection);
+    }
+
     /// Retain omitted children as pending when a previously deferred parent
     /// is explicitly re-selected without them in software management.
     pub fn add_components(&mut self, requested: &wslctl_engine::Selection) {
@@ -1032,12 +1075,18 @@ impl Software {
                 ],
             ),
             ("ssh", &[]),
-            ("docker", &["compose", "buildx"]),
+            ("docker", &["compose", "buildx", "gitea"]),
             ("fnm", &["node", "pnpm", "zsh"]),
         ] {
             if old.has(group)
                 && current.has(group)
-                && (group != "git" || !previous.pending && !self.pending)
+                && (group != "git"
+                    || !previous.pending
+                        && !self.pending
+                        && self.git_credential_store == previous.git_credential_store)
+                && (group != "docker"
+                    || self.gitea == previous.gitea
+                        && self.sources.docker == previous.sources.docker)
                 && (group != "zsh" || previous.pending == self.pending)
                 && inputs.iter().all(|id| old.has(id) == current.has(id))
             {
@@ -1052,6 +1101,12 @@ impl Software {
     pub fn pending_additions(&self, previous: &Self) -> Self {
         let known = previous.effective();
         let mut pending = self.clone();
+        if known.has("docker") {
+            pending.sources.docker.clone_from(&previous.sources.docker);
+        }
+        if known.has("git") && !previous.pending {
+            pending.git_credential_store = previous.git_credential_store;
+        }
         pending.protected.clear();
         pending.fallback = false;
         pending.rechecked.clear();
@@ -1070,6 +1125,43 @@ fn keep_source(source: &wslctl_engine::AptSource) -> bool {
     *source == wslctl_engine::AptSource::Keep
 }
 
+#[test]
+fn component_changes_preserve_independent_services_and_recheck_changed_inputs() {
+    use wslctl_engine::Selection;
+    let mut old = Software {
+        selection: Selection::parse("git,docker").unwrap(),
+        ..Default::default()
+    };
+    assert!(old.valid_choices() && old.legacy_services());
+    let mut sw = old.clone();
+    sw.merge_choices(&Software {
+        selection: Selection::parse("gitea").unwrap(),
+        gitea: Some(Default::default()),
+        ..Default::default()
+    });
+    assert!(sw.valid_choices() && !sw.legacy_services());
+    assert!(!sw.unchanged_groups(&old).contains("docker"));
+    assert!(sw.unchanged_groups(&old).contains("git"));
+    assert!(sw.pending_additions(&old).missing().contains("gitea"));
+    old = sw.clone();
+    sw.git_credential_store = Some(true);
+    sw.sources.docker = Some("1ms".into());
+    assert!(sw.unchanged_groups(&old).is_empty());
+    let pending = sw.pending_additions(&old);
+    assert_eq!(pending.sources.docker, None);
+    assert_eq!(pending.git_credential_store, None);
+    old = sw.clone();
+    sw.merge_choices(&Software {
+        selection: Selection::parse("curl").unwrap(),
+        ..Default::default()
+    });
+    assert_eq!(sw.sources.docker, old.sources.docker);
+    assert_eq!(sw.git_credential_store, Some(true));
+    assert_eq!(sw.gitea, old.gitea);
+    assert!(sw.unchanged_groups(&old).contains("docker"));
+    sw.gitea_fingerprint = Some("a".repeat(64));
+    assert!(!sw.valid_choices());
+}
 #[test]
 fn software_state_keeps_pending_separate() {
     let dir = tempfile::tempdir().unwrap();

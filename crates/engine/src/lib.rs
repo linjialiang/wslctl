@@ -156,7 +156,7 @@ mod tests {
         assert_eq!(p.base.len(), 8);
         assert!(p.packages.contains("libatomic1"));
         assert!(!p.packages.contains("python3"));
-        assert!(!p.git_credential_store);
+        assert!(p.git_credential_store);
     }
 }
 mod selection;
@@ -165,5 +165,7 @@ pub use selection::*;
 mod account;
 pub use account::*;
 
+mod gitea;
+pub use gitea::{Gitea, valid_fingerprint};
 mod sources;
 pub use sources::{MIRRORS, Sources, valid_proxy};

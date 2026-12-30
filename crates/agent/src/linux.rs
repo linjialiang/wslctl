@@ -242,6 +242,7 @@ fn valid_upgrade_marker(marker: &str) -> bool {
             | "3.0.0-alpha.23"
             | "3.0.0-alpha.24"
             | "3.0.0-alpha.25"
+            | "0.1.0-rc.1"
     )
 }
 
@@ -380,6 +381,7 @@ fn start() -> Result<Receipt> {
     let req = read_request(io::stdin().lock())?;
     require(
         req.selection.valid()
+            && req.valid_services(action)
             && req.sources.valid()
             && req.proxy.as_deref().is_none_or(wslctl_engine::valid_proxy)
             && req
@@ -400,8 +402,7 @@ fn start() -> Result<Receipt> {
     }
     if action == Action::Initialize {
         let mut r = Receipt::new(action, user);
-        r.selection = req.selection.clone();
-        r.pending = req.pending;
+        r.bind(&req);
         if let Err(e) = accounts::initialize(user, &req) {
             r.failed = Some("user".into());
             r.apt = apt::issue(&e);
@@ -418,8 +419,7 @@ fn start() -> Result<Receipt> {
             step(c, u, a, &req)
         }
     });
-    r.selection = req.selection.clone();
-    r.pending = req.pending;
+    r.bind(&req);
     if r.failed.is_none()
         && matches!(action, Action::Finish | Action::Check)
         && req.selection.has("upgrade")
@@ -466,6 +466,9 @@ fn start() -> Result<Receipt> {
     if r.passed.iter().any(|v| v == "zsh") && req.selection.has("ohmyzsh") {
         r.ohmyzsh = Some(omz::status()?);
     }
+    if r.requires_fingerprint() {
+        r.gitea_fingerprint = Some(tools::gitea::fingerprint()?);
+    }
     Ok(r)
 }
 fn read_request(source: impl io::BufRead) -> Result<Request> {
@@ -500,6 +503,7 @@ mod tests {
         assert!(valid_upgrade_marker("3.0.0-alpha.17"));
         assert!(valid_upgrade_marker("3.0.0-alpha.18"));
         assert!(valid_upgrade_marker("3.0.0-alpha.25"));
+        assert!(valid_upgrade_marker("0.1.0-rc.1"));
         for value in [
             "",
             "3.0.0-alpha.16\n",

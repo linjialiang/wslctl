@@ -6,6 +6,8 @@ Save work, stop application writes and take application-specific database backup
 
 Choose a restricted folder on a fixed disk outside the instance directories, preferably encrypted and on another drive. Ensure there is room for every export. The TAR is unencrypted and may contain secrets. Keep it out of repositories and issue reports.
 
+If you use [Git or Gitea](software.md), assume the archive contains plaintext Git credentials, private repositories, the Gitea database and server keys. The Windows account's one-time password retrieval is separate from the export. Complete the administrator's first sign-in before relying on a restored copy.
+
 ~~~powershell
 .\wslctl-cli.exe backup --distro Debian-work --distro Ubuntu-lab --output E:\WSL-Backups --dry-run
 ~~~

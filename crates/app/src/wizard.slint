@@ -1,7 +1,7 @@
 import { Ui } from "labels.slint";
 import { En } from "../../../locales/en/gui.slint";
 import { Zh } from "../../../locales/zh-CN/gui.slint";
-import { LocalizedCombo } from "localized-combo.slint";
+import { DockerSource, LocalizedCombo } from "localized-combo.slint";
 import { NetworkPanel } from "network-panel.slint";
 import { ComboBox, LineEdit, CheckBox, Button, Palette, ListView, ScrollView } from "std-widgets.slint";
 
@@ -75,6 +75,8 @@ export component Wizard inherits Window {
     in-out property <int> fnm-choice;
     in-out property <int> node-choice;
     in-out property <int> pnpm-choice;
+    in-out property <int> docker-choice;
+    in property <int> docker-default;
     in property <bool> testing;
     in property <bool> recommended-source;
     in property <string> comparison;
@@ -226,6 +228,34 @@ export component Wizard inherits Window {
     in property <bool> needs-git;
     in-out property <string> git-name;
     in-out property <string> git-email;
+    in property <bool> git-selected;
+    in property <bool> git-store-saved;
+    in-out property <bool> git-store;
+    in property <bool> docker-selected;
+    in property <bool> docker-installed;
+    in property <int> docker-source-saved;
+    in-out property <int> docker-source;
+    in property <bool> gitea-selected;
+    in property <bool> gitea-installed;
+    in-out property <bool> gitea-lan;
+    in-out property <string> gitea-host;
+    in-out property <string> gitea-web;
+    in-out property <string> gitea-ssh;
+    in-out property <bool> invalid-gitea;
+    in property <string> gitea-url;
+    in property <string> gitea-fingerprint;
+    in property <string> gitea-password;
+    in property <bool> gitea-busy;
+    in property <bool> gitea-unreachable;
+    in property <bool> gitea-failed;
+    callback gitea-action(string);
+    out property <bool> has-options: root.git-selected || root.docker-selected;
+    property <string> git-info: root.git-store ? Ui.git-privacy : root.needs-git || root.git-store-saved ? Ui.git-disable : Ui.git-keep;
+    property <string> docker-name: root.docker-source == 1 ? Ui.daocloud : root.docker-source == 2 ? Ui.one-ms : Ui.official;
+    property <string> service-summary: (root.git-selected ? "\n" + root.git-info : "")
+        + (root.docker-selected ? "\n" + Ui.docker-source + "    " + root.docker-name : "")
+        + (root.gitea-selected ? "\nGitea    " + root.gitea-url + "    SSH " + root.gitea-ssh
+            + (root.gitea-lan ? "\n" + Ui.gitea-network : "") : "");
     in property <[int]> stages;
     callback leave();
     callback reset-notice();
@@ -812,14 +842,37 @@ export component Wizard inherits Window {
                 text: root.invalid-user ? root.message(root.user-error) : root.problem ? root.message(root.notice) : Ui.added-count + root.total + Ui.added-deps + (root.needs-git ? Ui.git-next : ""); }
         }
         if root.setup == 2: Rectangle {
-            Note { y: 65px; width: 670px; height: 50px; font-size: 15px; text: Ui.git-purpose; }
-            Rectangle { y: 145px; width: 680px; height: 246px; background: #f2f6f9; border-radius: 12px;
-                Label { x: 25px; y: 21px; height: 25px; text: Ui.git-name; }
-                LineEdit { x: 25px; y: 55px; height: 40px; width: 630px; text <=> root.git-name; placeholder-text: Ui.git-name-example; edited => {root.reset-notice();} }
-                Label { x: 25px; y: 128px; height: 25px; text: Ui.git-email; }
-                LineEdit { x: 25px; y: 163px; height: 40px; width: 630px; text <=> root.git-email; placeholder-text: "name@example.com"; edited => {root.reset-notice();} }
+            property <length> docker-y: root.needs-git ? 232px : root.git-selected ? 148px : 56px;
+            if root.git-selected: Rectangle {
+                y: 56px; width: 680px; height: root.needs-git ? 166px : 82px; background: #f2f6f9; border-radius: 12px;
+                if root.needs-git: Rectangle {
+                    Note { x: 14px; y: 4px; width: 652px; height: 34px; text: Ui.git-purpose; }
+                    Label { x: 14px; y: 43px; height: 36px; text: Ui.git-name; }
+                    LineEdit { x: 99px; y: 43px; height: 36px; width: 225px; text <=> root.git-name; placeholder-text: Ui.git-name-example; edited => {root.reset-notice();} }
+                    Label { x: 344px; y: 43px; height: 36px; text: Ui.git-email; }
+                    LineEdit { x: 422px; y: 43px; height: 36px; width: 244px; text <=> root.git-email; placeholder-text: "name@example.com"; edited => {root.reset-notice();} }
+                }
+                CheckBox { x: 14px; y: parent.height - 77px; width: 652px; height: 34px; checked <=> root.git-store; text: Ui.git-store; }
+                Note { x: 14px; y: parent.height - 43px; width: 652px; height: 38px; color: root.git-store ? #844918 : #52677b; text: root.git-info; }
             }
-            Note { y: 407px; width: 670px; height: 86px; color: root.problem ? #9b3528 : #52677b; text: root.problem ? root.message(root.notice) : Ui.git-privacy; }
+            if root.docker-selected: Rectangle {
+                y: parent.docker-y; width: 680px; height: 84px; background: #f2f6f9; border-radius: 12px;
+                Label { x: 14px; y: 8px; height: 36px; text: Ui.docker-source; }
+                DockerSource { x: 176px; y: 8px; height: 36px; width: 208px; current-index <=> root.docker-source; }
+                Note { x: 14px; y: 44px; height: 38px; width: 652px; text: Ui.docker-info; }
+            }
+            if root.gitea-selected: Rectangle {
+                y: parent.docker-y + 94px; width: 680px; height: 166px; background: #eff7f5; border-radius: 12px;
+                Label { x: 14px; y: 9px; height: 36px; text: "Gitea"; }
+                CheckBox { x: 90px; y: 9px; width: 266px; height: 36px; text: Ui.gitea-lan; enabled: !root.gitea-installed; checked <=> root.gitea-lan; toggled => {root.invalid-gitea = false; if !self.checked { root.gitea-host = ""; }} }
+                LineEdit { x: 365px; y: 9px; width: 301px; height: 36px; enabled: root.gitea-lan && !root.gitea-installed; text <=> root.gitea-host; placeholder-text: root.gitea-lan ? Ui.gitea-host : "localhost"; edited => {root.invalid-gitea = false;} }
+                Label { x: 14px; y: 53px; height: 36px; text: Ui.gitea-web; }
+                LineEdit { x: 109px; y: 53px; width: 176px; height: 36px; enabled: !root.gitea-installed; text <=> root.gitea-web; edited => {root.invalid-gitea = false;} }
+                Label { x: 365px; y: 53px; height: 36px; text: Ui.gitea-ssh; }
+                LineEdit { x: 465px; y: 53px; width: 201px; height: 36px; enabled: !root.gitea-installed; text <=> root.gitea-ssh; edited => {root.invalid-gitea = false;} }
+                Note { x: 14px; y: 92px; width: 652px; height: 69px; text: root.gitea-installed ? Ui.gitea-fixed : root.gitea-lan ? Ui.gitea-network : Ui.gitea-local; color: root.gitea-lan ? #844918 : #345f58; }
+            }
+            Note { y: 495px; width: 680px; height: 54px; color: #9b3528; text: root.problem ? root.message(root.notice) : root.invalid-gitea ? Ui.gitea-ports : ""; }
         }
         if root.setup == 3: Rectangle {
             Rectangle { y: 65px; height: 140px; border-radius: 10px; background: #eff5f8;
@@ -834,7 +887,7 @@ export component Wizard inherits Window {
             ScrollView { x: 0; y: 260px; width: 680px; height: 150px;
                 viewport-width: 656px; viewport-height: max(150px,description.preferred-height);
                 description := Text { x: 0; y: 0; width: 650px; wrap: word-wrap; color: #33465b;
-                    text: root.minimal ? Ui.minimal-info : Ui.base-info + (root.source-choice == 0 ? Ui.mirror-delay : "") + root.message(root.summary); }
+                    text: root.minimal ? Ui.minimal-info : Ui.base-info + (root.source-choice == 0 ? Ui.mirror-delay : "") + root.message(root.summary) + root.service-summary; }
             }
             Rectangle { y: 423px; height: 104px; background: #fff5e4; border-radius: 9px;
                 Note { x: 17px; width: 646px; height: parent.height; color: #844918;
@@ -844,12 +897,13 @@ export component Wizard inherits Window {
         Button { x: 0; y: 555px; width: 130px; height: 40px; text: Ui.previous; clicked => {
             root.reset-notice();
             if root.setup == 1 && root.configuring { root.manage("apps"); }
-            else if root.setup == 3 { root.setup = root.minimal ? 0 : root.needs-git ? 2 : 1; }
+            else if root.setup == 3 { root.setup = root.minimal ? 0 : root.has-options ? 2 : 1; }
             else {root.setup -= 1;}
         } }
         if root.setup == 1 && root.can-update: Button { x: 142px; y: 555px; height: 40px; width: 192px; text: Ui.update-omz; clicked => {root.update-omz();} }
+        if root.setup == 1 && root.configuring && root.gitea-installed: Button { x: 344px; y: 555px; height: 40px; width: 151px; text: Ui.gitea-access; enabled: !root.locked; clicked => {root.gitea-action("open");} }
         Button { x: 506px; y: 555px; width: 174px; height: 40px; primary: true; enabled: !root.locked && !root.invalid-user;
-            text: root.setup == 3 ? (root.configuring ? Ui.start-config : Ui.start-install) : root.setup == 1 && root.needs-git ? Ui.next : Ui.review;
+            text: root.setup == 3 ? (root.configuring ? Ui.start-config : Ui.start-install) : root.setup == 1 && root.has-options ? Ui.next : Ui.review;
             clicked => { root.start(); }
         }
     }
@@ -894,7 +948,8 @@ export component Wizard inherits Window {
                 text: root.resuming ? Ui.resume : root.minimal ? Ui.review : Ui.select-software; clicked => { root.start(); } }
         }
         if root.page != 0 : Rectangle {
-            Text { x: 0; y: 14px; font-size: 12px; color: #507085; text: root.configuring ? Ui.software-breadcrumb : root.resuming ? Ui.resume-breadcrumb + root.distro : Ui.install-breadcrumb + root.distro; width: root.page == 2 && root.problem ? 186px : 498px; overflow: elide; }
+            Text { x: 0; y: 14px; font-size: 12px; color: #507085; text: root.configuring ? Ui.software-breadcrumb : root.resuming ? Ui.resume-breadcrumb + root.distro : Ui.install-breadcrumb + root.distro; width: root.page == 2 && root.problem ? 186px : root.page == 2 && root.gitea-installed ? 342px : 498px; overflow: elide; }
+            if root.page == 2 && root.gitea-installed && !root.problem: Button { x: 350px; y: 3px; width: 148px; height: 31px; text: Ui.gitea-access; enabled: !root.locked; clicked => {root.gitea-action("open");} }
             Text { x: 0; y: 38px; width: parent.width; text: root.choosing-runtime ? Ui.choose-runtime : root.choosing-distribution ? Ui.choose-debian : root.message(root.headline); font-size: root.page == 1 ? 21px : 25px; color: root.reboot ? #a6590d : #14293d; font-weight: 700; overflow: elide; }
             Note { y: 76px; width: parent.width; height: 96px; text: root.choosing-runtime ? root.message(root.runtime-message) : root.choosing-distribution ? root.message(root.distribution-guidance) : root.message(root.detail); color: root.problem ? #9b3528 : root.page == 1 && (root.choosing-distribution ? root.distribution-placeholder : root.quiet) ? #a6590d : #415769; font-size: 15px; }
             Meter { y: 178px; width: parent.width; value: root.fraction; active: root.page == 1 && !root.choosing-distribution && !root.choosing-runtime; failed: root.problem; reboot: root.reboot; }
@@ -1020,7 +1075,40 @@ export component Wizard inherits Window {
             }
         }
     }
-    if root.panel != "" && root.panel != "keys": Rectangle {
+    if root.panel == "gitea": Rectangle {
+        background: #10263999;
+        TouchArea {}
+        ScrollView {
+            width: min(724px,parent.width); height: min(584px,parent.height); viewport-width: 704px; viewport-height: 560px;
+            Rectangle {
+                x: 0; y: 0; width: 704px; height: 560px; border-radius: 16px; background: white;
+                Text { x: 28px; y: 20px; width: 480px; height: 35px; color: #14293d; font-size: 23px; font-weight: 700; text: Ui.gitea-access + "   ·   " + root.distro; overflow: elide; }
+                Button { x: 560px; y: 20px; width: 116px; height: 36px; text: Ui.close; enabled: !root.gitea-busy; clicked => {root.gitea-action("close");} }
+                Rectangle {
+                    x: 28px; y: 72px; width: 648px; height: 130px; border-radius: 10px; background: #edf6f6;
+                    Text { x: 14px; y: 6px; width: 508px; height: 80px; wrap: char-wrap; color: #125d54; font-size: 14px; vertical-alignment: center; text: root.gitea-url; }
+                    CopyButton { x: 538px; y: 25px; width: 96px; height: 34px; value: root.gitea-url; }
+                    Label { x: 14px; y: 88px; height: 30px; text: Ui.gitea-login + "    wslctl-admin"; }
+                    Label { x: 424px; y: 88px; width: 210px; height: 30px; horizontal-alignment: right; text: Ui.gitea-ssh + "    " + root.gitea-ssh; }
+                }
+                if root.gitea-lan: Rectangle {
+                    x: 28px; y: 214px; width: 648px; height: 150px;
+                    Note { y: 0; width: 648px; height: 65px; text: root.gitea-unreachable ? Ui.gitea-unreachable + " " + Ui.gitea-forward : Ui.gitea-forward; color: root.gitea-unreachable ? #844918 : #345f58; }
+                    Note { y: 66px; width: 648px; height: 34px; text: Ui.gitea-verify; color: #844918; }
+                    Note { y: 101px; width: 648px; height: 44px; wrap: char-wrap; font-family: "Consolas"; font-size: 15px; text: root.gitea-fingerprint; }
+                }
+                if !root.gitea-lan: Note { x: 28px; y: 226px; width: 648px; height: 55px; text: root.gitea-unreachable ? Ui.gitea-unreachable : Ui.gitea-local; color: root.gitea-unreachable ? #844918 : #345f58; }
+                Rectangle {
+                    x: 28px; y: root.gitea-lan ? 374px : 294px; width: 648px; height: 160px; border-radius: 10px; background: #fff5e4;
+                    Note { x: 14px; y: 6px; width: 620px; height: 68px; color: #844918; text: Ui.gitea-warning; }
+                    if root.gitea-password == "": Button { x: 14px; y: 91px; width: 209px; height: 40px; enabled: !root.gitea-busy; text: root.gitea-busy ? Ui.gitea-reading : Ui.gitea-password; clicked => {root.gitea-action("reveal");} }
+                    if root.gitea-failed: Note { x: 238px; y: 74px; width: 396px; height: 78px; color: #9b3528; text: Ui.gitea-unavailable; }
+                    if root.gitea-password != "": Text { x: 14px; y: 74px; width: 620px; height: 78px; wrap: char-wrap; font-family: "Consolas"; font-size: 19px; color: #14293d; vertical-alignment: center; text: root.gitea-password; }
+                }
+            }
+        }
+    }
+    if root.panel != "" && root.panel != "keys" && root.panel != "gitea": Rectangle {
         background: #10263999;
         TouchArea {}
         ScrollView {
@@ -1028,7 +1116,7 @@ export component Wizard inherits Window {
             NetworkPanel {
                 x: 0; y: 0; width: 720px; height: 600px; view: root.panel; version: root.version;
                 connection <=> root.connection; endpoint <=> root.endpoint; guest <=> root.guest-proxy; distro <=> root.test-instance;
-                fnm <=> root.fnm-choice; node <=> root.node-choice; pnpm <=> root.pnpm-choice;
+                fnm <=> root.fnm-choice; node <=> root.node-choice; pnpm <=> root.pnpm-choice; docker <=> root.docker-choice;
                 testing: root.testing; recommended: root.recommended-source; result: root.message(root.comparison); message: root.message(root.network-message);
                 action(act) => {root.preferences(act);}
             }

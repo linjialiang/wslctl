@@ -266,6 +266,7 @@ fn prepare_draft(ui: &Wizard, draft: &software::Draft, t: wslctl_storage::Task) 
             &t.software.missing(),
         ),
     );
+    software::load(ui, &t.software);
     ui.set_utilities(false);
     ui.set_install_draft(false);
     ui.set_configuring(true);

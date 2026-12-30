@@ -174,7 +174,7 @@ impl Guest<'_> {
             "wsl.exe",
             &self.args(&[AGENT, action.name(), user, &self.0.target.distro, VERSION]),
             if action == Action::Check { 180 } else { 0 },
-            &serde_json::to_vec(req).map_err(|_| failure())?,
+            &zeroize::Zeroizing::new(serde_json::to_vec(req).map_err(|_| failure())?),
         )?;
         let r: Receipt = serde_json::from_str(out.text.trim()).map_err(|_| failure())?;
         if !r.bound(req, action, user) {
@@ -340,11 +340,14 @@ impl Guest<'_> {
                 "upgrade" => "base.upgrade",
                 _ => return Err(failure()),
             };
-            return Err(error(
-                "guest",
-                code,
-                "基础组件未通过，请核对失败组件、网络和实例状态",
-            ));
+            let message = match id {
+                "docker" if req.gitea.is_some() => {
+                    "Docker 或 Gitea 核验失败，请检查镜像源、端口占用、同名容器和持久化目录。"
+                }
+                "docker" => "Docker 核验失败，请检查服务、镜像源和现有 daemon.json 配置。",
+                _ => "基础组件未通过，请核对失败组件、网络和实例状态",
+            };
+            return Err(error("guest", code, message));
         }
         if out.code != 0 || !r.matches_items(&req.selection.items(c, req.pending), action, user) {
             return Err(failure());
@@ -464,6 +467,9 @@ fn save_step(
 fn request(task: &Task, sw: &Software, mode: &str, refresh: bool) -> Result<Request> {
     let selection = sw.effective();
     let mut req = Request {
+        git_credential_store: sw.git_credential_store.filter(|_| selection.has("git")),
+        gitea: sw.gitea.clone().filter(|_| selection.has("gitea")),
+        gitea_password: None,
         apt_source: sw.apt_source,
         codename: task.codename.clone(),
         refresh,
@@ -487,6 +493,11 @@ fn request(task: &Task, sw: &Software, mode: &str, refresh: bool) -> Result<Requ
         req.proxy = crate::preferences::guest_proxy()?;
         crate::diagnostics::software_route(&req.sources);
     }
+    req.sources.docker = sw
+        .sources
+        .docker
+        .clone()
+        .filter(|_| req.selection.has("docker"));
     for set in [
         &mut req.offline,
         &mut req.baseline,
@@ -559,7 +570,15 @@ pub(super) fn base(
         }
         if task.guest_step != Some(GuestStep::Check) {
             loop {
-                let receipt = guest.invoke(c, Action::Finish, user, &mut req)?;
+                if req.gitea.is_some()
+                    && !req.rechecked.contains("docker")
+                    && !previous.is_some_and(|s| s.effective().has("gitea"))
+                {
+                    req.gitea_password = Some(gitea::prepare(task)?);
+                }
+                let outcome = guest.invoke(c, Action::Finish, user, &mut req);
+                zeroize::Zeroize::zeroize(&mut req.gitea_password);
+                let receipt = outcome?;
                 if receipt.failed.is_none() {
                     break;
                 }
@@ -577,7 +596,7 @@ pub(super) fn base(
                 req = request(task, &sw, mode, refresh)?;
             }
             sw.rechecked.clear();
-            sw.sources.clone_from(&req.sources);
+            sw.sources.override_with(&req.sources);
             sw.offline.clone_from(&req.offline);
             save(&sw, GuestStep::Check)?;
         }
@@ -592,6 +611,12 @@ pub(super) fn base(
     if mode == "check" && result.ohmyzsh != task.software.ohmyzsh {
         return Err(failure());
     }
+    if (sw.gitea_fingerprint.is_some() || mode == "check")
+        && sw.gitea_fingerprint != result.gitea_fingerprint
+    {
+        return Err(failure());
+    }
+    sw.gitea_fingerprint.clone_from(&result.gitea_fingerprint);
     task.guest_step = None;
     sw.protected.clear();
     sw.fallback = false;
@@ -612,11 +637,14 @@ pub(super) fn base(
         .difference(&sw.deferred)
         .filter(|id| id.as_str() != "git")
         .collect();
-    Ok(json!({
-        "verified":missing.is_empty(),"gitPending":sw.pending,"components":sw.selection,
-        "deferredComponents":missing,"blockedComponents":blocked,"componentResults":choices::results(sw),
-        "ohmyzsh":result.ohmyzsh,"distro":task.target.distro,"distribution":task.distribution,
-        "debian":task.codename,"versionId":task.version_id,"aptSource":task.software.apt_source,
-        "wslVersion":2,"profile":"base","user":user,"passed":result.passed
-    }))
+    Ok(gitea::report(
+        json!({
+            "verified":missing.is_empty(),"gitPending":sw.pending,"components":sw.selection,
+            "deferredComponents":missing,"blockedComponents":blocked,"componentResults":choices::results(sw),
+            "ohmyzsh":result.ohmyzsh,"distro":task.target.distro,"distribution":task.distribution,
+            "debian":task.codename,"versionId":task.version_id,"aptSource":task.software.apt_source,
+            "wslVersion":2,"profile":"base","user":user,"passed":result.passed
+        }),
+        sw,
+    ))
 }

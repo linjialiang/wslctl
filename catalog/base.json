@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "kind": "base",
   "defaults": {
-    "gitCredentialStore": false
+    "gitCredentialStore": true
   },
   "profiles": {
     "base": [
@@ -108,8 +108,14 @@
         "docker-cli",
         "docker-compose",
         "docker-buildx",
-        "containerd"
-      ]
+        "containerd",
+        "curl"
+      ],
+      "versions": { "gitea": "29.0.0" },
+      "sha256": {
+        "gitea": "4e028af34bf46bed2f31246a4f15c9173c47e09deb928c31c654e8586f2f1290",
+        "giteaImage": "a009449b2f7d25bc7a72dd95dafd421e4fe29af5c6e165a70ecd3fe47199590e"
+      }
     },
     {
       "id": "fnm",

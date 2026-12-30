@@ -51,6 +51,7 @@ impl Comparison {
                 .map(|s| s.source.to_owned())
         };
         Sources {
+            docker: None,
             fnm: None,
             node: best(&self.node),
             pnpm: best(&self.pnpm),
@@ -185,6 +186,7 @@ fn run(route: &'static str, get: &Read<'_>) -> Result<Comparison> {
     let evaluate = |i: usize| {
         let key = MIRRORS[i];
         let roots = Sources {
+            docker: None,
             fnm: None,
             node: Some(key.into()),
             pnpm: Some(key.into()),

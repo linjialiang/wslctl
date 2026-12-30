@@ -1,6 +1,8 @@
 //! Parse captured Windows probe results without running commands.
 #[cfg(any(test, all(windows, target_arch = "x86_64")))]
 mod health;
+#[cfg(any(test, all(windows, target_arch = "x86_64")))]
+mod initial_password;
 #[derive(Debug, PartialEq, Eq)]
 pub enum Runtime {
     Installed([u32; 3]),
@@ -135,7 +137,7 @@ mod tests {
 }
 
 /// Both the CLI parser and the Windows event reader use this allowlist.
-pub const SNAPSHOT_VERSIONS: [&str; 16] = [
+pub const SNAPSHOT_VERSIONS: [&str; 17] = [
     env!("CARGO_PKG_VERSION"),
     "3.0.0-alpha.11",
     "3.0.0-alpha.12",
@@ -152,6 +154,7 @@ pub const SNAPSHOT_VERSIONS: [&str; 16] = [
     "3.0.0-alpha.23",
     "3.0.0-alpha.24",
     "3.0.0-alpha.25",
+    "0.1.0-rc.1",
 ];
 
 mod deployment;
@@ -165,7 +168,18 @@ mod host;
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod native;
 #[cfg(all(windows, target_arch = "x86_64"))]
-pub use host::{backup_location, execute_with_distribution, location};
+pub use host::{
+    backup_location, execute_with_distribution, gitea::gitea_initial_password, location,
+};
+
+#[cfg(not(all(windows, target_arch = "x86_64")))]
+pub fn gitea_initial_password(_: &str, _: Option<&str>) -> Result<String> {
+    Err(Failure::new(
+        "host",
+        "windows.unsupported",
+        "仅支持在 Windows x64 上执行此操作",
+    ))
+}
 #[cfg(not(all(windows, target_arch = "x86_64")))]
 pub fn location(distro: &str) -> Result<String> {
     Ok(format!(r"%LOCALAPPDATA%\wslctl\instances\{distro}"))

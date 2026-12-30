@@ -651,7 +651,7 @@ fn tab_presets_and_git_identity_do_not_leak_between_instances() {
         slint::platform::update_timers_and_animations();
     };
     click(635., 114.);
-    assert_eq!(ui.get_dev_count(), "5/13");
+    assert_eq!(ui.get_dev_count(), "5/14");
     assert_eq!(ui.get_tool_count(), "0/18");
     ui.set_git_email("dev@example.org".into());
     click(457., 113.);
@@ -674,7 +674,7 @@ fn tab_presets_and_git_identity_do_not_leak_between_instances() {
     }
     ui.set_source_choice(0);
     click(852., 114.);
-    assert_eq!(ui.get_dev_count(), "5/13");
+    assert_eq!(ui.get_dev_count(), "5/14");
     assert_eq!(ui.get_tool_count(), "0/18");
     assert_eq!(ui.get_git_email(), "dev@example.org");
     click(635., 114.);
@@ -781,7 +781,7 @@ fn scrolled_wizard_keeps_confirmation_reachable_and_upgrade_explicit() {
     };
     // Only Zsh is required when enabling suggestions.
     click(245., 248.);
-    assert_eq!(ui.get_dev_count(), "2/13");
+    assert_eq!(ui.get_dev_count(), "2/14");
     assert!(!ui.get_needs_git());
     click(245., 248.);
     assert_eq!(ui.get_total(), 0);
@@ -977,6 +977,7 @@ fn visible_combo_boxes_keep_the_chosen_sources_across_language_switches() {
     ui.set_fnm_choice(1);
     ui.set_node_choice(2);
     ui.set_pnpm_choice(1);
+    ui.set_docker_choice(2);
     for chinese in [true, false] {
         switch(chinese);
         assert_eq!(ui.get_connection(), 2);
@@ -984,7 +985,86 @@ fn visible_combo_boxes_keep_the_chosen_sources_across_language_switches() {
         assert_eq!(ui.get_fnm_choice(), 1);
         assert_eq!(ui.get_node_choice(), 2);
         assert_eq!(ui.get_pnpm_choice(), 1);
+        assert_eq!(ui.get_docker_choice(), 2);
     }
+    ui.set_panel("".into());
+    ui.set_page(0);
+    ui.set_setup(2);
+    ui.set_docker_selected(true);
+    ui.set_docker_source(1);
+    for chinese in [true, false] {
+        switch(chinese);
+        assert_eq!(ui.get_docker_source(), 1);
+        assert_eq!(ui.get_docker_choice(), 2);
+    }
+}
+
+#[test]
+fn software_settings_are_scoped_to_the_instance_and_allow_config_only_edits() {
+    use wslctl_engine::{Gitea, SoftwareDraft};
+    use wslctl_storage::Software;
+    let win = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    slint::platform::set_platform(Box::new(Headless(win))).unwrap();
+    let ui = Wizard::new().unwrap();
+    let draft = software::connect(&ui);
+    let plan = || {
+        let mut result = Software::default();
+        software::apply(&ui, &draft.borrow(), &mut result).then_some(result)
+    };
+    assert!(!ui.get_has_options());
+    ui.invoke_pick("gitea".into(), true);
+    assert!(ui.get_has_options());
+    assert!(!ui.get_needs_git());
+    let local = plan().unwrap();
+    assert_eq!(local.selection.csv(), "docker,gitea");
+    assert_eq!(local.sources.docker.as_deref(), Some("official"));
+    assert_eq!(local.gitea, Some(Gitea::default()));
+    assert_eq!(ui.get_gitea_url(), "http://localhost:3000/");
+    ui.set_gitea_lan(true);
+    assert!(plan().is_none());
+    assert_eq!(ui.get_setup(), 2);
+    ui.set_gitea_host("192.168.1.30".into());
+    ui.set_gitea_web("2222".into());
+    assert!(plan().is_none());
+    ui.set_gitea_web("65536".into());
+    assert!(plan().is_none());
+    ui.set_gitea_web("8443".into());
+    ui.invoke_pick("git".into(), true);
+    ui.set_docker_source(2);
+    let deployed = plan().unwrap();
+    assert_eq!(deployed.git_credential_store, Some(true));
+    assert_eq!(deployed.sources.docker.as_deref(), Some("1ms"));
+    assert_eq!(ui.get_gitea_url(), "https://192.168.1.30:8443/");
+
+    software::reset(
+        &ui,
+        &draft,
+        SoftwareDraft::for_instance(deployed.selection.clone(), false),
+    );
+    software::load(&ui, &deployed);
+    assert!(ui.get_gitea_installed());
+    assert!(!ui.get_needs_git());
+    assert_eq!(ui.get_docker_source(), 2);
+    let unchanged = plan().unwrap();
+    assert!(unchanged.selection.csv().is_empty());
+    assert_eq!(unchanged.git_credential_store, None);
+    assert_eq!(unchanged.sources.docker, None);
+    ui.set_git_store(false);
+    ui.set_docker_source(0);
+    let edits = plan().unwrap();
+    assert!(edits.selection.has("git"));
+    assert!(edits.selection.has("docker"));
+    assert!(!edits.selection.has("gitea"));
+    assert_eq!(edits.git_credential_store, Some(false));
+    assert_eq!(edits.sources.docker.as_deref(), Some("official"));
+
+    ui.set_docker_default(1);
+    ui.invoke_target_edited();
+    assert!(ui.get_git_store());
+    assert!(!ui.get_gitea_installed());
+    assert!(ui.get_gitea_host().is_empty());
+    ui.invoke_pick("docker".into(), true);
+    assert_eq!(plan().unwrap().sources.docker.as_deref(), Some("daocloud"));
 }
 
 #[test]

@@ -1,4 +1,6 @@
 import { Ui } from "labels.slint";
+import { En } from "../../../locales/en/gui.slint";
+import { Zh } from "../../../locales/zh-CN/gui.slint";
 import { ComboBox } from "std-widgets.slint";
 
 // Slint resets a ComboBox to its first item when its model changes. Recreate
@@ -18,4 +20,9 @@ export component LocalizedCombo inherits Rectangle {
         model: root.english; enabled: root.enabled;
         current-index <=> root.current-index;
     }
+}
+
+export component DockerSource inherits LocalizedCombo {
+    english: [En.official, En.daocloud, En.one-ms];
+    chinese: [Zh.official, Zh.daocloud, Zh.one-ms];
 }

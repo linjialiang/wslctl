@@ -183,9 +183,107 @@ fn matches_list() {
     let p = &preview["plan"];
     assert_eq!(p["user"], "dev");
     assert_eq!(p["distro"], "Demo");
-    for key in ["windows", "base"] {
-        assert_eq!(p[key], list["catalogs"][key]["items"]);
+    assert_eq!(p["windows"], list["catalogs"]["windows"]["items"]);
+    let mut base = list["catalogs"]["base"]["items"].clone();
+    let docker = base
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|item| item["id"] == "docker")
+        .unwrap();
+    docker["packages"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|pkg| pkg != "curl");
+    for (field, key) in [
+        ("versions", "gitea"),
+        ("sha256", "gitea"),
+        ("sha256", "giteaImage"),
+    ] {
+        let fields = docker[field].as_object_mut().unwrap();
+        assert!(fields.remove(key).is_some());
+        if fields.is_empty() {
+            docker.as_object_mut().unwrap().remove(field);
+        }
     }
+    assert_eq!(p["base"], base);
+    assert_eq!(p["gitCredentialStore"], true);
+    assert_eq!(p["downloadSources"]["docker"], "official");
+    assert!(p["gitea"].is_null());
+}
+
+#[test]
+fn services_are_explicit_and_never_expose_a_password() {
+    let preview = |options: &[&str], code| {
+        let mut args = vec![
+            "install",
+            "--dry-run",
+            "--user",
+            "dev",
+            "--json",
+            "--components",
+        ];
+        args.extend_from_slice(options);
+        invoke(&args, code)
+    };
+    let local = preview(&["gitea"], 0);
+    let p = &local["plan"];
+    assert_eq!(p["components"], serde_json::json!(["docker", "gitea"]));
+    assert_eq!(p["giteaUrl"], "http://localhost:3000/");
+    assert_eq!(p["gitea"]["sshPort"], 2222);
+    assert_eq!(p["downloadSources"]["docker"], "official");
+    assert!(p["gitCredentialStore"].is_null());
+    assert!(
+        p["packages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == "curl")
+    );
+    for source in ["daocloud", "1ms", "official"] {
+        let lan = preview(
+            &[
+                "git,gitea",
+                "--git-credential-store",
+                "off",
+                "--docker-source",
+                source,
+                "--gitea-access",
+                "lan",
+                "--gitea-host",
+                "192.168.9.2",
+                "--gitea-web-port",
+                "4443",
+                "--gitea-ssh-port",
+                "2022",
+            ],
+            0,
+        );
+        assert_eq!(lan["plan"]["gitCredentialStore"], false);
+        assert_eq!(lan["plan"]["downloadSources"]["docker"], source);
+        assert_eq!(lan["plan"]["giteaUrl"], "https://192.168.9.2:4443/");
+        assert_eq!(lan["plan"]["gitea"]["sshPort"], 2022);
+        assert!(!lan.to_string().contains("gitea_password"));
+    }
+    for invalid in [
+        &["git", "--docker-source", "official"][..],
+        &["docker", "--git-credential-store", "off"],
+        &["docker", "--gitea-access", "local"],
+        &["docker", "--docker-source", "other"],
+        &["gitea", "--gitea-access", "lan"],
+        &["gitea", "--gitea-host", "git.lan"],
+        &["gitea", "--gitea-web-port", "2222"],
+        &["gitea", "--gitea-ssh-port", "0"],
+    ] {
+        assert_eq!(preview(invalid, 2)["errorCode"], "cli.invalid");
+    }
+    assert_eq!(
+        invoke(
+            &["gitea", "initial-password", "--distro", "Demo", "--json"],
+            2
+        )["errorCode"],
+        "cli.invalid"
+    );
 }
 
 #[test]
@@ -543,14 +641,14 @@ fn software_groups_preserve_legacy_ids_and_explain_recommendations() {
     let list = invoke(&["list", "--json"], 0);
     let entries = list["software"].as_array().unwrap();
     let pairs = list["options"].as_array().unwrap();
-    assert_eq!(entries.len(), 31);
+    assert_eq!(entries.len(), 32);
     assert_eq!(entries.len(), pairs.len());
     for (item, pair) in entries.iter().zip(pairs) {
         assert_eq!(item["id"], pair[0]);
         assert_eq!(item["name"], pair[1]);
         assert!(!item["description"].as_str().unwrap().is_empty());
     }
-    for (group, size, recommended) in [("development", 13, 5), ("utilities", 18, 6)] {
+    for (group, size, recommended) in [("development", 14, 5), ("utilities", 18, 6)] {
         let items = entries.iter().filter(|e| e["group"] == group);
         assert_eq!(items.clone().count(), size);
         assert_eq!(
@@ -654,6 +752,7 @@ fn snapshot_accepts_current_and_previous_versions_without_reading_windows_files(
         "3.0.0-alpha.23",
         "3.0.0-alpha.24",
         "3.0.0-alpha.25",
+        "0.1.0-rc.1",
         "3.0.0-alpha.17",
     ] {
         let response = invoke(

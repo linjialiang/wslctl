@@ -20,6 +20,7 @@
 | `install-native` | 使用 `--distribution`、`--distro` 和 `--root` 原生安装 |
 | `scan-disks`、`link` | 扫描 `--root`，核对 `--distro` 和 `--path` 后[关联磁盘](../guide/instances.md) |
 | `configure`、`check` | 补装或核验受管实例。`check --windows-only` 只核对实例身份。来宾检查可能启动实例 |
+| `gitea initial-password` | 指定 `--distro <名称>`，仅显示一次 `wslctl-admin` 的临时密码。需要交互终端，拒绝重定向和 `--json` |
 | `upgrade-agent` | 仅在存在兼容的 wsl 管家记录时，明确指定 `--distro` 和 `--yes` 升级管理助手。原 DevKit 任务请使用原产品继续 |
 | `update` | 用 `--component ohmyzsh --distro <名称> --yes` 更新 Oh My Zsh |
 | `resume` | 使用原 Windows 账号继续任务，沿用已保存的选择 |
@@ -29,6 +30,20 @@
 | `ssh-keys` | 为已核验实例和账号[检查或授权密钥](../guide/ssh.md) |
 | `network show`、`network set`、`network test` | [检查或设置代理与镜像](../guide/network.md) |
 | `diagnostics` | 生成[诊断报告](diagnostics.md)。`--snapshot` 只读取本地事件和待办信息 |
+
+## Git、Docker 和 Gitea 选项
+
+以下参数适用于 `install` 和 `configure`。首次登录、HTTPS 证书核验与局域网设置见[软件指南](../guide/software.md)。
+
+| 选项 | 适用范围与默认值 |
+| --- | --- |
+| `--git-credential-store on` 或 `off` | 适用于 Git。新装默认 `on`。日常账号使用的 `store` 助手会明文保存凭据 |
+| `--docker-source official`、`daocloud` 或 `1ms` | 适用于 Docker Engine 及依赖它的组件。未指定[网络偏好](../guide/network.md)时默认使用 Docker Hub 官方源。`network set` 和 `resume` 也接受此选项 |
+| `--gitea-access local` 或 `lan` | 需选择 `--components gitea`。默认使用本机 HTTP，局域网模式启用 HTTPS |
+| `--gitea-host <主机>` | 仅局域网模式必填。填写私网 IPv4 地址或能解析到该地址的域名 |
+| `--gitea-web-port <端口>`、`--gitea-ssh-port <端口>` | 默认分别为 3000 和 2222。安装前选择 1 至 65535 之间的两个不同端口 |
+
+对受管实例执行 `check --profile base --user dev --distro Debian-work --json`，查看 `windows` 下的 `gitCredentialStore`、`dockerSource`、`gitea`、`giteaUrl`、`giteaFingerprint` 和 `giteaReachable`。最后一项表示 Windows 是否能连通两个 TCP 端口。若为 `false`，即使来宾核验通过，也需检查域名解析、转发和防火墙规则。
 
 ## 自动化
 

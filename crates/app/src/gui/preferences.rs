@@ -1,4 +1,5 @@
 use super::*;
+use software::{docker_choice, docker_source};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -24,6 +25,7 @@ fn choices(ui: &Wizard, s: &Sources) {
     let pos = |id: &str| MIRRORS.iter().position(|s| *s == id).unwrap_or_default() as i32;
     ui.set_node_choice(s.node.as_deref().map(pos).unwrap_or_default());
     ui.set_pnpm_choice(s.pnpm.as_deref().map(pos).unwrap_or_default());
+    ui.set_docker_choice(docker_choice(s.docker.as_deref()));
 }
 fn read(ui: &Wizard) -> Result<Settings> {
     let mode = match ui.get_connection() {
@@ -56,12 +58,16 @@ fn read(ui: &Wizard) -> Result<Settings> {
             ),
             node: source(ui.get_node_choice()),
             pnpm: source(ui.get_pnpm_choice()),
+            docker: docker_source(ui.get_docker_choice()),
         },
     };
     s.validate()?;
     Ok(s)
 }
 pub(super) fn connect(ui: &Wizard) {
+    if let Ok(s) = prefs::load() {
+        ui.set_docker_default(docker_choice(s.sources.docker.as_deref()));
+    }
     let weak = ui.as_weak();
     let serial = Rc::new(Cell::new(0u64));
     let best = Rc::new(RefCell::new(Sources::default()));
@@ -81,7 +87,13 @@ pub(super) fn connect(ui: &Wizard) {
             "close"=>{serial.set(serial.get()+1);ui.set_testing(false);ui.set_panel("".into());}
             "reset"=>{show(&ui,Settings::default());ui.set_network_message("点击保存后生效。".into())}
             "save"=>match read(&ui).and_then(|s|prefs::save(&s)){
-                Ok(())=>ui.set_panel("".into()),Err(e)=>ui.set_network_message(e.message.into())
+                Ok(())=>{
+                    if !ui.get_docker_installed() && ui.get_docker_source() == ui.get_docker_default() {
+                        ui.set_docker_source(ui.get_docker_choice());
+                    }
+                    ui.set_docker_default(ui.get_docker_choice());
+                    ui.set_panel("".into());
+                },Err(e)=>ui.set_network_message(e.message.into())
             },
             "scores"=>match read(&ui){
                 Ok(_)=>{ui.set_panel("scores".into());ui.set_recommended_source(false);ui.set_comparison("点击 Windows 预检，或填写受管实例名进行 Debian 实测。检测不会安装软件。".into())}

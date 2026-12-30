@@ -26,6 +26,7 @@ use wslctl_download::{self as download, https};
 use wslctl_storage::{Phase, Software, Store, Target, Task};
 
 mod bootstrap;
+pub mod gitea;
 mod guest;
 mod install;
 mod ssh_guest;
@@ -707,7 +708,7 @@ fn execute_bound(
     target: Option<Target>,
     caller: Option<&str>,
     user: Option<&str>,
-    software: Software,
+    mut software: Software,
     invocation: Invocation<'_, '_>,
 ) -> Result<Value> {
     let (continuation, distribution) = match invocation {
@@ -722,7 +723,18 @@ fn execute_bound(
     }) {
         return Err(debian::CHOICE);
     }
-    if !software.selection.valid() || software.pending || software.ohmyzsh.is_some() {
+    if mode == "install" {
+        gitea::defaults(&mut software, &Software::default())?;
+    }
+    if !software.selection.valid()
+        || !software.sources.valid()
+        || (mode != "configure" && !software.valid_choices())
+        || software.pending
+        || software.ohmyzsh.is_some()
+        || (mode != "resume"
+            && software.sources.docker.is_some()
+            && !software.selection.has("docker"))
+    {
         return Err(failure("software.selection"));
     }
     if mode == "install"
@@ -821,6 +833,12 @@ fn execute_bound(
         {
             return Err(invalid());
         }
+        if mode == "configure" {
+            gitea::defaults(&mut software, &task.software)?;
+            if !software.valid_choices() {
+                return Err(failure("software.selection"));
+            }
+        }
         if mode == "configure"
             && software.selection.has("git")
             && (task.software.pending
@@ -849,8 +867,7 @@ fn execute_bound(
                 task.base_user = Some(u.to_owned());
             }
             task.software.apt_source = software.apt_source;
-            task.software.sources = software.sources.clone();
-            task.software.add_components(&software.selection);
+            task.software.merge_choices(&software);
             task.software.protected = software.protected;
             task.software.fallback = software.fallback;
             task.software.noninteractive = software.noninteractive;
@@ -933,10 +950,27 @@ fn execute_bound(
         if !software.sources.valid() {
             return Err(crate::preferences::INVALID);
         }
+        if let Some(store) = software.git_credential_store {
+            args.push_str(if store {
+                " --git-credential-store on"
+            } else {
+                " --git-credential-store off"
+            });
+        }
+        if let Some(config) = &software.gitea {
+            args.push_str(&format!(
+                " --gitea-web-port {} --gitea-ssh-port {}",
+                config.web_port, config.ssh_port
+            ));
+            if let Some(host) = &config.lan_host {
+                args.push_str(&format!(" --gitea-access lan --gitea-host {host}"));
+            }
+        }
         for (flag, source) in [
             ("fnm", &software.sources.fnm),
             ("node", &software.sources.node),
             ("pnpm", &software.sources.pnpm),
+            ("docker", &software.sources.docker),
         ] {
             if let Some(value) = source {
                 args.push_str(&format!(" --{flag}-source {value}"))
@@ -963,9 +997,25 @@ fn execute_bound(
             return Err(e);
         }
         return match code {
-            0 => Ok(
-                json!({"verified":true,"elevated":true,"distro":target.as_ref().map(|t| &t.distro).or_else(||pending.as_ref().map(|p|&p.target.distro))}),
-            ),
+            0 => {
+                let expected = target
+                    .as_ref()
+                    .or_else(|| pending.as_ref().map(|p| &p.target))
+                    .ok_or(STATE)?;
+                let (task, old) = wizard::settings(&expected.distro)?;
+                if old.is_some()
+                    || &task.target != expected
+                    || pending
+                        .as_ref()
+                        .is_some_and(|p| p.started_ns() != task.started_ns())
+                {
+                    return Err(invalid());
+                }
+                Ok(gitea::report(
+                    json!({"verified":true,"elevated":true,"distro":expected.distro}),
+                    &task.software,
+                ))
+            }
             4 => Err(Failure {
                 stage: "guest",
                 code,
@@ -1013,6 +1063,16 @@ fn execute_bound(
                 && task.software.sources.fnm != software.sources.fnm
             {
                 task.software.offline.remove("fnm");
+            }
+            if software.sources.docker.is_some()
+                && software.sources.docker != task.software.sources.docker
+            {
+                if !task.software.selection.has("docker")
+                    || task.guest_step == Some(wslctl_storage::GuestStep::Check)
+                {
+                    return Err(failure("software.selection"));
+                }
+                task.software.rechecked.remove("docker");
             }
             task.software.sources.override_with(&software.sources);
             task.software.noninteractive = software.noninteractive;

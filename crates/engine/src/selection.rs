@@ -32,6 +32,7 @@ options! {
         ("highlighting","Zsh 语法高亮","标记命令与语法，只需 Zsh",true),
         ("ssh","SSH 服务","启用实例内的远程登录服务",false),
         ("docker","Docker Engine","运行容器，授予高权限",false),
+        ("gitea","Gitea","自托管 Git 服务，依赖 Docker",false),
         ("compose","Docker Compose","编排多容器，依赖 Docker",false),
         ("buildx","Docker Buildx","构建镜像，依赖 Docker",false),
         ("fnm","fnm","管理 Node.js 版本",false),
@@ -65,6 +66,7 @@ const REQUIRES: &[(&str, &str)] = &[
     ("ohmyzsh", "zsh"),
     ("autosuggestions", "zsh"),
     ("highlighting", "zsh"),
+    ("gitea", "docker"),
     ("compose", "docker"),
     ("buildx", "docker"),
     ("pnpm", "node"),
@@ -95,6 +97,12 @@ impl Selection {
     }
     pub fn valid(&self) -> bool {
         self.0.is_empty() || Self::parse(&self.csv()).as_ref() == Ok(self)
+    }
+    /// A server must never be added silently when extending the catalog.
+    pub fn base() -> Self {
+        let mut selected = Self::full();
+        selected.toggle("gitea", false);
+        selected
     }
     pub fn full() -> Self {
         Self(OPTIONS.iter().map(|(s, _)| s.to_string()).collect())
@@ -165,12 +173,18 @@ impl Selection {
                         _ => false,
                     },
                     "docker" => match p.as_str() {
+                        "curl" => self.has("gitea"),
                         "docker-compose" => self.has("compose"),
                         "docker-buildx" => self.has("buildx"),
                         _ => true,
                     },
                     _ => true,
                 });
+                if i.id == "docker" && !self.has("gitea") {
+                    i.versions.remove("gitea");
+                    i.sha256.remove("gitea");
+                    i.sha256.remove("giteaImage");
+                }
                 i
             })
             .collect()

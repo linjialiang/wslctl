@@ -34,6 +34,10 @@ Prepare disposable Windows 10 LTSC 2021 and Windows 11 LTSC 2024 x64 machines wi
 | Platform update | Verify update → version check → online list. Test default failure, explicit web or MSI retry, an additional reboot, a single Debian result and reuse of a healthy runtime |
 | Deployment | Fresh distribution only and configured Debian, name and junction conflicts, low space, interrupted download, pause after registration and continuation without duplicate registration |
 | Guest | Check registered path, architecture, release, UID, default login, project directory, systemd, Git, Zsh, SSH listener, local Docker, Compose, Buildx, Node.js and pnpm against the actual plan |
+| Git credentials | Check the daily user's default and opt-out with disposable credentials. Preserve root and pre-existing helpers, including URL-specific entries. Check backup exposure |
+| Docker mirrors | Exercise official → DaoCloud → 1ms → official. Check active settings, unrelated daemon options, unmanaged conflicts, interrupted reload and rollback |
+| Gitea | Confirm opt-in and Docker dependency. Test port and container conflicts, digest mismatch, SQLite persistence, interrupted creation, single retrieval across GUI and CLI, mandatory password change, local access, LAN certificate and both ports from a second device |
+| Compatibility | Upgrade a compatible 0.1.0-rc.1 receipt. Verify that old settings persist until changed explicitly. Resume a supported pending task without adding Gitea |
 | APT and recovery | Inspect account conflict, occupied lock, partial transaction, certificate package script failure, declined fallback, deferred dependency and later configuration. Confirm a clean audit and dependency recheck after any approved repair |
 | Coexistence | Check original DevKit data, external and protected registrations, SSH identities, linked VHDX protection and other running instances before and after operations |
 | Backup and restore | Export selected guests only. Reject interruption, low space and modified archives. Restore a trusted copy with a distinct ID in a fresh directory. Compare sample hashes, permissions, links and application data while isolated |

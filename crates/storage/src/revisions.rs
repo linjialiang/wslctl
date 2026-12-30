@@ -8,7 +8,7 @@ impl Task {
     pub fn migrating_configuration(&self) -> bool {
         matches!(
             self.version.as_str(),
-            "3.0.0-alpha.23" | "3.0.0-alpha.24" | "3.0.0-alpha.25"
+            "3.0.0-alpha.23" | "3.0.0-alpha.24" | "3.0.0-alpha.25" | "0.1.0-rc.1"
         ) && self.guest_step == Some(GuestStep::Configure)
     }
     /// The original version is still present on a migration candidate. Only
@@ -20,7 +20,7 @@ impl Task {
                 self.phase == Phase::Import && self.distribution.is_none()
             }
             "3.0.0-alpha.19" | "3.0.0-alpha.20" | "3.0.0-alpha.21" | "3.0.0-alpha.22"
-            | "3.0.0-alpha.23" | "3.0.0-alpha.24" | "3.0.0-alpha.25" => {
+            | "3.0.0-alpha.23" | "3.0.0-alpha.24" | "3.0.0-alpha.25" | "0.1.0-rc.1" => {
                 matches!(self.phase, Phase::Runtime | Phase::Import)
                     || (self.phase == Phase::Verify
                         && (self.guest_step == Some(GuestStep::Prepare)
@@ -32,10 +32,14 @@ impl Task {
             _ => false,
         };
         // Source overrides and per-component recovery choices date from alpha.24.
-        let supports_choices = matches!(self.version.as_str(), "3.0.0-alpha.24" | "3.0.0-alpha.25");
+        let supports_choices = matches!(
+            self.version.as_str(),
+            "3.0.0-alpha.24" | "3.0.0-alpha.25" | "0.1.0-rc.1"
+        );
         let saved_choices =
             supports_choices && self.migrating_configuration() && self.phase == Phase::Verify;
-        if self.release_confirmed
+        if !self.software.legacy_services()
+            || self.release_confirmed
             || self.runtime_update.is_some()
             || (!supports_choices && !self.software.sources.is_empty())
             || (!saved_choices
@@ -200,6 +204,7 @@ impl Store {
             "3.0.0-alpha.23" => "alpha23-",
             "3.0.0-alpha.24" => "alpha24-",
             "3.0.0-alpha.25" => "alpha25-",
+            "0.1.0-rc.1" => "rc1-",
             _ => return Err(Error::Conflict),
         };
         fs::create_dir_all(archive).map_err(Error::Io)?;
@@ -483,6 +488,7 @@ mod tests {
             "3.0.0-alpha.23",
             "3.0.0-alpha.24",
             "3.0.0-alpha.25",
+            "0.1.0-rc.1",
         ] {
             let mut task = before_install();
             task.version = version.into();
@@ -538,7 +544,7 @@ mod tests {
                     late.migrated(AptSource::Keep).is_ok(),
                     matches!(
                         version,
-                        "3.0.0-alpha.23" | "3.0.0-alpha.24" | "3.0.0-alpha.25"
+                        "3.0.0-alpha.23" | "3.0.0-alpha.24" | "3.0.0-alpha.25" | "0.1.0-rc.1"
                     ) && step == GuestStep::Configure
                 );
             }

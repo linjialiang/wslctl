@@ -1,5 +1,6 @@
 mod catalog;
 mod distribution;
+mod gitea;
 mod keys;
 mod library;
 mod manager;
@@ -657,17 +658,18 @@ fn launch(ui: &Wizard, job: Job, owner: Option<String>) {
                 )
             },
         );
-        let registration = match &out {
+        let completed_task = match &out {
             Ok(Outcome::Done(v))
                 if v["verified"] == false
-                    || v["passed"]
-                        .as_array()
-                        .is_some_and(|items| items.iter().any(|id| id == "ssh")) =>
+                    || v["gitea"].is_object()
+                    || v["passed"].as_array().is_some_and(|items| {
+                        items.iter().any(|id| id == "ssh" || id == "gitea")
+                    }) =>
             {
                 wizard::settings(&target.distro)
                     .ok()
                     .filter(|(t, old)| t.target == target && old.is_none())
-                    .and_then(|(t, _)| t.registration)
+                    .map(|(t, _)| t)
             }
             _ => None,
         };
@@ -704,7 +706,22 @@ fn launch(ui: &Wizard, job: Job, owner: Option<String>) {
                 message(&ui, e.message, true);
                 return;
             }
-            ui.set_selected_registration(registration.unwrap_or_default().into());
+            ui.set_gitea_installed(false);
+            if let Some(t) = completed_task.as_ref()
+                && t.software.effective().has("gitea")
+            {
+                software::load(&ui, &t.software);
+                ui.set_gitea_installed(true);
+                ui.set_gitea_unreachable(
+                    matches!(&out, Ok(Outcome::Done(v)) if v["giteaReachable"] == false),
+                );
+            }
+            ui.set_selected_registration(
+                completed_task
+                    .and_then(|t| t.registration)
+                    .unwrap_or_default()
+                    .into(),
+            );
             ui.set_recovery_blocked(!matches!(saved, Ok(None)));
             ui.set_saved_token("".into());
             ui.set_resuming(false);
@@ -778,9 +795,10 @@ pub fn open(flag: Option<&str>, arg: Option<String>) -> ExitCode {
     };
     setup_language(&ui);
     ui.set_administrator(wizard::is_administrator());
-    let selected = software::connect(&ui);
     preferences::connect(&ui);
+    let selected = software::connect(&ui);
     keys::connect(&ui);
+    gitea::connect(&ui);
     let weak = ui.as_weak();
     ui.on_browse_location(move || {
         let Some(ui) = weak.upgrade() else { return };
@@ -1034,6 +1052,10 @@ pub fn open(flag: Option<&str>, arg: Option<String>) -> ExitCode {
     let weak = ui.as_weak();
     ui.window().on_close_requested(move || {
         if let Some(ui) = weak.upgrade() {
+            if ui.get_panel() == "gitea" {
+                ui.invoke_gitea_action("close".into());
+                return CloseRequestResponse::KeepWindowShown;
+            }
             if ui.get_panel() == "keys" {
                 ui.invoke_ssh_action("close".into());
                 return CloseRequestResponse::KeepWindowShown;
@@ -1261,7 +1283,7 @@ pub fn open(flag: Option<&str>, arg: Option<String>) -> ExitCode {
                 ui.set_setup(1);
                 return;
             }
-            if step == 1 && ui.get_needs_git() {
+            if step == 1 && ui.get_has_options() {
                 ui.set_setup(2);
                 return;
             }
@@ -1281,6 +1303,9 @@ pub fn open(flag: Option<&str>, arg: Option<String>) -> ExitCode {
             } else {
                 None
             };
+            if user.is_some() && !software::apply(&ui, &selected.borrow(), &mut software) {
+                return;
+            }
             if step != 3 {
                 ui.set_plan_path(target.location.as_str().into());
                 ui.set_setup(3);
@@ -1296,9 +1321,6 @@ pub fn open(flag: Option<&str>, arg: Option<String>) -> ExitCode {
                 };
                 ui.set_git_name("".into());
                 ui.set_git_email("".into());
-            }
-            if user.is_some() {
-                software.selection = selected.borrow().additions();
             }
         }
         if let Some(token) = resume.as_deref() {

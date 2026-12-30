@@ -6,12 +6,12 @@ Manage Windows Subsystem for Linux from a Windows x64 wizard or the command line
 
 ## Download and verify
 
-Open **Releases** in the wslctl repository on GitHub, Gitee or CNB. For a release candidate, look for the prerelease tag (for example, `v0.1.0-rc.1`). Download `wslctl-<version>-windows-x64.zip` and `SHA256SUMS` from the same release. The ZIP includes both programs, which must stay together for the CLI to configure sign-in startup. The local Gitea repository stores source only.
+Open **Releases** in the wslctl repository on GitHub, Gitee or CNB. For a release candidate, look for the prerelease tag (for example, `v0.1.0-rc.2`). Download `wslctl-<version>-windows-x64.zip` and `SHA256SUMS` from the same release. The ZIP includes both programs, which must stay together for the CLI to configure sign-in startup. The local Gitea repository stores source only.
 
-For version 0.1.0-rc.1, run these commands from the download folder. Compare the first hash with the ZIP entry before extraction, then run the other two from the extracted folder and compare both executable hashes. Stop on a mismatch. The initial build is unsigned.
+For version 0.1.0-rc.2, run these commands from the download folder. Compare the first hash with the ZIP entry before extraction, then run the other two from the extracted folder and compare both executable hashes. Stop on a mismatch. The initial build is unsigned.
 
 ~~~powershell
-certutil -hashfile wslctl-0.1.0-rc.1-windows-x64.zip SHA256
+certutil -hashfile wslctl-0.1.0-rc.2-windows-x64.zip SHA256
 certutil -hashfile wslctl.exe SHA256
 certutil -hashfile wslctl-cli.exe SHA256
 ~~~
@@ -23,6 +23,8 @@ Use Windows 10/11 x64 (build 19041 or later) with hardware virtualization, Inter
 1. Open `wslctl.exe`. Select **English** or **简体中文**. The wizard remembers your selection for your Windows account.
 2. Inspect the host. Prepare the WSL platform if required, then select a distribution, an unused name and a local folder.
 3. For managed Debian, review the Linux account, package source and selected tools before confirming. Keep the program in place through any restart.
+
+When installing Git, the daily account defaults to saving HTTPS credentials in **plaintext**. Clear that option to opt out. You can also [host Gitea](docs/guide/software.md) in a local Docker container. Select it explicitly to enable the server. [Docker Hub downloads](docs/guide/network.md) use the official source by default, with DaoCloud and 1ms available per instance.
 
 For automation, use `wslctl-cli.exe`. It defaults to English on every invocation. Start with a read-only check and preview.
 

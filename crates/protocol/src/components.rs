@@ -9,6 +9,7 @@ pub fn package_owner<'a>(group: &'a str, package: &'a str) -> Option<&'a str> {
         ("apt", p) => Some(p),
         ("zsh", "zsh-autosuggestions") => Some("autosuggestions"),
         ("zsh", "zsh-syntax-highlighting") => Some("highlighting"),
+        ("docker", "curl") => Some("gitea"),
         ("docker", "docker-compose") => Some("compose"),
         ("docker", "docker-buildx") => Some("buildx"),
         ("fnm", "tar" | "gzip" | "libatomic1") => Some("node"),

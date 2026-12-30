@@ -1,7 +1,7 @@
 import { Ui } from "labels.slint";
 import { En } from "../../../locales/en/gui.slint";
 import { Zh } from "../../../locales/zh-CN/gui.slint";
-import { LocalizedCombo } from "localized-combo.slint";
+import { DockerSource, LocalizedCombo } from "localized-combo.slint";
 import { LineEdit, CheckBox, Button, ScrollView } from "std-widgets.slint";
 component Heading inherits Text {
     color: #14293d; font-size: 16px; font-weight: 700; vertical-alignment: center;
@@ -19,6 +19,7 @@ export component NetworkPanel inherits Rectangle {
     in-out property <int> fnm;
     in-out property <int> node;
     in-out property <int> pnpm;
+    in-out property <int> docker;
     in property <bool> testing;
     in property <bool> recommended;
     in property <string> result;
@@ -49,10 +50,11 @@ export component NetworkPanel inherits Rectangle {
         LineEdit { x: 103px; y: 114px; width: 557px; height: 38px; enabled: root.connection != 1; text <=> root.guest; placeholder-text: Ui.proxy-hint; }
         Hint { y: 164px; width: 660px; height: 47px; text: Ui.proxy-help; }
         Rectangle { y: 235px; width: 662px; height: 135px; background: #eff6f8; border-radius: 10px;
-            for label[i] in ["fnm", "Node.js LTS", "pnpm"]: Heading { x: 14px + i * 216px; y: 10px; height: 26px; text: label; }
-            LocalizedCombo { x: 14px; y: 44px; width: 201px; height: 37px; english: [En.latest,En.bundled]; chinese: [Zh.latest,Zh.bundled]; current-index <=> root.fnm; }
-            LocalizedCombo { x: 230px; y: 44px; width: 201px; height: 37px; english: [En.official,En.npmmirror,En.tencent]; chinese: [Zh.official,Zh.npmmirror,Zh.tencent]; current-index <=> root.node; }
-            LocalizedCombo { x: 446px; y: 44px; width: 201px; height: 37px; english: [En.official,En.npmmirror,En.tencent]; chinese: [Zh.official,Zh.npmmirror,Zh.tencent]; current-index <=> root.pnpm; }
+            for label[i] in ["fnm", "Node.js LTS", "pnpm", "Docker Hub"]: Heading { x: 14px + i * 161px; y: 10px; height: 26px; text: label; }
+            LocalizedCombo { x: 14px; y: 44px; width: 151px; height: 37px; english: [En.latest,En.bundled]; chinese: [Zh.latest,Zh.bundled]; current-index <=> root.fnm; }
+            LocalizedCombo { x: 175px; y: 44px; width: 151px; height: 37px; english: [En.official,En.npmmirror,En.tencent]; chinese: [Zh.official,Zh.npmmirror,Zh.tencent]; current-index <=> root.node; }
+            LocalizedCombo { x: 336px; y: 44px; width: 151px; height: 37px; english: [En.official,En.npmmirror,En.tencent]; chinese: [Zh.official,Zh.npmmirror,Zh.tencent]; current-index <=> root.pnpm; }
+            DockerSource { x: 497px; y: 44px; width: 151px; height: 37px; current-index <=> root.docker; }
             Hint { x: 14px; y: 90px; width: 634px; height: 34px; text: Ui.fnm-info; }
         }
         Hint { y: 379px; width: 657px; height: 54px; color: #95401b; text: root.message; }

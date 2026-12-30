@@ -6,12 +6,12 @@
 
 ## 下载与校验
 
-在 GitHub、Gitee 或 CNB 的 wslctl 仓库中打开**发行版（Releases）**，试用候选版时，请在预发布列表中查找对应标签（如 `v0.1.0-rc.1`）。从同一发行版下载 `wslctl-<版本>-windows-x64.zip` 和 `SHA256SUMS`。建议使用完整 ZIP。用命令行设置登录自启时，两个程序需放在同一目录。局域网 Gitea 仅托管源码。
+在 GitHub、Gitee 或 CNB 的 wslctl 仓库中打开**发行版（Releases）**，试用候选版时，请在预发布列表中查找对应标签（如 `v0.1.0-rc.2`）。从同一发行版下载 `wslctl-<版本>-windows-x64.zip` 和 `SHA256SUMS`。建议使用完整 ZIP。用命令行设置登录自启时，两个程序需放在同一目录。局域网 Gitea 仅托管源码。
 
-以 0.1.0-rc.1 为例，在下载目录运行第一条命令，确认 ZIP 的摘要与清单一致后再解压。进入解压目录运行后两条，逐一核对程序摘要。任何摘要不匹配时请停止。初版程序未签名。
+以 0.1.0-rc.2 为例，在下载目录运行第一条命令，确认 ZIP 的摘要与清单一致后再解压。进入解压目录运行后两条，逐一核对程序摘要。任何摘要不匹配时请停止。初版程序未签名。
 
 ~~~powershell
-certutil -hashfile wslctl-0.1.0-rc.1-windows-x64.zip SHA256
+certutil -hashfile wslctl-0.1.0-rc.2-windows-x64.zip SHA256
 certutil -hashfile wslctl.exe SHA256
 certutil -hashfile wslctl-cli.exe SHA256
 ~~~
@@ -23,6 +23,8 @@ certutil -hashfile wslctl-cli.exe SHA256
 1. 双击 `wslctl.exe`，从 **English** 切换到**简体中文**。向导会为当前 Windows 账号保存语言选择。
 2. 先做环境检测。按提示准备 WSL 平台，再选择发行版、未使用的名称和本地目录。
 3. 创建受管 Debian 时，核对 Linux 账号、软件源和组件后确认。重启续装期间请保留程序原位置。
+
+新装 Git 时，日常账号默认以**明文**保存 HTTPS 凭据，可取消此选项。需要自建代码服务时，单独勾选 [Gitea](docs/zh/guide/software.md)，向导会自动带入本地 Docker Engine。[Docker Hub 镜像源](docs/zh/guide/network.md)默认使用官方源，各实例也可单独选择 DaoCloud 或 1ms。
 
 自动化使用 `wslctl-cli.exe`。每次运行默认为英文，可单独指定中文。先进行只读检测和预览。
 

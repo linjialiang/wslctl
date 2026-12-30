@@ -1,7 +1,13 @@
 use super::*;
 use sha2::{Digest, Sha256};
 
+mod credentials;
+mod docker_mirror;
+pub(crate) mod gitea;
+
 fn git(user: &str, write: bool, req: &Request) -> Result<()> {
+    credentials::check_paths("root")?;
+    credentials::check_paths(user)?;
     for account in ["root", user] {
         for (key, value) in [
             ("core.autocrlf", "input"),
@@ -23,26 +29,9 @@ fn git(user: &str, write: bool, req: &Request) -> Result<()> {
             let actual = get()?;
             require(actual.status.success() && actual.stdout == format!("{value}\n").as_bytes())?;
         }
-        let helpers = command(
-            account,
-            &[
-                "git",
-                "config",
-                "--global",
-                "--get-all",
-                "credential.helper",
-            ],
-        )
-        .output()?;
-        require(
-            helpers.status.code() == Some(1)
-                || (helpers.status.success()
-                    && !String::from_utf8_lossy(&helpers.stdout)
-                        .lines()
-                        .any(|s| s.split_whitespace().next() == Some("store"))),
-        )?;
     }
-    identity(user, write, req)
+    identity(user, write, req)?;
+    credentials::ensure(user, write, req.git_credential_store)
 }
 fn append(user: &str, path: &str, text: &str) -> Result<()> {
     run_as(user, &["test", "!", "-L", path])?;
@@ -230,6 +219,12 @@ fn docker(user: &str, write: bool, req: &Request) -> Result<()> {
         )
         .is_ok_and(|v| !v.is_empty())
         {
+            if req.sources.docker.is_some() {
+                docker_mirror::ensure(write, req.sources.docker_mirror())?;
+            }
+            if req.selection.has("gitea") {
+                gitea::ensure(write, req)?;
+            }
             return Ok(());
         }
         if attempt == 15 {

@@ -21,7 +21,28 @@
 | Debian | `--apt-source ustc` 或 `official`。新建默认中科大镜像，补装默认保留现有源 |
 | fnm | `--fnm-source github` 或 `builtin` |
 | Node.js 与 pnpm | `--node-source` 与 `--pnpm-source` 均可独立选择 `official`、`npmmirror` 或 `tencent` |
+| Docker Hub | `--docker-source official`（默认）、`daocloud` 或 `1ms` |
 
 APT 先用隔离索引核对签名、发行代号和候选包，将需要变更的文件备份到 `/var/lib/wslctl/apt-backups/`，再启用 `/etc/apt/sources.list.d/wslctl.sources`。发现第三方改动时会停止替换。备份可能包含私有软件源信息。切源回退仅恢复配置文件。
 
 fnm 和 Oh My Zsh 提供内置备用资源。fnm 下载停滞后，可按提示切至内置版本。离线补装 Node.js、pnpm 和 APT 软件需要完整且已核验的归档。仅有版本基线时仍需下载。失败后请参阅[故障恢复](recovery.md)。
+
+## Docker Hub 镜像源
+
+[Docker 守护进程的镜像配置](https://docs.docker.com/docker-hub/image-library/mirror/)对**所选 Debian 实例中所有从 Docker Hub 拉取镜像的操作**生效，包含 Gitea。其他镜像仓库、Docker Desktop 和其他实例保持不变。默认直连 Docker Hub。请仅选择你信任的第三方镜像服务。
+
+| 选项 | 地址 |
+| --- | --- |
+| `official` | Docker Hub 官方源，不添加加速地址 |
+| `daocloud` | `https://docker.m.daocloud.io` |
+| `1ms` | `https://docker.1ms.run` |
+
+在网络设置或 `network set` 中选择以后新装 Docker 时的默认来源。命令会同时设置代理模式，请先核对现有代理。下例使用系统代理。针对单个实例，选择 Docker 并给 `install` 或 `configure` 加上 `--docker-source`。要恢复官方源，请选择 `official`。
+
+~~~powershell
+.\wslctl-cli.exe network show --json
+.\wslctl-cli.exe network set --mode system --docker-source daocloud --yes
+.\wslctl-cli.exe configure --distro Debian-work --user dev --components docker --docker-source 1ms
+~~~
+
+wsl 管家仅管理 `/etc/docker/daemon.json` 中的 `registry-mirrors`，保留其他选项。修改前在 `/var/lib/wslctl/docker-backups` 备份，修改后重新加载配置并核对生效的镜像地址。若原有镜像配置冲突，请检查守护进程配置及服务当前状态，避免删除配置或备份来绕过检查。

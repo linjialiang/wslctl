@@ -12,6 +12,7 @@ unsafe_code = "deny"
 [dependencies]
 ssh-key = { version = "0.6.7", default-features = false, features = ["std","ed25519","encryption","getrandom"] }
 zeroize = "1"
+getrandom = "0.4"
 base64="0.22"
 semver="1"
 regex = "1"

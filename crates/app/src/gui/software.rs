@@ -1,7 +1,21 @@
 use super::{OptionRow, Wizard};
 use slint::ComponentHandle;
 use std::{cell::RefCell, rc::Rc};
-use wslctl_engine::{Group, Preset, SOFTWARE, SoftwareDraft};
+use wslctl_engine::{Gitea, Group, Preset, SOFTWARE, SoftwareDraft};
+use wslctl_storage::Software;
+
+const DOCKER_SOURCES: [&str; 3] = ["official", "daocloud", "1ms"];
+
+pub(super) fn docker_choice(source: Option<&str>) -> i32 {
+    DOCKER_SOURCES
+        .iter()
+        .position(|s| Some(*s) == source)
+        .unwrap_or_default() as i32
+}
+
+pub(super) fn docker_source(choice: i32) -> Option<String> {
+    DOCKER_SOURCES.get(choice as usize).map(|v| v.to_string())
+}
 
 pub(super) type Draft = Rc<RefCell<SoftwareDraft>>;
 pub(super) fn connect(ui: &Wizard) -> Draft {
@@ -50,7 +64,7 @@ pub(super) fn connect(ui: &Wizard) -> Draft {
         state.borrow_mut().apply(group, preset);
         render(&ui, &state.borrow());
     });
-    render(ui, &draft.borrow());
+    reset(ui, &draft, SoftwareDraft::default());
     draft
 }
 
@@ -60,6 +74,78 @@ pub(super) fn reset(ui: &Wizard, state: &Draft, draft: SoftwareDraft) {
     ui.set_utilities(false);
     *state.borrow_mut() = draft;
     render(ui, &state.borrow());
+    load(ui, &Software::default());
+}
+
+pub(super) fn load(ui: &Wizard, previous: &Software) {
+    // On legacy installations an unchanged checkbox leaves custom helpers alone.
+    let store = previous
+        .git_credential_store
+        .unwrap_or_else(|| !previous.selection.has("git") || previous.missing().contains("git"));
+    ui.set_git_store_saved(store);
+    ui.set_git_store(store);
+    let source = if ui.get_docker_installed() || previous.sources.docker.is_some() {
+        docker_choice(previous.sources.docker.as_deref())
+    } else {
+        ui.get_docker_default()
+    };
+    ui.set_docker_source_saved(source);
+    ui.set_docker_source(source);
+    let config = previous.gitea.clone().unwrap_or_default();
+    ui.set_gitea_unreachable(false);
+    ui.set_gitea_url(config.url().into());
+    ui.set_gitea_lan(config.lan_host.is_some());
+    ui.set_gitea_host(config.lan_host.unwrap_or_default().into());
+    ui.set_gitea_web(config.web_port.to_string().into());
+    ui.set_gitea_ssh(config.ssh_port.to_string().into());
+    ui.set_gitea_fingerprint(
+        previous
+            .gitea_fingerprint
+            .as_deref()
+            .unwrap_or_default()
+            .into(),
+    );
+    ui.set_invalid_gitea(false);
+}
+
+fn gitea_config(ui: &Wizard) -> Option<Gitea> {
+    let config = Gitea {
+        lan_host: ui
+            .get_gitea_lan()
+            .then(|| ui.get_gitea_host().trim().to_owned()),
+        web_port: ui.get_gitea_web().trim().parse().ok()?,
+        ssh_port: ui.get_gitea_ssh().trim().parse().ok()?,
+    };
+    config.valid().then_some(config)
+}
+
+pub(super) fn apply(ui: &Wizard, draft: &SoftwareDraft, software: &mut Software) -> bool {
+    software.selection = draft.additions();
+    if ui.get_git_selected()
+        && (draft.needs_git() || ui.get_git_store() != ui.get_git_store_saved())
+    {
+        software.selection.toggle("git", true);
+        software.git_credential_store = Some(ui.get_git_store());
+    }
+    if ui.get_docker_selected()
+        && (!draft.installed.has("docker")
+            || ui.get_docker_source() != ui.get_docker_source_saved())
+    {
+        software.selection.toggle("docker", true);
+        software.sources.docker = docker_source(ui.get_docker_source());
+    }
+    if software.selection.has("gitea") {
+        let Some(config) = gitea_config(ui) else {
+            ui.set_invalid_gitea(true);
+            ui.set_setup(2);
+            return false;
+        };
+        ui.set_gitea_url(config.url().into());
+        ui.set_invalid_gitea(false);
+        ui.set_gitea_ssh(config.ssh_port.to_string().into());
+        software.gitea = Some(config);
+    }
+    true
 }
 fn render(ui: &Wizard, draft: &SoftwareDraft) {
     let selected = draft.additions();
@@ -108,6 +194,12 @@ fn render(ui: &Wizard, draft: &SoftwareDraft) {
     ui.set_development(slint::ModelRc::from(dev.as_slice()));
     ui.set_tools(slint::ModelRc::from(tools.as_slice()));
     ui.set_needs_git(draft.needs_git());
+    ui.set_git_selected(selected.has("git") || draft.installed.has("git"));
+    ui.set_docker_selected(selected.has("docker") || draft.installed.has("docker"));
+    ui.set_docker_installed(draft.installed.has("docker"));
+    ui.set_gitea_selected(selected.has("gitea") || draft.installed.has("gitea"));
+    ui.set_gitea_installed(draft.installed.has("gitea"));
+    ui.set_invalid_gitea(false);
     if !draft.needs_git() {
         ui.set_git_name("".into());
         ui.set_git_email("".into());

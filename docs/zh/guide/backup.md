@@ -6,6 +6,8 @@
 
 在实例目录之外选择本地固定磁盘上的受限目录，建议使用另一块加密磁盘。为所有导出预留空间。TAR 未加密，可能含敏感数据，禁止上传到代码仓库或问题报告。
 
+使用 [Git 或 Gitea](software.md) 时，归档可能包含 Git 明文凭据、私有仓库、Gitea 数据库和服务密钥。Windows 账号的一次性初始密码读取功能不会随实例导出。依靠恢复副本前，请先完成管理员首次登录。
+
 ~~~powershell
 .\wslctl-cli.exe backup --distro Debian-work --distro Ubuntu-lab --output E:\WSL-Backups --dry-run
 ~~~

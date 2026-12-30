@@ -10,14 +10,26 @@ pub struct Sources {
     pub node: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pnpm: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docker: Option<String>,
 }
 pub const MIRRORS: [&str; 3] = ["official", "npmmirror", "tencent"];
 impl Sources {
     pub fn is_empty(&self) -> bool {
         self == &Self::default()
     }
+    pub fn docker_mirror(&self) -> Option<&'static str> {
+        match self.docker.as_deref() {
+            Some("daocloud") => Some("https://docker.m.daocloud.io"),
+            Some("1ms") => Some("https://docker.1ms.run"),
+            _ => None,
+        }
+    }
     pub fn valid(&self) -> bool {
-        matches!(self.fnm.as_deref(), None | Some("builtin" | "github"))
+        matches!(
+            self.docker.as_deref(),
+            None | Some("official" | "daocloud" | "1ms")
+        ) && matches!(self.fnm.as_deref(), None | Some("builtin" | "github"))
             && [&self.node, &self.pnpm]
                 .iter()
                 .all(|v| v.as_deref().is_none_or(|s| MIRRORS.contains(&s)))
@@ -27,6 +39,7 @@ impl Sources {
             (&mut self.fnm, &other.fnm),
             (&mut self.node, &other.node),
             (&mut self.pnpm, &other.pnpm),
+            (&mut self.docker, &other.docker),
         ] {
             if new.is_some() {
                 old.clone_from(new)

@@ -29,6 +29,8 @@ Windows records are rooted at `%LOCALAPPDATA%\wslctl`. The pending task is bound
 
 The helper is installed at `/opt/wslctl-agent-<version>`. Verify ownership, mode and SHA-256 before invoking it. It accepts matching requests through standard input. Read-only inspection never replaces an installed helper. Debian keeps account and APT data under `/var/lib/wslctl`. Keep APT status on file descriptor 3, drain output independently and record classified results only.
 
+Git credential preferences and Docker sources are per-instance settings. Missing values in older receipts preserve existing configuration. Gitea adds a Docker dependency. Bind the initial password to the account, registration, task and service settings. Keep its DPAPI ciphertext separate from task records until one-time retrieval. Send the password only through standard input during initial configuration. Verify the container, pinned image, mounts and service health before recording success.
+
 ## Isolation and recovery
 
 Identify each distribution by registration ID and location. The manager checks for protected application distributions, original linked disks, managed receipts and restored registrations. A linked disk marker reserves its directory before registration. Preserve the corresponding protection from the previous product. Recheck current state on destructive actions, including when a batch continues after an earlier item.

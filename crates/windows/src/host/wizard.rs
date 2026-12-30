@@ -241,6 +241,7 @@ fn preview_import(dir: &Path, owner: &str, expected: &str, check_lock: bool) -> 
                     | "3.0.0-alpha.23"
                     | "3.0.0-alpha.24"
                     | "3.0.0-alpha.25"
+                    | "0.1.0-rc.1"
             )
         )
     {
@@ -283,6 +284,7 @@ pub fn migration_source(status: &Status) -> Option<AptSource> {
                     | "3.0.0-alpha.23"
                     | "3.0.0-alpha.24"
                     | "3.0.0-alpha.25"
+                    | "0.1.0-rc.1"
             )
         )
     {

@@ -20,6 +20,7 @@ Run `wslctl-cli.exe [--lang en|zh-CN] <command> [options]` from a Windows termin
 | `install-native` | Choose `--distribution`, `--distro` and `--root` for a native install |
 | `scan-disks`, `link` | Scan `--root`, then verify `--distro` and `--path` before [linking a disk](../guide/instances.md) |
 | `configure`, `check` | Add components to a managed instance or verify it. Use `check --windows-only` for identity checks. Guest checks may start the instance |
+| `gitea initial-password` | Show the temporary password for `wslctl-admin` once with `--distro <name>`. Requires an interactive terminal. Redirection and `--json` are rejected |
 | `upgrade-agent` | Upgrade a management helper only when a compatible wslctl record is available, with explicit `--distro` and `--yes`. Continue existing DevKit tasks in the original product |
 | `update` | Update Oh My Zsh with `--component ohmyzsh --distro <name> --yes` |
 | `resume` | Continue saved work under the same Windows account. The task retains its selection |
@@ -29,6 +30,20 @@ Run `wslctl-cli.exe [--lang en|zh-CN] <command> [options]` from a Windows termin
 | `ssh-keys` | [Inspect or authorize a key](../guide/ssh.md) for a verified instance and user |
 | `network show`, `network set`, `network test` | [Inspect or configure proxies and mirrors](../guide/network.md) |
 | `diagnostics` | Write a [diagnostic report](diagnostics.md). `--snapshot` reads only saved events and local task data |
+
+## Git, Docker and Gitea options
+
+Use these options with `install` or `configure`. See the [software guide](../guide/software.md) for first sign-in, HTTPS certificate verification and LAN setup.
+
+| Option | Scope and default |
+| --- | --- |
+| `--git-credential-store on` or `off` | Git. Defaults to `on` for a new installation. The daily user's `store` helper writes plaintext credentials |
+| `--docker-source official`, `daocloud` or `1ms` | Docker Engine and its dependents. Defaults to Docker Hub unless a [network preference](../guide/network.md) is set. Also accepted by `network set` and `resume` |
+| `--gitea-access local` or `lan` | Requires `--components gitea`. Defaults to local HTTP. LAN enables HTTPS |
+| `--gitea-host <host>` | Required only for LAN. Use a private IPv4 address or a DNS name resolving to one |
+| `--gitea-web-port <port>`, `--gitea-ssh-port <port>` | Default to 3000 and 2222. Choose distinct ports from 1 to 65535 before installation |
+
+For a managed instance, `check --profile base --user dev --distro Debian-work --json` reports settings under `windows`. Inspect `gitCredentialStore`, `dockerSource`, `gitea`, `giteaUrl`, `giteaFingerprint` and `giteaReachable`. The last field records whether Windows could reach both TCP ports. If it is false, check DNS, forwarding and firewall rules even if the guest passed verification.
 
 ## Automation
 

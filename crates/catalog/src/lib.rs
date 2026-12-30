@@ -93,7 +93,14 @@ impl Catalog {
             return Err("基础安装清单缺项或顺序错误".into());
         }
         if catalog.windows.defaults.wsl_version != 2
-            || catalog.base.defaults.git_credential_store
+            || !catalog.base.defaults.git_credential_store
+            || !catalog.base.items[6].versions.contains_key("gitea")
+            || ["gitea", "giteaImage"].iter().any(|id| {
+                !catalog.base.items[6]
+                    .sha256
+                    .get(*id)
+                    .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            })
             || catalog.windows.sources.len() != 1
             || catalog
                 .windows
@@ -145,7 +152,7 @@ mod tests {
         let windows = include_str!("../../../catalog/windows.json");
         let base = include_str!("../../../catalog/base.json");
         assert!(Catalog::parse(windows, &base.replacen("\"fnm\"", "\"git\"", 1)).is_err());
-        assert!(Catalog::parse(windows, &base.replace("false", "true")).is_err());
+        assert!(Catalog::parse(windows, &base.replace("true", "false")).is_err());
         assert!(Catalog::parse(&windows.replace("https:", "http:"), base).is_err());
         assert!(
             Catalog::parse(&windows.replace("api.github.com", "example.invalid"), base).is_err()
