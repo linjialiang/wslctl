@@ -4,6 +4,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { test } from "node:test";
 import { checkGiteeOrigin, executables, mainPush, repository, sums, verifyExe, versionOf } from "./package/files.mjs";
 import { client } from "./publish/clients.mjs";
+import { giteeHint } from "./publish/operations.mjs";
 import { publish } from "./publish/release.mjs";
 
 test("workspace version supports the four release channels", () => {
@@ -182,6 +183,10 @@ for (const platform of ["gitee", "cnb"]) {
       CNB_REPO_SLUG: "org/repo", CNB_TOKEN: "fixture" };
     const remote = client(platform, env);
     let release, tag;
+    let pendingTagReads = 0;
+    if (platform === "gitee") {
+      t.mock.method(globalThis, "setTimeout", (resolve) => queueMicrotask(resolve));
+    }
     const assets = [];
     const bytes = new Map();
     const uploads = [];
@@ -206,16 +211,27 @@ for (const platform of ["gitee", "cnb"]) {
         assert.equal(headers.get("Accept"), cnbAccept);
         if (options.body) assert.equal(headers.get("Content-Type"), "application/json");
       } else {
+        assert.equal(url.origin, "https://gitee.com");
+        assert(path.startsWith("/api/v5/repos/owner/project/"));
+        assert(!url.searchParams.has("access_token"));
         assert.notEqual(headers.get("Accept"), cnbAccept);
+        if (options.method === "POST" && !path.endsWith("/attach_files")) {
+          assert.equal(headers.get("Content-Type"), "application/json");
+          assert(!options.body.includes("fixture"));
+        }
       }
       if (path.endsWith("/branches/main")) return Response.json({ commit: { sha: info.commit } });
       if (path.endsWith("/tags")) {
-        if (options.method === "GET") return Response.json(tag ? [tag] : []);
+        if (options.method === "GET") {
+          if (tag && ++pendingTagReads <= 2) return Response.json([]);
+          return Response.json(tag ? [tag] : []);
+        }
         assert.equal(options.method, "POST");
         assert.equal(tag, undefined);
         if (platform === "gitee") {
-          assert.deepEqual(Object.fromEntries(options.body), { tag_name: info.tag, refs: info.commit });
+          assert.deepEqual(JSON.parse(options.body), { tag_name: info.tag, refs: info.commit });
           tag = { name: info.tag, commit: { sha: info.commit } };
+          return new Response("Created", { status: 201 });
         } else {
           assert.deepEqual(JSON.parse(options.body), { name: info.tag, target: info.commit });
           tag = { name: info.tag, target_type: "commit", target: info.commit };
@@ -228,21 +244,28 @@ for (const platform of ["gitee", "cnb"]) {
         return platform === "gitee" ? Response.json(null) : new Response(null, { status: 404 });
       }
       if (path.endsWith("/releases")) {
+        if (platform === "gitee") assert.equal(pendingTagReads, 3);
         assert.equal(tag.name, info.tag);
         assert.equal(release, undefined);
-        const body = platform === "gitee" ? Object.fromEntries(options.body) : JSON.parse(options.body);
+        const body = JSON.parse(options.body);
         assert.equal(body.target_commitish, info.commit);
-        release = { ...body, id: platform === "cnb" ? "9007199254740993" : 7,
-          prerelease: String(body.prerelease) === "true" };
+        assert.equal(body.tag_name, info.tag);
+        assert.equal(body.prerelease, true);
+        release = { ...body, id: platform === "cnb" ? "9007199254740993" : 7 };
         return Response.json(release, { status: 201 });
       }
       if (path.endsWith("attach_files")) {
+        assert(path.endsWith(`/releases/${release.id}/attach_files`));
         if (options.method !== "POST") return Response.json(assets);
+        const wire = new Request(url, options);
+        assert.match(wire.headers.get("Content-Type"), /^multipart\/form-data; boundary=/);
+        assert.deepEqual([...options.body.keys()], ["file"]);
         const file = options.body.get("file");
+        uploads.push(file.name);
         bytes.set(file.name, Buffer.from(await file.arrayBuffer()));
-        const asset = { name: file.name, id: file.name };
+        const asset = { name: file.name, id: assets.length + 1 };
         assets.push(asset);
-        return Response.json(asset);
+        return new Response("Created", { status: 201 });
       }
       if (path.endsWith("asset-upload-url")) {
         assert.equal(options.method, "POST");
@@ -267,7 +290,9 @@ for (const platform of ["gitee", "cnb"]) {
         return Response.redirect(`https://cache.example.org/${path.split("/").at(-1)}`, 302);
       }
       if (path.endsWith("/download")) {
-        return Response.redirect(`https://cache.example.org/${path.split("/").at(-2)}`, 302);
+        const asset = assets.find((item) => item.id === Number(path.split("/").at(-2)));
+        assert(path.endsWith(`/releases/${release.id}/attach_files/${asset.id}/download`));
+        return Response.redirect(`https://cache.example.org/${asset.name}`, 302);
       }
       throw new Error(`Unexpected endpoint ${path}`);
     });
@@ -275,7 +300,7 @@ for (const platform of ["gitee", "cnb"]) {
     assert.deepEqual(bytes, files);
     assert.equal(await publish(remote, later, files), "skipped");
     assert.equal(assets.length, files.size);
-    if (platform === "cnb") assert.deepEqual(uploads, [...files.keys()]);
+    assert.deepEqual(uploads, [...files.keys()]);
   });
 }
 
@@ -407,6 +432,95 @@ test("Gitee checks all tag pages before treating a version as new", async (t) =>
       ? Array(100).fill({ name: "other" }) : [{ name: info.tag, commit: info.commit }]);
   });
   assert.equal(await remote.tagCommit(info.tag), info.commit);
+});
+
+const giteeEnv = { GITEE_REPO: "a/b", WSLCTL_GITEE_REPO: "a/b", WSLCTL_GITEE_TOKEN: "fixture" };
+
+test("Gitee stops on a repeated full listing page before any write", async (t) => {
+  const remote = client("gitee", giteeEnv);
+  const page = Array.from({ length: 100 }, (_, i) => ({ name: `other-${i}` }));
+  const requests = [];
+  t.mock.method(globalThis, "fetch", (url, options) => {
+    requests.push([options.method, url.searchParams.get("page")]);
+    assert(requests.length <= 2);
+    return Response.json(page);
+  });
+  await assert.rejects(publish(remote, info, files), /Read tag failed/);
+  assert.deepEqual(requests, [["GET", "1"], ["GET", "2"]]);
+});
+
+test("Gitee never replays a tag write or accepts a conflicting or invisible tag", async (t) => {
+  const remote = client("gitee", giteeEnv);
+  const waits = [];
+  t.mock.method(globalThis, "setTimeout", (resolve, ms) => {
+    waits.push(ms);
+    queueMicrotask(resolve);
+  });
+  let status, winner, reads, writes;
+  t.mock.method(globalThis, "fetch", (url, options) => {
+    if (options.method === "POST") {
+      writes++;
+      assert(url.pathname.endsWith("/tags"));
+      return new Response("sensitive provider details", { status });
+    }
+    if (url.pathname.endsWith("/branches/main")) return Response.json({ commit: info.commit });
+    if (url.pathname.endsWith("/tags")) {
+      if (!writes || ++reads === 1 || !winner) return Response.json([]);
+      return Response.json([{ name: info.tag, commit: winner }]);
+    }
+    if (winner === info.commit && writes) {
+      return new Response("sensitive provider details", { status: 403 });
+    }
+    return new Response(null, { status: 404 });
+  });
+  for (const [code, sha, expected, delays] of [
+    [201, undefined, /tag not visible/, [1000, 2000]],
+    [201, later.commit, /mismatch after creation/, [1000]],
+    [409, later.commit, /mismatch after creation/, [1000]],
+    [422, undefined, /Create tag failed \(HTTP 422\)/, [1000, 2000]],
+    [409, info.commit, /Read release failed \(HTTP 403\)/, [1000]],
+    [401, undefined, /Create tag failed \(HTTP 401\)/, []],
+    [403, undefined, /Create tag failed \(HTTP 403\)/, []],
+    [415, undefined, /Create tag failed \(HTTP 415\)/, []],
+    [503, undefined, /Create tag failed \(HTTP 503\)/, []],
+  ]) {
+    status = code;
+    winner = sha;
+    reads = writes = 0;
+    await assert.rejects(publish(remote, info, files), (error) => {
+      assert.match(error.message, expected);
+      const hint = giteeHint(error);
+      if ([401, 403, 415, 422].includes(error.cause?.status)) assert(hint.length > 0);
+      assert.doesNotMatch(error.message + hint, /sensitive|fixture/);
+      return true;
+    });
+    assert.equal(writes, 1);
+    assert.deepEqual(waits.splice(0), delays);
+  }
+});
+
+test("Gitee validates release and paginated attachment metadata before adding files", async (t) => {
+  const remote = client("gitee", giteeEnv);
+  let listing = null;
+  const release = { id: 9, tag_name: info.tag, prerelease: true,
+    body: `Source: ${info.commit}\n${files.get("SHA256SUMS")}` };
+  const writes = [];
+  t.mock.method(globalThis, "fetch", (url, options) => {
+    if (options.method !== "GET") writes.push(options.method);
+    if (url.pathname.endsWith("/tags")) return Response.json([{ name: info.tag, commit: info.commit }]);
+    if (url.pathname.endsWith("/attach_files")) {
+      if (Array.isArray(listing) && url.searchParams.get("page") === "1") {
+        return Response.json(Array.from({ length: 100 }, (_, i) => ({ name: `other-${i}`, id: i + 1 })));
+      }
+      return Response.json(listing);
+    }
+    if (url.pathname.endsWith("/attach_files/101/download")) return new Response("conflicting bytes");
+    return Response.json(release);
+  });
+  await assert.rejects(publish(remote, info, files), /Read release failed/);
+  listing = [{ id: 101, name: "wslctl.exe" }];
+  await assert.rejects(publish(remote, info, files), /conflicting release asset/);
+  assert.deepEqual(writes, []);
 });
 
 test("read retries respect rate limits and stop after three attempts on timeouts or temporary failures", async (t) => {

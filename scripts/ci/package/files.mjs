@@ -20,26 +20,38 @@ export function mainPush(platform, env = process.env) {
   if (platform === "github" && env.GITHUB_SERVER_URL === "https://github.com"
       && env.GITHUB_EVENT_NAME === "push" && env.GITHUB_REF === "refs/heads/main") {
     commit = env.GITHUB_SHA;
-  } else if (platform === "gitee" && ["main", "refs/heads/main"].includes(env.GITEE_BRANCH)
-      && !env.GITEE_PULL_ID && !env.GITEE_SOURCE_BRANCH && !env.GITEE_SOURCE_COMMIT && !env.GITEE_TAG) {
+  } else if (platform === "gitee") {
+    if (env.GITEE_PULL_ID || env.GITEE_SOURCE_BRANCH || env.GITEE_SOURCE_COMMIT) {
+      throw new Error("Gitee Go pull request detected. Run validation only.");
+    }
+    if (env.GITEE_TAG) throw new Error("GITEE_TAG is set. Disable tag triggers for the release pipeline.");
+    if (!["main", "refs/heads/main"].includes(env.GITEE_BRANCH)) {
+      throw new Error("Expected GITEE_BRANCH to identify main. Check the Gitee Go push trigger.");
+    }
     commit = env.GITEE_COMMIT;
   } else if (platform === "cnb" && env.CNB_EVENT === "push" && env.CNB_BRANCH === "main") {
     commit = env.CNB_COMMIT;
   }
-  if (!/^[0-9a-f]{40}$/.test(commit)) throw new Error("Expected a main push with a full commit SHA");
+  if (!/^[0-9a-f]{40}$/.test(commit)) {
+    if (platform === "gitee") throw new Error("Expected a full commit SHA in GITEE_COMMIT.");
+    throw new Error("Expected a main push with a full commit SHA");
+  }
   return commit;
 }
 
 export function repository(platform, env = process.env) {
   const name = { github: env.GITHUB_REPOSITORY, gitee: env.WSLCTL_GITEE_REPO, cnb: env.CNB_REPO_SLUG }[platform];
-  if (!name || !/^[\w.-]+(?:\/[\w.-]+)+$/.test(name)
+  if (!name || !/^[\w.-]+(?:\/[\w.-]+)+$/.test(name) || (platform === "gitee" && name.split("/").length !== 2)
       || name.split("/").some((part) => part === "." || part === "..")) {
+    if (platform === "gitee") throw new Error("Set WSLCTL_GITEE_REPO to the owner/repository path from the Gitee URL.");
     throw new Error("Invalid repository path");
   }
   // Gitee Go can report a display name. metadata() also checks the full checkout origin.
-  if (platform === "gitee" && (name.split("/").length !== 2 || !env.GITEE_REPO
-      || (env.GITEE_REPO.includes("/") && env.GITEE_REPO !== name))) {
-    throw new Error("Unexpected Gitee Go repository");
+  if (platform === "gitee") {
+    if (!env.GITEE_REPO?.trim()) throw new Error("Missing GITEE_REPO. Check the Gitee Go checkout.");
+    if (env.GITEE_REPO.includes("/") && env.GITEE_REPO !== name) {
+      throw new Error("GITEE_REPO differs from WSLCTL_GITEE_REPO. Check the owner and repository path.");
+    }
   }
   return name;
 }
@@ -65,7 +77,18 @@ export function metadata(platform) {
   if (platform === "--local") return { tag, archive, commit: "local working tree" };
   const commit = mainPush(platform);
   const repo = repository(platform);
-  const git = (...args) => execFileSync("git", args, { encoding: "utf8", stdio: "pipe" }).trim();
+  const git = (...args) => {
+    try {
+      return execFileSync("git", args, { encoding: "utf8", stdio: "pipe" }).trim();
+    } catch (error) {
+      if (platform !== "gitee") throw error;
+      // Git's stderr can contain an authenticated checkout URL.
+      if (args[0] === "remote") throw new Error("Cannot read origin. Check the Gitee Go Git checkout.");
+      if (args[0] === "rev-parse") throw new Error("Cannot read HEAD from the Gitee Go checkout.");
+      if (error.status === 1) throw new Error("Gitee checkout has tracked changes since HEAD.");
+      throw new Error("Cannot verify tracked files in the Gitee Go checkout.");
+    }
+  };
   if (platform === "gitee") {
     checkGiteeOrigin(repo, git("remote", "get-url", "origin"));
   }

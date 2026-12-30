@@ -82,7 +82,7 @@ function api(base, authorization, accept) {
     if (!url.href.startsWith(base + "/")) throw new Error("Release API path outside repository");
     const headers = { Authorization: authorization };
     if (accept) headers.Accept = accept;
-    if (body && !(body instanceof FormData) && !(body instanceof URLSearchParams)) {
+    if (body && !(body instanceof FormData)) {
       headers["Content-Type"] = "application/json";
       body = JSON.stringify(body);
     }
@@ -107,34 +107,63 @@ function api(base, authorization, accept) {
 function gitee(repo, { WSLCTL_GITEE_TOKEN }) {
   if (!WSLCTL_GITEE_TOKEN) throw new Error("Missing Gitee Go private variable");
   const call = api(`https://gitee.com/api/v5/repos/${repo}`, `Bearer ${WSLCTL_GITEE_TOKEN}`);
+  // Never mistake a malformed or partial list for proof that a tag or file is absent.
+  async function* pages(path, filters = {}) {
+    const seen = new Set();
+    for (let page = 1; ; page++) {
+      const query = new URLSearchParams({ ...filters, per_page: 100, page });
+      const items = await call(`${path}?${query}`);
+      if (!Array.isArray(items) || items.length > 100
+          || items.some((item) => typeof item?.name !== "string" || !item.name)) {
+        throw new Error("Invalid Gitee listing");
+      }
+      if (!items.length) return;
+      const first = items[0].id ?? items[0].name;
+      if (seen.has(first)) throw new Error("Repeated Gitee listing page");
+      seen.add(first);
+      yield items;
+      if (items.length < 100) return;
+    }
+  }
   return {
     releasesUrl: `https://gitee.com/${repo}/releases`,
+    // The paginated tag listing can lag a successful create.
+    tagReadbackAttempts: 3,
     async mainCommit() {
       return commitSha((await call("branches/main")).commit);
     },
     async tagCommit(tag) {
-      for (let page = 1; ; page++) {
-        const tags = await call(`tags?sort=updated&direction=desc&per_page=100&page=${page}`);
+      for await (const tags of pages("tags", { sort: "updated", direction: "desc" })) {
         const match = tags.find((item) => item.name === tag);
         if (match) return commitSha(match.commit);
-        if (tags.length < 100) return undefined;
       }
     },
     createTag(tag, commit) {
-      return call("tags", { method: "POST", body: new URLSearchParams({ tag_name: tag, refs: commit }) });
+      return call("tags", { method: "POST", body: { tag_name: tag, refs: commit }, discard: true });
     },
     async find(tag) {
       const entry = await call(`releases/tags/${tag}`, { allowMissing: true });
-      if (entry) entry.assets = await call(`releases/${entry.id}/attach_files?per_page=100`);
-      return entry;
+      // For a missing release Gitee can return either HTTP 200 with JSON null or 404.
+      if (entry == null) return undefined;
+      if (entry.tag_name !== tag || !Number.isSafeInteger(entry.id) || entry.id <= 0) {
+        throw new Error("Invalid Gitee release");
+      }
+      const assets = [];
+      for await (const items of pages(`releases/${entry.id}/attach_files`)) {
+        if (items.some((a) => !Number.isSafeInteger(a.id) || a.id <= 0)) {
+          throw new Error("Invalid Gitee attachment ID");
+        }
+        assets.push(...items);
+      }
+      return { ...entry, assets };
     },
     create(fields) {
-      return call("releases", { method: "POST", body: new URLSearchParams(fields), discard: true });
+      return call("releases", { method: "POST", body: fields, discard: true });
     },
     upload(release, name, bytes) {
       const body = new FormData();
       body.append("file", new Blob([bytes]), name);
-      return call(`releases/${release.id}/attach_files`, { method: "POST", body });
+      return call(`releases/${release.id}/attach_files`, { method: "POST", body, discard: true });
     },
     download(release, asset) {
       return call(`releases/${release.id}/attach_files/${asset.id}/download`, { download: true });

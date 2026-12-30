@@ -16,6 +16,20 @@
 | HTTP 429, temporary 5xx or timeout | Reads have limited retries. Respect the rate limit and check service availability. If a write was interrupted, verify remote state before [resuming](#interrupted-uploads). |
 | Tag or checksum conflict | Compare the receiving tag, source commit, Cargo version, release notes and digests. Stop on mismatching bytes. Use a reviewed new version for changed content. |
 
+## Gitee Go release logs
+
+Sign in to the repository and open **wslctl Windows release** for the push SHA. If there is no run, check the [release trigger](gitee.md#first-setup). If the job ran, find the last `[gitee/release]` stage and the first error in it.
+
+| Stage or operation | What to check |
+| --- | --- |
+| `Check release credentials` | Verify both `ref_variable` entries and their availability to the release job. Enter the raw token without whitespace or a variable reference. |
+| `Check push, repository and checkout` | Verify the push to `main`, the full commit SHA, a clean checkout and the exact `owner/repository` path. Leave PR and tag events out of the release pipeline. |
+| `Validate and cross-compile` or `Package and verify Windows files` | Fix the first failed test, build or package check. Tag creation has not started. |
+| `Create tag` or `Create release` | For HTTP 400 or 415 check the JSON fields and content type. For 409 or 422 check the existing tag SHA and release identity before retrying. Never move the tag. |
+| `Upload` or `Download` | Check attachment permissions, quota and the release ID. Keep the original files for recovery. |
+
+Share the stage, failed operation and HTTP status only after redacting the log. Omit environment dumps, remote URLs, authorization headers, raw API responses and signed download links.
+
 ## Interrupted uploads
 
 If only one site fails, recover that site from the original commit. Keep the other releases intact. The uploader checks existing files before adding missing ones, retries interrupted transfers up to three attempts with the same local files, and verifies every download. Use the retained GitHub build with **Re-run failed jobs**. On Gitee or CNB keep the original job's `dist/` in its isolated workspace while investigating. A new run may generate different binary hashes. If any existing attachment differs, leave the old release intact and issue a corrected version. Do not reuse a tag for another commit.

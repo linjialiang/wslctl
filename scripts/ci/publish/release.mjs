@@ -1,5 +1,5 @@
 import { client } from "./clients.mjs";
-import { operations, ReleaseError, retryTransient } from "./operations.mjs";
+import { giteeHint, operations, ReleaseError, retryTransient } from "./operations.mjs";
 import { metadata, readBundle, sums } from "../package/files.mjs";
 
 function checkRelease(release, tag, commit, manifest) {
@@ -71,17 +71,24 @@ async function createTag(remote, tag, commit) {
     throw new ReleaseError("Remote main has moved or the repository is incorrect. Check the latest main run.");
   }
   console.log(`Creating ${tag} at ${commit}`);
+  let conflict;
   try {
     await remote.createTag(tag, commit);
   } catch (error) {
     // A concurrent publisher can win the create-only operation. Never force-update a ref.
     if (![409, 422].includes(error.cause?.status)) throw error;
-    const winner = await remote.tagCommit(tag);
-    if (!winner) throw error;
-    if (winner !== commit) throw new ReleaseError("Remote tag mismatch after creation");
-    return;
+    conflict = error;
   }
-  if (await remote.tagCommit(tag) !== commit) throw new ReleaseError("Remote tag mismatch after creation");
+  for (let attempt = 1; attempt <= remote.tagReadbackAttempts; attempt++) {
+    const winner = await remote.tagCommit(tag);
+    if (winner === commit) return;
+    if (winner) throw new ReleaseError("Remote tag mismatch after creation");
+    if (attempt < remote.tagReadbackAttempts) {
+      console.warn(`Tag ${tag} not yet visible. Retrying read (${attempt + 1}/${remote.tagReadbackAttempts}).`);
+      await new Promise((resolve) => setTimeout(resolve, attempt * 1000));
+    }
+  }
+  throw conflict ?? new ReleaseError("Remote tag mismatch after creation: tag not visible");
 }
 
 export async function publish(provider, { tag, commit }, files) {
@@ -163,6 +170,8 @@ if (import.meta.main) {
   } catch (error) {
     const detail = error instanceof ReleaseError ? error.message : "check inputs for this stage";
     console.error(`[${platform}] Release failed while ${stage}: ${detail}`);
+    const hint = platform === "gitee" && giteeHint(error);
+    if (hint) console.error(`[gitee] ${hint}`);
     process.exitCode = 1;
   }
 }
