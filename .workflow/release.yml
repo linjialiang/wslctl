@@ -27,6 +27,6 @@ strategy:
 variables:
   WSLCTL_GITEE_TOKEN:
     type: TEXT
-    default: 8015d7b6e49d7b3510177a908ec40026
+    default: ""
 ref_variable:
 - WSLCTL_GITEE_REPO
