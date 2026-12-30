@@ -11,6 +11,10 @@ Use a clean x86-64 Linux worker. Cloud jobs run `bash scripts/ci/build/pipeline.
 
 ## Caches and mirrors
 
+On [Gitee Go](gitee.md#build-resources-and-downloads), Rustup and Cargo try rsproxy first. Node.js and pnpm use npmmirror. Per source, the bootstrap archives each get 180 seconds, Rustup gets 600 seconds for the toolchain and cross targets, and Cargo and pnpm each get 300 seconds to fetch dependencies. A network failure on a default mirror triggers a retry upstream. Explicit source settings take precedence and disable that fallback for the configured download.
+
+Gitee fetches the locked Cargo and pnpm dependencies before validation and uses the selected caches offline during the build. When changing `packageManager`, also update the pnpm version and verified tarball SHA-256 in `scripts/ci/setup/gitee-tools.sh`.
+
 For a trusted mirror, configure `RUSTUP_DIST_SERVER`, `RUSTUP_UPDATE_ROOT`, `WSLCTL_NODE_DIST` (the Node distribution root) or `npm_config_registry` in the worker environment. Set Cargo registry replacement in the worker's Cargo config. Cache downloaded Cargo registries and the pnpm store by platform, toolchain and lockfile digest. Use separate caches for untrusted PRs and releases.
 
 The default build fetches the upstream Linux x64 fnm ZIP at the version in `catalog/base.json`. If a worker cannot reach GitHub, copy the verified original ZIP to a trusted HTTPS mirror and set `WSLCTL_FNM_URL` to its full URL without credentials or query parameters. For a preloaded copy, point `WSLCTL_FNM_CACHE` to an absolute file path. The helper checks length and digest, atomically creates the ignored `assets/fnm/fnm-linux.zip`, and verifies bundled source and the Oh My Zsh snapshot before compiling. A corrupted copy stops the build.

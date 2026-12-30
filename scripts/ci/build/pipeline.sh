@@ -13,12 +13,21 @@ gitee_secret=${WSLCTL_GITEE_TOKEN:-}
 cnb_secret=${CNB_TOKEN:-}
 unset WSLCTL_GITEE_TOKEN CNB_TOKEN TWINE_PASSWORD GH_TOKEN GITHUB_TOKEN
 
+ci_stage=
+finish_stage() {
+    if [[ $platform == gitee && -n $ci_stage ]]; then
+        printf '[%s/%s] %s elapsed %ds\n' "$platform" "$mode" "$ci_stage" "$((SECONDS - stage_started))" >&2
+    fi
+}
 begin_stage() {
+    finish_stage
     ci_stage=$1
+    stage_started=$SECONDS
     printf '[%s/%s] %s\n' "$platform" "$mode" "$ci_stage" >&2
 }
 report_failure() {
     local status=$?
+    finish_stage
     if (( status != 0 )); then
         printf '[%s/%s] %s failed (exit %d)\n' "$platform" "$mode" "$ci_stage" "$status" >&2
     fi

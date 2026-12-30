@@ -11,6 +11,10 @@
 
 ## 缓存与镜像
 
+[Gitee Go](gitee.md#构建资源与下载) 默认优先从 rsproxy 获取 Rustup 和 Cargo 依赖，从 npmmirror 获取 Node.js 和 pnpm。每个源下载单个引导安装包限时 180 秒，Rustup 安装工具链和交叉编译目标限时 600 秒，Cargo 和 pnpm 预取依赖各限时 300 秒。默认镜像网络异常时重试官方源。显式指定源后，对应下载只使用指定源。
+
+Gitee 在验证前按锁文件预取 Cargo 和 pnpm 依赖，构建时离线使用已选缓存。修改 `packageManager` 时，同步更新 `scripts/ci/setup/gitee-tools.sh` 中的 pnpm 版本和核验过的安装包 SHA-256。
+
 需要可信镜像时，在节点环境设置 `RUSTUP_DIST_SERVER`、`RUSTUP_UPDATE_ROOT`、`WSLCTL_NODE_DIST`（Node 发行根地址）或 `npm_config_registry`。Cargo 源替换写入节点的 Cargo 配置。缓存 Cargo 下载的依赖和 pnpm 存储时，用平台、工具链和锁文件摘要区分缓存，发布任务和外部 PR 分开使用。
 
 默认流程按 `catalog/base.json` 固定的版本从上游获取 Linux x64 fnm ZIP。无法访问 GitHub 的节点可将已核验的原始 ZIP 放在可信 HTTPS 镜像中，把 `WSLCTL_FNM_URL` 设为不带凭据和查询参数的完整文件地址。预置文件时将 `WSLCTL_FNM_CACHE` 指向其绝对路径。资源脚本校验长度和摘要，原子创建 Git 忽略的 `assets/fnm/fnm-linux.zip`，再核对对应源码和 Oh My Zsh 快照。缓存损坏会停止构建。

@@ -18,17 +18,19 @@
 
 ## Gitee Go release logs
 
-Sign in to the repository and open **wslctl Windows release** for the push SHA. If there is no run, check the [release trigger](gitee.md#first-setup). If the job ran, find the last `[gitee/release]` stage and the first error in it.
+Sign in to the repository and open **wslctl Windows release** for the push SHA. If there is no run, check the [release trigger](gitee.md#first-setup). If the job ran, check the first error in the last `[gitee/release]` stage, the final exit code and the platform's termination reason.
 
 | Stage or operation | What to check |
 | --- | --- |
 | `Check release credentials` | Check that `ref_variable` references only the encrypted common variable `WSLCTL_GITEE_TOKEN` and the release job can read it. Remove any same-named local variable. Enter the raw token without whitespace, a prefix or a variable reference. Check `variables.WSLCTL_GITEE_REPO.default` in the [release configuration](gitee.md#first-setup). |
+| `Prepare Linux toolchain` | APT `Get:` lines mean the container has started. Compare probe speeds, elapsed times and mirror switches in `[gitee/apt]`. A probe value of `0 B/s` means no valid sample. Long gaps alone do not establish a timeout. If every mirror is slow, check outbound connectivity or try a [self-managed worker](gitee.md#build-resources-and-downloads). |
+| Job terminated | Check the platform message for the 120-minute task limit, cancellation or exhausted build quota. For `Killed` or exit 137 during compilation, look for memory metrics or an `OOMKilled` event before attributing it to memory exhaustion. |
 | `Check push, repository and checkout` | Verify the push to `main`, the full commit SHA, a clean checkout and the exact `owner/repository` path. Leave PR and tag events out of the release pipeline. |
 | `Validate and cross-compile` or `Package and verify Windows files` | Fix the first failed test, build or package check. Tag creation has not started. |
 | `Create tag` or `Create release` | For HTTP 400 or 415 check the JSON fields and content type. For 409 or 422 check the existing tag SHA and release identity before retrying. Never move the tag. |
 | `Upload` or `Download` | Check attachment permissions, quota and the release ID. Keep the original files for recovery. |
 
-Share the stage, failed operation and HTTP status only after redacting the log. Omit environment dumps, remote URLs, authorization headers, raw API responses and signed download links.
+Redact the log before sharing the stage, elapsed time, failed operation, exit code and HTTP status. Omit environment dumps, remote URLs, authorization headers, raw API responses and signed download links.
 
 ## Interrupted uploads
 

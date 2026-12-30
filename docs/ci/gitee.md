@@ -11,7 +11,16 @@ Use the Gitee repository's **Gitee Go** service and its managed `build@gcc` Linu
 5. In `.workflow/release.yml`, `variables.WSLCTL_GITEE_REPO` is a `TEXT` variable with the default `linjialiang/wslctl`. For a fork, change the default to its exact `owner/repository` path. No second common variable is needed.
 6. Select the x64 [cloud compiler](https://help.gitee.com/gitee-go/plugin/ci-build) with GCC 10.3. The script prepares [Rust and other tools](build-environment.md). The MSVC resource build supports older `llvm-rc` versions on Ubuntu 20.04 that lack `/no-preprocess`. Allow time for tests and cross-compilation and confirm that the ZIP check completes.
 
-For an isolated self-managed worker, add a disposable Linux x64 host to a Gitee Go host group. Select `shell@agent`, bind the group and check out the event commit. Preserve the pipeline parameters. Run `bash scripts/ci/build/pipeline.sh validate gitee` for PRs or `bash scripts/ci/build/pipeline.sh release gitee` for trusted pushes to `main`. [Host groups and commands](https://help.gitee.com/gitee-go/plugin/shell)
+## Build resources and downloads
+
+Both PR validation and release jobs have a [120-minute task limit](https://help.gitee.com/gitee-go/pipeline/advantage-options), including downloads, compilation and tests. Gitee defaults to `CARGO_BUILD_JOBS=1` to reduce memory use. Choose at least 2 cores and 4 GB of RAM when available.
+
+- Gitee Ubuntu workers prefer USTC whenever its probe succeeds, even if another mirror measures faster. The worker ranks Tsinghua and Aliyun by speed and tries responsive mirrors first. If all probes fail, the order is USTC, Tsinghua, then Aliyun.
+- The worker uses `apt-helper` to time parallel downloads of the current release's `InRelease` file from all three mirrors. If the helper is absent, curl requests the first 256 KiB of the amd64 `Packages.xz` index instead. Each probe has a 10-second limit.
+- APT uses temporary sources for `main` and `universe` with Ubuntu signature checks, regular updates and security updates. Each mirror gets 180 seconds to update indexes and 420 seconds to download packages. Network failures and timeouts trigger a switch. Verification failures and package database locks stop the job. These limits exclude installation, which stops on failure.
+- Rustup and Cargo's sparse index prefer rsproxy. Node.js, npm and pnpm prefer npmmirror. Network failures on these default mirrors trigger a retry against the official source. A pinned file digest mismatch stops the build. See [Build environment](build-environment.md).
+
+If all mirrors remain slow, preinstall dependencies on disposable Linux x64 workers in a Gitee Go host group. Select `shell@agent`, bind the group and check out the event commit. Preserve the pipeline parameters. Run `bash scripts/ci/build/pipeline.sh validate gitee` for PRs or `bash scripts/ci/build/pipeline.sh release gitee` for trusted pushes to `main`. Use separate workers for the two jobs. Both still run the setup script. [Host groups and commands](https://help.gitee.com/gitee-go/plugin/shell)
 
 ## Publish and verify
 

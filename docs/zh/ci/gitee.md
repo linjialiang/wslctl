@@ -11,7 +11,16 @@
 5. `.workflow/release.yml` 中的 `variables.WSLCTL_GITEE_REPO` 是 `TEXT` 变量，默认值为 `linjialiang/wslctl`。使用派生仓库时，将默认值改为准确的 `所有者/仓库路径`，无需再建通用变量。
 6. 选用 GCC 10.3 的 x64 [云端编译任务](https://help.gitee.com/gitee-go/plugin/ci-build)。脚本会自动准备 [Rust 和其他工具](build-environment.md)。MSVC 资源编译兼容 Ubuntu 20.04 上不支持 `/no-preprocess` 的旧版 `llvm-rc`。为测试和交叉编译预留足够时长，并确认 ZIP 检查成功。
 
-使用自有构建机时，将一次性 Linux x64 隔离主机加入 Gitee Go 主机组。在自定义任务中选择 `shell@agent`，绑定主机组，检出触发事件对应的提交并保留流水线参数。PR 执行 `bash scripts/ci/build/pipeline.sh validate gitee`，可信的 `main` 推送执行 `bash scripts/ci/build/pipeline.sh release gitee`。[主机组与脚本执行](https://help.gitee.com/gitee-go/plugin/shell)
+## 构建资源与下载
+
+PR 验证和发布流水线的[任务超时](https://help.gitee.com/gitee-go/pipeline/advantage-options)均为 120 分钟，包含下载、编译和测试。Gitee 默认使用 `CARGO_BUILD_JOBS=1`，以减少内存占用。资源允许时，建议选择至少 2 核、4 GB 内存的节点。
+
+- Gitee 的 Ubuntu 节点默认优先使用中科大镜像。中科大探测成功时，即使其他源测速更快，也先使用中科大。备用源清华和阿里云按实测速度排序，优先尝试探测成功的源。若所有探测均失败，则依次尝试中科大、清华、阿里云。
+- 节点通过 `apt-helper` 并行下载三个镜像上当前发行版的 `InRelease` 文件测速。缺少该工具时用 curl 请求 amd64 `Packages.xz` 索引的前 256 KiB。每个探测最多 10 秒。
+- APT 使用临时源配置，只获取 `main` 和 `universe` 的索引，保留 Ubuntu 签名验证、常规更新和安全更新。每个源更新索引限时 180 秒，预下载软件包限时 420 秒。网络故障或超时时切换源，校验失败或包管理器锁冲突时停止。实际安装不受这两项限时约束，安装出错立即停止。
+- Rustup 和 Cargo 稀疏索引优先使用 rsproxy，Node.js、npm 和 pnpm 优先使用 npmmirror。默认镜像网络失败时回退至官方源。固定文件的摘要不匹配时停止构建。详见[构建环境](build-environment.md)。
+
+若多个镜像持续缓慢，可在一次性 Linux x64 隔离主机上预装依赖并将其加入 Gitee Go 主机组。在自定义任务中选择 `shell@agent`，绑定主机组，检出触发事件对应的提交并保留流水线参数。PR 执行 `bash scripts/ci/build/pipeline.sh validate gitee`，可信的 `main` 推送执行 `bash scripts/ci/build/pipeline.sh release gitee`。使用相互隔离的节点，两种任务均会运行环境准备脚本。[主机组与脚本执行](https://help.gitee.com/gitee-go/plugin/shell)
 
 ## 发布与验证
 

@@ -24,6 +24,7 @@ triggers:
 notify: []
 strategy:
   blocking: true
+  stepTimeout: 120
 variables:
   WSLCTL_GITEE_REPO:
     type: TEXT

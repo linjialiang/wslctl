@@ -8,6 +8,9 @@ import { test } from "node:test";
 test("Gitee Go imports only the release token and supplies a local repository default", () => {
   const release = readFileSync(".workflow/release.yml", "utf8");
   const validate = readFileSync(".workflow/validate.yml", "utf8");
+  for (const workflow of [release, validate]) {
+    assert.ok(/^  stepTimeout: 120\s*$/m.test(workflow));
+  }
   // A same-named TEXT variable can shadow the encrypted common variable.
   assert.equal(release.match(/\bWSLCTL_GITEE_TOKEN\b/g)?.length, 1);
   assert.ok(/^ref_variable:\s+- WSLCTL_GITEE_TOKEN\s*$/m.test(release));
@@ -63,6 +66,7 @@ exit "$VALIDATE_STATUS"`);
       },
     });
     assert.equal(result.status, invalid ? 1 : preflight || validation || bundle, result.stderr);
+    if (platform === "gitee") assert.match(result.stderr, /elapsed \d+s/);
     if (invalid) assert.match(result.stderr, new RegExp((value ? "Invalid " : "Missing ") + invalid));
     if (result.status) assert.match(result.stderr, new RegExp("failed \\(exit " + result.status + "\\)"));
     assert.doesNotMatch(result.stdout + result.stderr, /-only/);

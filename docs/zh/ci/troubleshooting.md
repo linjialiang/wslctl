@@ -18,17 +18,19 @@
 
 ## Gitee Go 发布日志
 
-登录仓库，在 **wslctl Windows release** 中按推送的提交 SHA 查找运行记录。没有记录时核对[发布触发规则](gitee.md#首次启用)。已有记录时，找到最后一个带 `[gitee/release]` 前缀的阶段，查看该阶段的首条错误。
+登录仓库，在 **wslctl Windows release** 中按推送的提交 SHA 查找运行记录。没有记录时核对[发布触发规则](gitee.md#首次启用)。已有记录时，查看最后一个 `[gitee/release]` 阶段的首条错误、任务末尾的退出码和平台终止原因。
 
 | 阶段或操作 | 排查方法 |
 | --- | --- |
 | `Check release credentials` | 检查 `ref_variable` 是否仅引用加密通用变量 `WSLCTL_GITEE_TOKEN`，发布任务是否有权读取。删除流水线内的同名变量。令牌只填原值，去掉空白、前缀和变量引用。核对[发布配置](gitee.md#首次启用)中的 `variables.WSLCTL_GITEE_REPO.default`。 |
+| `Prepare Linux toolchain` | APT 的 `Get:` 行说明容器已启动。对比 `[gitee/apt]` 的测速、耗时和切换结果。探测值 `0 B/s` 表示未取得有效样本。下载间隔长不足以确认超时。所有源均慢时检查节点出口或改用[自有构建机](gitee.md#构建资源与下载)。 |
+| 任务被终止 | 对照平台提示核查 120 分钟任务上限、手动取消和剩余构建额度。编译时出现 `Killed` 或退出码 137，需结合节点内存记录或 `OOMKilled` 提示确认是否内存耗尽。 |
 | `Check push, repository and checkout` | 核对 `main` 推送、完整提交 SHA、工作区清洁状态及 `所有者/仓库路径`。排除 PR 和标签事件。 |
 | `Validate and cross-compile` 或 `Package and verify Windows files` | 处理首个失败的测试、构建或打包检查。此时尚未开始创建标签。 |
 | `Create tag` 或 `Create release` | 遇到 HTTP 400 或 415，检查 JSON 字段和请求类型。遇到 409 或 422，重试前先核对已有标签的 SHA 和发行版信息。禁止移动标签。 |
 | `Upload` 或 `Download` | 检查附件权限、配额及发行版 ID，保留原始文件以便恢复。 |
 
-分享日志前先脱敏，保留阶段、失败操作和 HTTP 状态码。请勿附带环境变量列表、远程仓库地址、认证请求头、原始 API 响应或带签名的下载链接。
+分享日志前先脱敏，保留阶段、耗时、失败操作、退出码和 HTTP 状态码。请勿附带环境变量列表、远程仓库地址、认证请求头、原始 API 响应或带签名的下载链接。
 
 ## 中断后恢复
 
