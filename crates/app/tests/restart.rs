@@ -55,6 +55,32 @@ fn select_language(ui: &Wizard, chinese: bool) {
 }
 
 #[test]
+fn install_reports_button_stays_within_the_footer_row() {
+    let win = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    slint::platform::set_platform(Box::new(Headless(win.clone()))).unwrap();
+    let ui = Wizard::new().unwrap();
+    win.set_size(slint::PhysicalSize::new(960, 680));
+    ui.show().unwrap();
+    ui.set_page(14);
+    let (tx, rx) = std::sync::mpsc::channel();
+    ui.on_manage(move |op| tx.send(op.to_string()).unwrap());
+
+    for (state, hint) in [
+        (PlatformState::Missing, ""),
+        (PlatformState::Ready, ""),
+        (PlatformState::Restart, "Restart required"),
+    ] {
+        ui.set_platform_state(state);
+        ui.set_restart_hint(hint.into());
+        // The 40 px footer buttons span y = 614..654 at the default window size.
+        click(&ui, 470., 652.);
+        assert_eq!(rx.try_recv().unwrap(), "reports");
+        click(&ui, 470., 656.);
+        assert!(rx.try_recv().is_err());
+    }
+}
+
+#[test]
 fn platform_gate_restart_retry_and_catalog_errors() {
     use slint::Model;
     use wslctl_windows::{Failure, runtime::Action};

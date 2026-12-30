@@ -586,7 +586,7 @@ export component Wizard inherits Window {
         }
         }
         if root.selecting || root.waiting: Button { x: 0; y: 560px; width: 140px; height: 40px; enabled: !root.locked; text: Ui.my-instances; clicked => {root.manage("refresh");} }
-        if root.selecting || root.waiting || !root.platform-settings: Button { x: root.selecting || root.waiting ? 150px : 183px; y: 560px; width: root.selecting || root.waiting ? 140px : 107px; enabled: !root.locked; text: Ui.reports; clicked => {root.manage("reports");} }
+        if root.selecting || root.waiting || !root.platform-settings: Button { x: root.selecting || root.waiting ? 150px : 183px; y: 560px; width: root.selecting || root.waiting ? 140px : 107px; height: 40px; enabled: !root.locked; text: Ui.reports; clicked => {root.manage("reports");} }
         if root.selecting: Button { x: 456px; y: 560px; width: 224px; height: 40px; primary: true;
             text: root.linking ? Ui.link-in-place : root.library-mode == 1 ? Ui.install-selected : Ui.next-debian;
             enabled: root.can-apply;
