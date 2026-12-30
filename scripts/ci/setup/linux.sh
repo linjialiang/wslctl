@@ -13,10 +13,8 @@ if [[ ${platform:-} == gitee ]]; then
     export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-1}"
     echo "[gitee] Cargo build jobs: $CARGO_BUILD_JOBS" >&2
     distro=$(source /etc/os-release; echo "$ID:${VERSION_CODENAME:-}")
-fi
-if [[ ${platform:-} == gitee && $distro == ubuntu:* ]]; then
     source scripts/ci/setup/gitee-apt.sh
-    PATH="/usr/lib/apt:$PATH" gitee_apt_install "${distro#*:}" "${packages[@]}"
+    PATH="/usr/lib/apt:$PATH" gitee_apt_install "${distro%:*}" "${distro#*:}" "${packages[@]}"
 else
     "${admin[@]}" apt-get -o Acquire::Retries=3 update
     "${admin[@]}" env DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y --no-install-recommends "${packages[@]}"
@@ -41,7 +39,7 @@ download_checked() {
 if ! command -v rustup >/dev/null; then
     download_checked rustup "$tools_dir/rustup-init" 20a06e644b0d9bd2fbdbfd52d42540bdde820ea7df86e92e533c073da0cdd43c \
         archive/1.28.2/x86_64-unknown-linux-gnu/rustup-init https://static.rust-lang.org/rustup \
-        https://rsproxy.cn/rustup "${RUSTUP_UPDATE_ROOT:-}"
+        https://rsproxy.cn/rustup "${RUSTUP_UPDATE_ROOT:-}" https://mirrors.cloud.tencent.com/rustup/rustup
     chmod +x "$tools_dir/rustup-init"
     "$tools_dir/rustup-init" -y --profile minimal --no-modify-path --default-toolchain none
 fi
@@ -63,7 +61,7 @@ done
 if [[ "$(node --version 2>/dev/null || true)" != v24.24.0 ]]; then
     download_checked Node "$tools_dir/node.tar.xz" e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17 \
         v24.24.0/node-v24.24.0-linux-x64.tar.xz https://nodejs.org/dist \
-        https://npmmirror.com/mirrors/node "${WSLCTL_NODE_DIST:-}"
+        https://npmmirror.com/mirrors/node "${WSLCTL_NODE_DIST:-}" https://mirrors.cloud.tencent.com/nodejs-release
     tar -xJf "$tools_dir/node.tar.xz" --strip-components=1 -C "$tools_dir"
 fi
 package_manager=$(node -p "require('./package.json').packageManager")

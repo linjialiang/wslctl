@@ -12,7 +12,12 @@ function setup(t, failures = {}, configured = false) {
   const home = join(cwd, "runner");
   mkdirSync(home);
   const config = join(home, "config.toml");
-  if (configured) writeFileSync(config, "# private-fixture");
+  const settings = {
+    build: "[build]\njobs = 2\n[net]\noffline = false",
+    offline: "net.offline = true",
+    true: '[source.crates-io]\nreplace-with = "private-fixture"',
+  }[configured];
+  if (configured) writeFileSync(config, settings);
   const result = spawnSync("bash", ["-c", `
 set -euo pipefail
 tools_dir="$PWD/.tools/ci"
@@ -36,6 +41,7 @@ rustup() {
     [[ "$*" == "toolchain install 1.90.0 --no-self-update" ]] || return 92
     case "$RUSTUP_DIST_SERVER" in
         https://rsproxy.cn) simulate RUST_MIRROR ;;
+        https://mirrors.cloud.tencent.com/rustup) simulate RUST_TENCENT ;;
         https://static.rust-lang.org) simulate RUST_OFFICIAL ;;
         https://private-fixture) simulate RUST_CUSTOM ;;
         *) return 93 ;;
@@ -48,8 +54,14 @@ cargo() {
     fi
     [[ "$*" == "fetch --locked --target x86_64-unknown-linux-gnu --target x86_64-unknown-linux-musl --target x86_64-pc-windows-gnu --target x86_64-pc-windows-msvc" ]] || return 94
     if [[ $CARGO_HOME == "$tools_dir/"* ]]; then
-        grep -Fq 'sparse+https://rsproxy.cn/index/' "$CARGO_HOME/config.toml" || return 95
-        simulate CARGO_MIRROR || return $?
+        if [[ -f "$HOME/runner/config.toml" ]]; then
+            grep -Fq '[build]' "$CARGO_HOME/config.toml" || return 95
+        fi
+        case "$(<"$CARGO_HOME/config.toml")" in
+            *sparse+https://rsproxy.cn/index/*) simulate CARGO_MIRROR || return $? ;;
+            *sparse+https://mirrors.ustc.edu.cn/crates.io-index/*) simulate CARGO_USTC || return $? ;;
+            *) return 95 ;;
+        esac
     elif [[ -e "$CARGO_HOME/config.toml" ]]; then
         simulate CARGO_CUSTOM || return $?
     else
@@ -63,24 +75,28 @@ cargo build
 `, "test", resolve("scripts/ci/setup/gitee-tools.sh")], {
     cwd, encoding: "utf8",
     env: { PATH: "/usr/bin:/bin", HOME: cwd, CARGO_HOME: home, ...failures,
-      ...(configured ? { RUSTUP_DIST_SERVER: "https://private-fixture" } : {}) },
+      ...(configured === true ? { RUSTUP_DIST_SERVER: "https://private-fixture" } : {}) },
   });
   assert.doesNotMatch(result.stderr + result.stdout, /private-fixture/);
-  if (configured) assert.equal(readFileSync(config, "utf8"), "# private-fixture");
+  if (configured) assert.equal(readFileSync(config, "utf8"), settings);
   return { status: result.status, trace: readFileSync(join(cwd, "trace"), "utf8").trim().split("\n") };
 }
 
 test("Gitee prefers rsproxy and keeps the selected cache offline for builds", (t) => {
   assert.deepEqual(setup(t), { status: 0, trace: ["RUST_MIRROR", "CARGO_MIRROR"] });
+  assert.deepEqual(setup(t, {}, "build"), { status: 0, trace: ["RUST_MIRROR", "CARGO_MIRROR"] });
+  assert.deepEqual(setup(t, {}, "offline"), { status: 0, trace: ["RUST_MIRROR", "CARGO_CUSTOM"] });
   assert.deepEqual(setup(t, {}, true), { status: 0, trace: ["RUST_CUSTOM", "CARGO_CUSTOM"] });
 });
 
-test("Gitee bounds slow Rust downloads and retries each unavailable source once upstream", (t) => {
-  const trace = ["RUST_MIRROR", "RUST_OFFICIAL", "CARGO_MIRROR", "CARGO_OFFICIAL"];
-  const failures = { RUST_MIRROR: "slow", CARGO_MIRROR: "down" };
+test("Gitee tries Tencent Rust and USTC Cargo before using upstream registries", (t) => {
+  const trace = ["RUST_MIRROR", "RUST_TENCENT", "RUST_OFFICIAL", "CARGO_MIRROR", "CARGO_USTC", "CARGO_OFFICIAL"];
+  const primary = { RUST_MIRROR: "slow", CARGO_MIRROR: "down" };
+  assert.deepEqual(setup(t, primary), { status: 0, trace: ["RUST_MIRROR", "RUST_TENCENT", "CARGO_MIRROR", "CARGO_USTC"] });
+  const failures = { ...primary, RUST_TENCENT: "down", CARGO_USTC: "slow" };
   assert.deepEqual(setup(t, failures), { status: 0, trace });
   assert.deepEqual(setup(t, { ...failures, CARGO_OFFICIAL: "slow" }), { status: 1, trace });
-  assert.deepEqual(setup(t, { ...failures, RUST_OFFICIAL: "down" }), { status: 1, trace: trace.slice(0, 2) });
+  assert.deepEqual(setup(t, { ...failures, RUST_OFFICIAL: "down" }), { status: 1, trace: trace.slice(0, 3) });
 });
 
 test("Rust verification, lockfile and explicit source failures never try an alternative", (t) => {

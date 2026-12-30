@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Sourced only on disposable Ubuntu runners. The probe never supplies packages.
+# Sourced only on disposable Debian and Ubuntu runners. The probe never supplies packages.
 gitee_apt_probe() {
-    local host=$1 suite=$2 file=$3 start elapsed sample status bytes speed
+    local host=$1 os=$2 suite=$3 file=$4 start elapsed sample status bytes speed
     # APT and curl can receive very different throughput on the same worker.
     # Time APT's own transport when available. Never reuse the probe as metadata.
     if command -v apt-helper >/dev/null; then
         start=$(date +%s%3N)
         if timeout --kill-after=2s 10s apt-helper -o Acquire::Retries=0 -o Acquire::https::AllowRedirect=false \
-            download-file "https://$host/ubuntu/dists/$suite/InRelease" "$file" >/dev/null 2>&1; then
+            download-file "https://$host/$os/dists/$suite/InRelease" "$file" >/dev/null 2>&1; then
             elapsed=$(( $(date +%s%3N) - start ))
             if (( elapsed > 0 )) && grep -qx "Codename: $suite" "$file" &&
                 grep -qx -- '-----END PGP SIGNATURE-----' "$file"; then
@@ -19,7 +19,7 @@ gitee_apt_probe() {
     elif command -v curl >/dev/null && sample=$(curl -q --silent --fail --location \
         --proto '=https' --proto-redir '=https' --connect-timeout 4 --max-time 10 \
         --range 0-262143 --output /dev/null --write-out '%{http_code} %{size_download} %{speed_download}' \
-        "https://$host/ubuntu/dists/$suite/main/binary-amd64/Packages.xz"); then
+        "https://$host/$os/dists/$suite/main/binary-amd64/Packages.xz"); then
         read -r status bytes speed <<< "$sample"
         speed=${speed%%.*}
         bytes=${bytes%%.*}
@@ -46,7 +46,7 @@ gitee_apt_fetch() {
         status=$?
     fi
     echo "[gitee/apt] $host $stage failed (exit $status, $((SECONDS - start))s)" >&2
-    if grep -Eqi 'GPG error|signature|not signed|NO_PUBKEY|Hash Sum mismatch|unexpected size|certificate|cannot be authenticated|unauthenticated|could not get lock|unable to (acquire .*lock|lock)|dpkg was interrupted' "$log"; then
+    if grep -Eqi 'GPG error|signature|not signed|NO_PUBKEY|missing key|sqv returned an error|Hash Sum mismatch|unexpected size|certificate|cannot be authenticated|unauthenticated|could not get lock|unable to (acquire .*lock|lock)|dpkg was interrupted' "$log"; then
         echo "[gitee/apt] Check package verification and database locks before retrying" >&2
         return 1
     fi
@@ -55,9 +55,15 @@ gitee_apt_fetch() {
 
 gitee_apt_install() (
     set -euo pipefail
-    local suite=$1 tmp host speed pocket
-    shift
-    [[ $suite =~ ^[a-z][a-z0-9-]+$ ]] || { echo "Invalid Ubuntu suite" >&2; exit 1; }
+    local os=$1 suite=$2 tmp host speed components security
+    shift 2
+    case "$os" in
+        ubuntu) components="main universe"; security=ubuntu ;;
+        debian) components=main; security=debian-security ;;
+        *) echo "Unsupported APT distribution" >&2; exit 1 ;;
+    esac
+    [[ $suite =~ ^[a-z][a-z0-9-]+$ ]] || { echo "Invalid APT suite" >&2; exit 1; }
+    local entry="deb [arch=amd64 signed-by=/usr/share/keyrings/$os-archive-keyring.gpg]"
     local -a hosts=(mirrors.ustc.edu.cn mirrors.tuna.tsinghua.edu.cn mirrors.aliyun.com)
     local -a order=()
     tmp=$(mktemp -d /tmp/wslctl-apt.XXXXXXXX)
@@ -65,7 +71,7 @@ gitee_apt_install() (
     (umask 077; : > "$tmp/apt.log")
     chmod 755 "$tmp"
     for host in "${hosts[@]}"; do
-        gitee_apt_probe "$host" "$suite" "$tmp/probe-$host" > "$tmp/rank-$host" &
+        gitee_apt_probe "$host" "$os" "$suite" "$tmp/probe-$host" > "$tmp/rank-$host" &
     done
     wait
     # Prefer USTC when reachable. Rank fallbacks by speed and keep the
@@ -86,9 +92,11 @@ gitee_apt_install() (
     for host in "${order[@]}"; do
         local lists="$tmp/lists-$host" sources="$tmp/$host.list"
         mkdir -p "$lists/partial"
-        for pocket in "$suite" "$suite-updates" "$suite-security"; do
-            echo "deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://$host/ubuntu $pocket main universe"
-        done > "$sources"
+        {
+            echo "$entry https://$host/$os $suite $components"
+            echo "$entry https://$host/$os $suite-updates $components"
+            echo "$entry https://$host/$security $suite-security $components"
+        } > "$sources"
         local -a apt=(apt-get -o "Dir::Etc::sourcelist=$sources" -o Dir::Etc::sourceparts=- \
             -o "Dir::State::lists=$lists" -o "Dir::Cache::archives=$tmp/archives" \
             -o Acquire::Languages=none -o Acquire::Retries=1 -o Acquire::https::Timeout=20 \
@@ -106,6 +114,6 @@ gitee_apt_install() (
         "${admin[@]}" env DEBIAN_FRONTEND=noninteractive "${apt[@]}" --no-download install -y --no-install-recommends "$@" </dev/null || exit $?
         exit 0
     done
-    echo "[gitee/apt] All Ubuntu mirrors failed before installation" >&2
+    echo "[gitee/apt] All $os mirrors failed before installation" >&2
     exit 1
 )

@@ -98,6 +98,9 @@ export async function publish(provider, { tag, commit }, files) {
   let release = await remote.find(tag);
   if (release && await alreadyPublished(remote, release, tag, tagged, files)) {
     console.log(`Skipping ${tag}: already published at ${tagged}.`);
+    if (tagged !== commit && tag.includes("-rc.")) {
+      console.log(`Commit ${commit} kept the same RC in Cargo.toml. Check core.hooksPath and see docs/ci/release.md to publish a new RC.`);
+    }
     return "skipped";
   }
   if (tagged && tagged !== commit) {

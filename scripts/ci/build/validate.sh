@@ -9,7 +9,12 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 echo "Build and check the handbook"
-pnpm install --frozen-lockfile
+if [[ ${WSLCTL_CI_PLATFORM:-} == gitee ]]; then
+    # Use the prefetched platform packages without dependency install-time downloads.
+    pnpm install --frozen-lockfile --offline --ignore-scripts
+else
+    pnpm install --frozen-lockfile
+fi
 pnpm docs:check
 pnpm docs:build
 echo "Build the Linux agent and Windows x64 executables"

@@ -7,17 +7,38 @@
 - APT 安装 build-essential、Git、curl、CA 证书、pkg-config、fontconfig、中日韩字体、LLVM、Clang、MinGW-w64、windres、ZIP、unzip 和 XZ。
 - Rustup 根据 `rust-toolchain.toml` 准备 Rust 1.90.0、Clippy 和 rustfmt。目标为 `x86_64-unknown-linux-musl`、`x86_64-pc-windows-gnu` 和 `x86_64-pc-windows-msvc`。
 - 环境脚本校验 Linux Node.js 24.24.0 归档并安装 `package.json` 指定的 pnpm，依赖版本由 `pnpm-lock.yaml` 和 `Cargo.lock` 锁定。
-- 缺少 rustup 时，云端脚本获取并核验固定版本的安装器。新节点需可访问系统软件源、Rust 发行站点和依赖仓库、Node.js、npm 及 GitHub Releases。
+- 缺少 rustup 时，云端脚本获取并核验固定版本的安装器。新节点需可访问系统软件源、Rust 发行站点和依赖仓库、Node.js 及 npm。
 
 ## 缓存与镜像
 
-[Gitee Go](gitee.md#构建资源与下载) 默认优先从 rsproxy 获取 Rustup 和 Cargo 依赖，从 npmmirror 获取 Node.js 和 pnpm。每个源下载单个引导安装包限时 180 秒，Rustup 安装工具链和交叉编译目标限时 600 秒，Cargo 和 pnpm 预取依赖各限时 300 秒。默认镜像网络异常时重试官方源。显式指定源后，对应下载只使用指定源。
+[Gitee Go](gitee.md#构建资源与下载) 遇到网络故障或超时时，按下表顺序切换来源。显式指定源后，对应下载只使用指定源。完整性、TLS 证书或锁文件校验失败时停止构建。GitHub、CNB 的默认构建配置和应用运行时的镜像选择保持不变。
 
-Gitee 在验证前按锁文件预取 Cargo 和 pnpm 依赖，构建时离线使用已选缓存。修改 `packageManager` 时，同步更新 `scripts/ci/setup/gitee-tools.sh` 中的 pnpm 版本和核验过的安装包 SHA-256。
+| 资源 | 默认顺序 | 每个源的时限 | 自定义配置 |
+| --- | --- | --- | --- |
+| Rustup 安装器 | rsproxy → 腾讯云 → Rust 官方源 | 180 秒 | `RUSTUP_UPDATE_ROOT` |
+| Rust 工具链及交叉编译目标 | rsproxy → 腾讯云 → Rust 官方源 | 600 秒 | `RUSTUP_DIST_SERVER` |
+| Cargo 稀疏索引和依赖包 | rsproxy → 中科大 → crates.io | 300 秒 | Cargo 源配置 |
+| Node.js 发行包（含 npm） | npmmirror → 腾讯云 → Node.js 官方源 | 180 秒 | `WSLCTL_NODE_DIST` |
+| pnpm 安装包 | npmmirror → 腾讯云 → npm 官方源 | 180 秒 | `npm_config_registry` 或 `NPM_CONFIG_REGISTRY` |
+| 文档依赖 | npmmirror → 腾讯云 → npm 官方源 | 300 秒 | `npm_config_registry` 或 `NPM_CONFIG_REGISTRY` |
 
-需要可信镜像时，在节点环境设置 `RUSTUP_DIST_SERVER`、`RUSTUP_UPDATE_ROOT`、`WSLCTL_NODE_DIST`（Node 发行根地址）或 `npm_config_registry`。Cargo 源替换写入节点的 Cargo 配置。缓存 Cargo 下载的依赖和 pnpm 存储时，用平台、工具链和锁文件摘要区分缓存，发布任务和外部 PR 分开使用。
+`Cargo.lock` 中的 `registry+https://github.com/rust-lang/crates.io-index` 用于标识 crates.io。Cargo 的源替换机制允许构建节点从镜像获取相同的锁定依赖，无需修改锁文件。
 
-默认流程按 `catalog/base.json` 固定的版本从上游获取 Linux x64 fnm ZIP。无法访问 GitHub 的节点可将已核验的原始 ZIP 放在可信 HTTPS 镜像中，把 `WSLCTL_FNM_URL` 设为不带凭据和查询参数的完整文件地址。预置文件时将 `WSLCTL_FNM_CACHE` 指向其绝对路径。资源脚本校验长度和摘要，原子创建 Git 忽略的 `assets/fnm/fnm-linux.zip`，再核对对应源码和 Oh My Zsh 快照。缓存损坏会停止构建。
+预取依赖后，Gitee 设置 `CARGO_NET_OFFLINE=true`，并执行 `pnpm install --frozen-lockfile --offline --ignore-scripts`。构建期间禁用 npm 审计和更新提示。修改 `packageManager` 时，同步更新 `scripts/ci/setup/gitee-tools.sh` 中的 pnpm 版本和核验过的安装包 SHA-256。
+
+缓存 Cargo 下载的依赖和 pnpm 存储时，用平台、工具链和锁文件摘要区分缓存，发布任务和外部 PR 分开使用。
+
+## fnm 归档
+
+资源脚本会先校验并复用 `assets/fnm/fnm-linux.zip`。若这个被 Git 忽略的构建文件不存在，脚本按以下顺序选择首个适用来源。
+
+1. `WSLCTL_FNM_CACHE` 指定的预置原始 ZIP 绝对路径。
+2. `WSLCTL_FNM_URL` 指定的可信 HTTPS 镜像完整文件地址，不能包含凭据、查询参数或片段。
+3. Gitee Go 读取检出目录中的 `scripts/ci/vendor/fnm-v1.39.0-linux-x64.zip`。GitHub、CNB 和普通本地构建从 GitHub Releases 下载固定版本的 Linux x64 原始 ZIP。
+
+资源脚本核对文件大小（3,360,953 字节）和 `catalog/base.json` 中的 SHA-256，校验通过后原子创建构建文件。脚本还会核验对应源码归档和 Oh My Zsh 快照。选定的本地文件缺失或损坏时，构建停止，不再切换来源。
+
+升级 fnm 时，对照上游发行信息核验 Linux x64 原始 ZIP，以新版本号命名并通过普通 Git 提交到 `scripts/ci/vendor/`。同步更新清单版本及摘要、资源脚本中的 ZIP 大小及源码摘要、`assets/fnm/` 中的对应源码和许可证，以及相关测试。
 
 ## 本地隔离检查
 

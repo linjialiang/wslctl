@@ -13,7 +13,9 @@ case "$mode" in
         # Inspect both sides of renames, including moves out of product directories.
         if git diff --cached --quiet --no-renames -- crates assets catalog locales templates \
             .cargo Cargo.toml Cargo.lock rust-toolchain.toml \
-            ':(exclude,glob)crates/*/tests/**' ':(exclude,glob)**/*.md'; then
+            .github/workflows .cnb.yml .workflow scripts/ci .githooks scripts/release-version.sh \
+            ':(exclude,glob)crates/*/tests/**' ':(exclude,glob)scripts/ci/**/*.test.mjs' \
+            ':(exclude,glob)**/*.md'; then
             exit 0
         elif [[ $? != 1 ]]; then
             fail "Cannot inspect staged files."

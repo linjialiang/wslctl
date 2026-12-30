@@ -1,13 +1,23 @@
 # Changelog
 
-## 0.1.0-rc.3 — Unreleased
+## 0.1.0-rc.4 — Unreleased
+
+- Advance the RC when a commit changes a release workflow, build script or bundled CI dependency. Explain skipped releases when another commit uses the same RC.
+- Prefer domestic mirrors on Gitee and verify the bundled fnm archive offline to avoid GitHub download timeouts.
+
+## 0.1.0-rc.4 — 尚未发布
+
+- 修改发布流水线、构建脚本或内置构建依赖时自动递增 RC。若新提交沿用旧 RC，发布日志会提示跳过原因和处理方法。
+- Gitee 优先使用国内镜像，离线校验仓库内的 fnm 归档，避免从 GitHub 下载超时。
+
+## 0.1.0-rc.3 — English
 
 - Align the Reports button with the other installer actions and keep its click area within the footer.
 - Read the Gitee publishing token from the encrypted common variable and supply the repository path in the workflow.
 - Increment the release candidate number at commit time. Promote an accepted candidate to a stable release with the [release command](docs/ci/release.md).
 - Keep completed rc.2 installations and diagnostic snapshots accessible after upgrading.
 
-## 0.1.0-rc.3 — 尚未发布
+## 0.1.0-rc.3 — 简体中文
 
 - 修复安装实例页的诊断报告按钮高度和点击范围。
 - Gitee 发布流水线从加密通用变量读取令牌，并在配置中提供默认仓库路径。

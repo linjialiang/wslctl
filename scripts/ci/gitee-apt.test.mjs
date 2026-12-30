@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 
-function run(t, scenario) {
+function run(t, scenario, os = "ubuntu", suite = "jammy") {
   const cwd = mkdtempSync(join(tmpdir(), "wslctl-apt-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   // Never expose the host's apt, sudo or download tools, even if a stub is missing.
@@ -21,7 +21,7 @@ function run(t, scenario) {
       case "$6" in
         *aliyun*) exit 124 ;;
         *tuna*) echo "HTML error" > "$7" ;;
-        *ustc*) sleep 0.02; printf '%s\\n' "Codename: jammy" "-----END PGP SIGNATURE-----" > "$7" ;;
+        *ustc*) sleep 0.02; printf '%s\\n' "Codename: $SUITE" "-----END PGP SIGNATURE-----" > "$7" ;;
       esac
     `);
   }
@@ -62,18 +62,19 @@ function run(t, scenario) {
     case "$SCENARIO:$site:$stage" in
       retry:ustc:update) exit 124 ;;
       signature:*:update) echo "W: GPG error: invalid signature" >&2; exit 100 ;;
+      sqv:*:update) echo "E: Sub-process /usr/bin/sqv returned an error code (1)" >&2; exit 100 ;;
       lock:*:download) echo "E: Could not get lock /var/lib/dpkg/lock-frontend" >&2; exit 100 ;;
       corrupt:*:download) echo "E: Hash Sum mismatch" >&2; exit 100 ;;
       retry:tuna:download|offline:*:update|dpkg:*:install) exit 100 ;;
     esac
   `);
   const result = spawnSync("/bin/bash", ["-euo", "pipefail", "-c",
-    'admin=(); source "$1"; gitee_apt_install jammy curl git', "test", resolve("scripts/ci/setup/gitee-apt.sh")], {
-    cwd, encoding: "utf8", timeout: 10000, env: { PATH: cwd, TMPDIR: cwd, SCENARIO: scenario },
+    'admin=(); source "$1"; gitee_apt_install "$2" "$3" curl git', "test", resolve("scripts/ci/setup/gitee-apt.sh"), os, suite], {
+    cwd, encoding: "utf8", timeout: 10000, env: { PATH: cwd, TMPDIR: cwd, SCENARIO: scenario, SUITE: suite },
   });
   assert.ifError(result.error);
   const read = (file) => readFileSync(join(cwd, file), "utf8").trim();
-  const steps = read("steps").split("\n");
+  const steps = existsSync(join(cwd, "steps")) ? read("steps").split("\n") : [];
   return { ...result, read, steps };
 }
 
@@ -118,6 +119,48 @@ test("Gitee uses the faster fallback when the USTC probe times out", (t) => {
   const { status, steps, stderr } = run(t, "fallback");
   assert.equal(status, 0, stderr);
   assert.equal(steps[0], "aliyun update 1");
+});
+
+test("Debian probes its own distribution and uses signed main, updates and security repositories", (t) => {
+  for (const [suite, scenario] of [["bookworm", "transport"], ["trixie", "fast"]]) {
+    const { status, stderr, steps, read } = run(t, scenario, "debian", suite);
+    assert.equal(status, 0, stderr);
+    assert.deepEqual(steps, ["ustc update 1", "ustc download 1", "ustc install 0"]);
+    const transport = scenario === "transport";
+    const probes = read(transport ? "transport" : "probes").split("\n");
+    const index = transport ? "InRelease" : "main/binary-amd64/Packages.xz";
+    assert.equal(probes.length, 3);
+    for (const probe of probes) assert.ok(probe.endsWith("/debian/dists/" + suite + "/" + index));
+    const entry = "deb [arch=amd64 signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] https://mirrors.ustc.edu.cn";
+    assert.deepEqual(read("ustc.list").split("\n"), [
+      entry + "/debian " + suite + " main",
+      entry + "/debian " + suite + "-updates main",
+      entry + "/debian-security " + suite + "-security main",
+    ]);
+    assert.match(read("options"), /--no-install-recommends curl git/);
+  }
+});
+
+test("Gitee rejects unsupported distributions and unsafe suites before contacting mirrors", (t) => {
+  for (const [os, suite] of [["other", "jammy"], ["ubuntu", ""], ["debian", "../trixie"]]) {
+    const { status, stderr, steps, read } = run(t, "fast", os, suite);
+    assert.equal(status, 1);
+    assert.match(stderr, /Unsupported APT distribution|Invalid APT suite/);
+    assert.deepEqual(steps, []);
+    assert.throws(() => read("probes"), { code: "ENOENT" });
+  }
+});
+
+test("Debian retries a timed-out mirror but stops on a failed signature check", (t) => {
+  const retry = run(t, "retry", "debian", "bookworm");
+  assert.equal(retry.status, 0, retry.stderr);
+  assert.deepEqual(retry.steps, ["ustc update 1", "tuna update 1", "tuna download 1",
+    "aliyun update 1", "aliyun download 1", "aliyun install 0"]);
+  assert.match(retry.read("aliyun.list"), /mirrors\.aliyun\.com\/debian-security bookworm-security main/);
+  const failure = run(t, "sqv", "debian", "trixie");
+  assert.equal(failure.status, 1);
+  assert.deepEqual(failure.steps, ["ustc update 1"]);
+  assert.match(failure.stderr, /verification and database locks/);
 });
 
 test("Gitee ignores a disconnected mirror and a fast error page", (t) => {

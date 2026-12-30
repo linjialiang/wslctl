@@ -7,17 +7,38 @@ Use a clean x86-64 Linux worker. Cloud jobs run `bash scripts/ci/build/pipeline.
 - APT supplies build-essential, Git, curl, CA certificates, pkg-config, fontconfig, CJK fonts, LLVM, Clang, MinGW-w64, windres, ZIP, unzip and XZ.
 - Rustup reads `rust-toolchain.toml` for Rust 1.90.0, Clippy and rustfmt. Targets are `x86_64-unknown-linux-musl`, `x86_64-pc-windows-gnu` and `x86_64-pc-windows-msvc`.
 - Setup verifies the Linux Node.js 24.24.0 archive and installs the pnpm version pinned by `package.json`. Dependency installation uses `pnpm-lock.yaml` and `Cargo.lock`.
-- The cloud bootstrap downloads the pinned rustup installer only when rustup is missing. A new worker needs access to the OS package sources, Rust distribution and crates registry, Node.js, npm and GitHub releases.
+- The cloud bootstrap downloads the pinned rustup installer only when rustup is missing. A new worker needs access to the OS package sources, Rust distribution and crates registry, Node.js and npm.
 
 ## Caches and mirrors
 
-On [Gitee Go](gitee.md#build-resources-and-downloads), Rustup and Cargo try rsproxy first. Node.js and pnpm use npmmirror. Per source, the bootstrap archives each get 180 seconds, Rustup gets 600 seconds for the toolchain and cross targets, and Cargo and pnpm each get 300 seconds to fetch dependencies. A network failure on a default mirror triggers a retry upstream. Explicit source settings take precedence and disable that fallback for the configured download.
+On [Gitee Go](gitee.md#build-resources-and-downloads), network failures and timeouts move the build to the next source in the table. An explicit setting selects only that source for the corresponding download. Integrity, TLS verification or lockfile errors stop the build. These defaults leave GitHub, CNB and the application's runtime mirror choices unchanged.
 
-Gitee fetches the locked Cargo and pnpm dependencies before validation and uses the selected caches offline during the build. When changing `packageManager`, also update the pnpm version and verified tarball SHA-256 in `scripts/ci/setup/gitee-tools.sh`.
+| Resource | Default order | Limit per source | Override |
+| --- | --- | --- | --- |
+| Rustup installer | rsproxy → Tencent Cloud → Rust | 180 s | `RUSTUP_UPDATE_ROOT` |
+| Rust toolchain and cross targets | rsproxy → Tencent Cloud → Rust | 600 s | `RUSTUP_DIST_SERVER` |
+| Cargo sparse index and crates | rsproxy → USTC → crates.io | 300 s | Cargo source configuration |
+| Node.js distribution including npm | npmmirror → Tencent Cloud → Node.js | 180 s | `WSLCTL_NODE_DIST` |
+| pnpm archive | npmmirror → Tencent Cloud → npm | 180 s | `npm_config_registry` or `NPM_CONFIG_REGISTRY` |
+| Handbook dependencies | npmmirror → Tencent Cloud → npm | 300 s | `npm_config_registry` or `NPM_CONFIG_REGISTRY` |
 
-For a trusted mirror, configure `RUSTUP_DIST_SERVER`, `RUSTUP_UPDATE_ROOT`, `WSLCTL_NODE_DIST` (the Node distribution root) or `npm_config_registry` in the worker environment. Set Cargo registry replacement in the worker's Cargo config. Cache downloaded Cargo registries and the pnpm store by platform, toolchain and lockfile digest. Use separate caches for untrusted PRs and releases.
+The GitHub URL `registry+https://github.com/rust-lang/crates.io-index` in `Cargo.lock` identifies crates.io. Cargo source replacement lets the worker fetch the same locked packages through a mirror without editing the lockfile.
 
-The default build fetches the upstream Linux x64 fnm ZIP at the version in `catalog/base.json`. If a worker cannot reach GitHub, copy the verified original ZIP to a trusted HTTPS mirror and set `WSLCTL_FNM_URL` to its full URL without credentials or query parameters. For a preloaded copy, point `WSLCTL_FNM_CACHE` to an absolute file path. The helper checks length and digest, atomically creates the ignored `assets/fnm/fnm-linux.zip`, and verifies bundled source and the Oh My Zsh snapshot before compiling. A corrupted copy stops the build.
+After prefetching dependencies, Gitee sets `CARGO_NET_OFFLINE=true` and runs `pnpm install --frozen-lockfile --offline --ignore-scripts`. npm audits and update prompts are disabled. When changing `packageManager`, also update the pnpm version and verified tarball SHA-256 in `scripts/ci/setup/gitee-tools.sh`.
+
+Cache downloaded Cargo registries and the pnpm store by platform, toolchain and lockfile digest. Use separate caches for untrusted PRs and releases.
+
+## fnm archive
+
+The resource helper verifies and reuses `assets/fnm/fnm-linux.zip` when present. If this Git-ignored file is absent, it selects the first applicable source in this order.
+
+1. `WSLCTL_FNM_CACHE`, the absolute path to a preloaded original ZIP.
+2. `WSLCTL_FNM_URL`, the full HTTPS URL of a trusted mirror without credentials, query parameters or a fragment.
+3. Gitee Go uses `scripts/ci/vendor/fnm-v1.39.0-linux-x64.zip` from the checkout. GitHub, CNB and ordinary local builds download the pinned Linux x64 ZIP from GitHub Releases.
+
+Before atomically creating the build file, the helper checks that the ZIP is 3,360,953 bytes and its SHA-256 matches `catalog/base.json`. It also verifies the matching source archive and Oh My Zsh snapshot. If the selected local archive is missing or corrupt, the build stops without switching sources.
+
+To upgrade fnm, verify the original Linux x64 ZIP against the upstream release metadata and commit it under the new versioned filename in `scripts/ci/vendor/` using regular Git. Update the catalog version and digest, the expected ZIP size and source digest in the helper, the corresponding source and license in `assets/fnm/`, and the tests together.
 
 ## Isolated local check
 

@@ -145,8 +145,11 @@ testReleaseChannels("GitHub publishes a verified draft once and never overwrites
   syncBuiltinESMExports();
   try {
     assert.equal(await publish(remote, info, files), "published");
+    const log = t.mock.method(console, "log", () => {});
     assert.equal(await publish(remote, info, files), "skipped");
+    assert.equal(log.mock.calls.some(({ arguments: [line] }) => line.includes("core.hooksPath")), false);
     assert.equal(await publish(remote, later, files), "skipped");
+    assert.equal(log.mock.calls.some(({ arguments: [line] }) => line.includes("core.hooksPath")), prerelease);
     assert.equal(releases.length, 1);
     assert.equal(releases[0].draft, false);
     assert.deepEqual(releases[0].assets.map((asset) => asset.name), [...files.keys()]);

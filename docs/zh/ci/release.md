@@ -12,7 +12,9 @@ git config --local core.hooksPath .githooks
 
 先用 `git add` 暂存改动，再用 `git commit` 提交。钩子根据暂存内容决定是否递增，例如从 `0.1.0-rc.3` 升至 `0.1.0-rc.4`。三个平台共用提交中的版本号。
 
-- 修改 `crates/`、`assets/`、`catalog/`、`locales/`、`templates/`、`.cargo/` 或根目录的 `Cargo.toml`、`Cargo.lock`、`rust-toolchain.toml` 会触发递增。仅修改文档、CI、忽略配置或 `crates/*/tests/` 时不会递增。
+- 修改 `crates/`、`assets/`、`catalog/`、`locales/`、`templates/`、`.cargo/` 或根目录的 `Cargo.toml`、`Cargo.lock`、`rust-toolchain.toml` 会触发递增。
+- 仅修改 GitHub 的 `.github/workflows/`、CNB 的 `.cnb.yml`、Gitee 的 `.workflow/`、`scripts/ci/` 下的构建脚本和资源、`.githooks/` 或 `scripts/release-version.sh` 也会触发递增。同一提交只递增一次。
+- 仅修改文档、忽略规则、`crates/*/tests/` 或 `scripts/ci/` 下的 `*.test.mjs` 测试时保留原版本。重跑同一提交的流水线不会生成新版本。
 - 钩子同步更新并暂存 `Cargo.toml`、`Cargo.lock` 和旧版本兼容名单 `crates/engine/src/compatible-releases.txt`。若这三个文件有未暂存的改动，或使用 `git commit <路径>` 部分提交，钩子会停止提交。
 - 两条分支可能各自递增到相同的 RC。本地合并遇到这种情况时，钩子会暂存下一个 RC 并暂停合并。看到 `Updated the merge version` 后，用 `git diff --cached` 核对变更，再执行 `git commit` 完成合并。
 - 合并前检查目标 `main` 的版本。网页提交、未启用钩子的克隆和并行分支可能重复使用已有版本号。需要补升时，在最新基线上执行 `bash scripts/release-version.sh rc`，审查并暂存上述三个文件和更新日志，再提交新 RC。已显式更新的版本不会再次递增。

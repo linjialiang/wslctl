@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { versionOf } from "./package/files.mjs";
 
@@ -21,7 +21,10 @@ function fixture(t, version = "0.1.0-rc.9") {
     return result.stdout.trim();
   };
   const git = (...args) => run("git", ...args);
-  const write = (path, text) => writeFileSync(join(cwd, path), text);
+  const write = (path, text) => {
+    mkdirSync(dirname(join(cwd, path)), { recursive: true });
+    writeFileSync(join(cwd, path), text);
+  };
   const read = (path) => readFileSync(join(cwd, path), "utf8");
   const commit = () => git("commit", "-qm", "fixture");
   const prepare = (mode) => run("bash", "scripts/release-version.sh", mode);
@@ -40,8 +43,6 @@ function fixture(t, version = "0.1.0-rc.9") {
   for (const path of [".githooks", "scripts/release-version.sh"]) {
     cpSync(path, join(cwd, path), { recursive: true });
   }
-  mkdirSync(join(cwd, "crates/engine/src"), { recursive: true });
-  mkdirSync(join(cwd, "crates/engine/tests"));
   write(history, "0.1.0-rc.2\n");
   write("Cargo.toml", '[workspace.package]\nversion = "' + version + '"\n');
   const packages = Array.from({ length: 8 }, (_, i) =>
@@ -53,11 +54,14 @@ function fixture(t, version = "0.1.0-rc.9") {
   return { git, read, write, commit, prepare, check };
 }
 
-test("only staged product changes bump an RC, once for all workspace members", (t) => {
+test("staged product changes bump an RC once, ignoring docs, tests and unstaged edits", (t) => {
   const { git, read, write, commit, check } = fixture(t);
   write("README.md", "docs");
   write(".gitignore", "*.tmp");
   write("crates/engine/tests/test.rs", "test");
+  write("scripts/ci/version.test.mjs", "test");
+  write("scripts/ci/setup/mirrors.test.mjs", "test");
+  write("scripts/ci/README.md", "docs");
   git("add", ".");
   write("crates/engine/src/lib.rs", "product");
   commit();
@@ -71,6 +75,26 @@ test("only staged product changes bump an RC, once for all workspace members", (
   git("mv", "crates/engine/src/lib.rs", "old.txt");
   commit();
   check("0.1.0-rc.11");
+});
+
+test("each release workflow and shared build input triggers a single RC increment", (t) => {
+  const { git, write, commit, prepare, check } = fixture(t);
+  let number = 9;
+  for (const paths of [
+    [".workflow/release.yml", "scripts/ci/setup/gitee-apt.sh", "docs/ci/gitee.md"],
+    [".github/workflows/release.yml"],
+    [".cnb.yml"],
+    [".workflow/validate.yml"],
+    ["scripts/ci/build/pipeline.sh"],
+    ["scripts/ci/vendor/fnm.zip"],
+    ["scripts/ci/publish/release.mjs", "crates/engine/src/lib.rs"],
+  ]) {
+    for (const path of paths) write(path, "change");
+    git("add", ".");
+    prepare("--staged");
+    commit();
+    check(`0.1.0-rc.${++number}`);
+  }
 });
 
 test("manual RC and stable promotion are explicit, repeatable and do not double bump", (t) => {

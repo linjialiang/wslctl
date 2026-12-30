@@ -12,7 +12,9 @@ git config --local core.hooksPath .githooks
 
 Stage changes with `git add`, then run `git commit`. The hook examines the staged changes to decide whether to advance the version, for example from `0.1.0-rc.3` to `0.1.0-rc.4`. All three hosts use the version in that commit.
 
-- Changes to `crates/`, `assets/`, `catalog/`, `locales/`, `templates/`, `.cargo/` or the root `Cargo.toml`, `Cargo.lock` or `rust-toolchain.toml` trigger an increment. Changes limited to documentation, CI, ignore rules or `crates/*/tests/` keep the version.
+- Changes to `crates/`, `assets/`, `catalog/`, `locales/`, `templates/`, `.cargo/` or the root `Cargo.toml`, `Cargo.lock` or `rust-toolchain.toml` trigger an increment.
+- Changes to GitHub workflows in `.github/workflows/`, CNB's `.cnb.yml`, Gitee workflows in `.workflow/`, scripts and assets in `scripts/ci/`, `.githooks/` or `scripts/release-version.sh` also trigger an increment. Each commit advances the RC only once.
+- Changes limited to documentation, ignore rules, `crates/*/tests/` or `*.test.mjs` tests under `scripts/ci/` keep the version. Rerunning a workflow for the same commit keeps the version too.
 - The hook updates and stages `Cargo.toml`, `Cargo.lock` and the list of compatible versions in `crates/engine/src/compatible-releases.txt` together. The hook stops if these files have unstaged edits or if you try a partial commit with `git commit <path>`.
 - Two branches may independently pick the same RC. When that happens during a local merge, the hook stages the next RC and pauses the merge. After `Updated the merge version`, review `git diff --cached` and run `git commit` to complete the merge.
 - Check the target `main` version before merging. Web edits, clones without the hook and concurrent branches can reuse a version. If needed, run `bash scripts/release-version.sh rc` on the latest base. Review and stage all three files and the changelog, then commit the new RC. The hook preserves an explicit version change.

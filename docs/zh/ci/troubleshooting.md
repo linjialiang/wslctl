@@ -4,7 +4,7 @@
 | --- | --- |
 | 没有触发发布 | 核对对应的**公网仓库**是否收到 `main` 推送。启用发布流水线，清除旧的标签筛选条件。PR 和 GitHub 手动校验不会发布。 |
 | GitHub 只有构建产物 | 在 **Windows release** 中分别检查 **Check main branch protection** 和 **build**。保护检查失败时，启用保护规则并在下一次合并 PR 时验证。若 **publish** 失败，核对 `contents: write` 和创建标签权限。 |
-| 提示跳过版本 | 该版本已具备四个文件。需要新发行版时更新 Cargo 版本和锁文件。 |
+| 构建成功但提示 `Skipping … already published` | 四个附件已通过校验。对比日志中的标签提交与本次提交。若新提交沿用了旧 RC，检查提交仓库的 `core.hooksPath`，按[自动递增 RC](release.md#自动递增-rc) 补升版本并提交。重跑旧提交不会递增。 |
 | 远端 main 已前移 | 比较触发提交与公网分支最新提交。检查最近的构建记录，确认三站收到同一提交。 |
 | 排队或中途终止 | 检查构建时长余额、节点架构、并发、可用内存、临时磁盘及超时设置。改用容量更大的隔离节点或降低 `CARGO_BUILD_JOBS`。 |
 | APT、Rust、npm 或 fnm 下载失败 | 检查 HTTPS 出口、代理、CA 信任和[镜像](build-environment.md)。核对 fnm 清单摘要，再把可信原始 ZIP 预置到干净节点的缓存中。 |
@@ -24,8 +24,10 @@
 | --- | --- |
 | `Check release credentials` | 检查 `ref_variable` 是否仅引用加密通用变量 `WSLCTL_GITEE_TOKEN`，发布任务是否有权读取。删除流水线内的同名变量。令牌只填原值，去掉空白、前缀和变量引用。核对[发布配置](gitee.md#首次启用)中的 `variables.WSLCTL_GITEE_REPO.default`。 |
 | `Prepare Linux toolchain` | APT 的 `Get:` 行说明容器已启动。对比 `[gitee/apt]` 的测速、耗时和切换结果。探测值 `0 B/s` 表示未取得有效样本。下载间隔长不足以确认超时。所有源均慢时检查节点出口或改用[自有构建机](gitee.md#构建资源与下载)。 |
+| Rust、Cargo、Node.js 或 pnpm 准备失败 | 根据 `[gitee]` 日志中的来源和退出码，核对[镜像顺序和自定义配置](build-environment.md#缓存与镜像)。显式指定源时检查该源的配置和连通性。校验失败时先核对可信归档、CA 证书或锁文件。离线构建缺少依赖时，使用相同的锁文件和节点缓存重新执行环境准备。 |
 | 任务被终止 | 对照平台提示核查 120 分钟任务上限、手动取消和剩余构建额度。编译时出现 `Killed` 或退出码 137，需结合节点内存记录或 `OOMKilled` 提示确认是否内存耗尽。 |
 | `Check push, repository and checkout` | 核对 `main` 推送、完整提交 SHA、工作区清洁状态及 `所有者/仓库路径`。排除 PR 和标签事件。 |
+| `Verify resources and CI scripts` | fnm 下载超时（curl 退出码 28）时，检查日志中的资源来源、是否设置了 `WSLCTL_FNM_URL`，以及本次运行的提交是否包含[离线 ZIP](build-environment.md#fnm-归档)。文件缺失或摘要不符时，核对选定的缓存或检出文件是否与固定版本一致，在干净工作区恢复经核验的原始 ZIP。 |
 | `Validate and cross-compile` 或 `Package and verify Windows files` | 处理首个失败的测试、构建或打包检查。此时尚未开始创建标签。 |
 | `Create tag` 或 `Create release` | 遇到 HTTP 400 或 415，检查 JSON 字段和请求类型。遇到 409 或 422，重试前先核对已有标签的 SHA 和发行版信息。禁止移动标签。 |
 | `Upload` 或 `Download` | 检查附件权限、配额及发行版 ID，保留原始文件以便恢复。 |

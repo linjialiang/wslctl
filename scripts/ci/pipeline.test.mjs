@@ -38,6 +38,7 @@ test("only the publisher for a successful main build receives its own credential
   `);
   writeFileSync(join(cwd, "scripts/ci/build/validate.sh"), `set -eu
 ${noSecrets}
+[[ "$WSLCTL_CI_PLATFORM" == "$EXPECTED_PLATFORM" ]]
 echo validate
 exit "$VALIDATE_STATUS"`);
   writeFileSync(join(cwd, "scripts/ci/package/bundle.mjs"), `
@@ -60,6 +61,7 @@ exit "$VALIDATE_STATUS"`);
     const result = spawnSync("bash", [resolve("scripts/ci/build/pipeline.sh"), mode, platform], {
       cwd, encoding: "utf8", env: {
         PATH: process.env.PATH, VALIDATE_STATUS: String(validation), BUNDLE_STATUS: String(bundle),
+        EXPECTED_PLATFORM: platform, WSLCTL_CI_PLATFORM: "untrusted",
         WSLCTL_GITEE_TOKEN: "gitee-only", CNB_TOKEN: "cnb-only", TWINE_PASSWORD: "cnb-only",
         GH_TOKEN: "gh-only", GITHUB_TOKEN: "gh-only", WSLCTL_GITEE_REPO: "a/b",
         PREFLIGHT_STATUS: String(preflight), ...(invalid ? { [invalid]: value } : {}),

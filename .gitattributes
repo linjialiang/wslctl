@@ -6,3 +6,4 @@ crates/engine/src/compatible-releases.txt text eol=lf
 *.rs text eol=lf
 *.ico binary
 *.gz binary
+scripts/ci/vendor/*.zip binary

@@ -15,10 +15,11 @@
 
 PR 验证和发布流水线的[任务超时](https://help.gitee.com/gitee-go/pipeline/advantage-options)均为 120 分钟，包含下载、编译和测试。Gitee 默认使用 `CARGO_BUILD_JOBS=1`，以减少内存占用。资源允许时，建议选择至少 2 核、4 GB 内存的节点。
 
-- Gitee 的 Ubuntu 节点默认优先使用中科大镜像。中科大探测成功时，即使其他源测速更快，也先使用中科大。备用源清华和阿里云按实测速度排序，优先尝试探测成功的源。若所有探测均失败，则依次尝试中科大、清华、阿里云。
+- Gitee 的 Ubuntu 节点和自建 Debian 节点使用 APT 时，只要中科大镜像探测成功，就优先使用该镜像。备用源清华和阿里云按实测速度排序，优先尝试探测成功的源。若所有探测均失败，则依次尝试中科大、清华、阿里云。
 - 节点通过 `apt-helper` 并行下载三个镜像上当前发行版的 `InRelease` 文件测速。缺少该工具时用 curl 请求 amd64 `Packages.xz` 索引的前 256 KiB。每个探测最多 10 秒。
-- APT 使用临时源配置，只获取 `main` 和 `universe` 的索引，保留 Ubuntu 签名验证、常规更新和安全更新。每个源更新索引限时 180 秒，预下载软件包限时 420 秒。网络故障或超时时切换源，校验失败或包管理器锁冲突时停止。实际安装不受这两项限时约束，安装出错立即停止。
-- Rustup 和 Cargo 稀疏索引优先使用 rsproxy，Node.js、npm 和 pnpm 优先使用 npmmirror。默认镜像网络失败时回退至官方源。固定文件的摘要不匹配时停止构建。详见[构建环境](build-environment.md)。
+- APT 使用临时源配置，Ubuntu 启用 `main` 和 `universe`，Debian 启用 `main`。两者均保留发行版归档签名验证、常规更新和安全更新。每个源更新索引限时 180 秒，预下载软件包限时 420 秒。网络故障或超时时切换源，校验失败或包管理器锁冲突时停止。实际安装不受这两项限时约束，安装出错立即停止。
+- 工具链下载和依赖预取遵循 [Gitee 镜像顺序](build-environment.md#缓存与镜像)。预取成功后，Cargo 和 pnpm 离线使用已下载的依赖。
+- PR 验证和发布任务默认从检出目录离线读取并校验 [fnm 归档](build-environment.md#fnm-归档)和 Oh My Zsh 快照。使用仓库内的 fnm 时无需设置 `WSLCTL_FNM_CACHE` 和 `WSLCTL_FNM_URL`。准备其他依赖仍需联网。
 
 若多个镜像持续缓慢，可在一次性 Linux x64 隔离主机上预装依赖并将其加入 Gitee Go 主机组。在自定义任务中选择 `shell@agent`，绑定主机组，检出触发事件对应的提交并保留流水线参数。PR 执行 `bash scripts/ci/build/pipeline.sh validate gitee`，可信的 `main` 推送执行 `bash scripts/ci/build/pipeline.sh release gitee`。使用相互隔离的节点，两种任务均会运行环境准备脚本。[主机组与脚本执行](https://help.gitee.com/gitee-go/plugin/shell)
 

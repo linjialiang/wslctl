@@ -56,7 +56,7 @@ if [[ "$mode" == release ]]; then
     node scripts/ci/package/files.mjs "$platform"
 fi
 begin_stage "Validate and cross-compile"
-bash scripts/ci/build/validate.sh
+WSLCTL_CI_PLATFORM="$platform" bash scripts/ci/build/validate.sh
 begin_stage "Package and verify Windows files"
 if [[ "$mode" == validate ]]; then
     node scripts/ci/package/bundle.mjs --local
