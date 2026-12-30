@@ -11,4 +11,8 @@ CNB 从事件对应的源码版本加载 `.cnb.yml`。默认使用托管 Linux x
 
 ## 发布与验证
 
-将[已批准的提交](release.md)推送到 `main`。核对 `CNB_EVENT=push`、`CNB_BRANCH=main` 和完整的 `CNB_COMMIT`。同一次构建创建并核验版本标签，随后发布发行版。停用独立的 `tag_push` 任务。脚本为缺失的附件逐项申请上传地址。`overwrite` 设为 false，`ttl` 设为 0 表示永久保留。上传后调用确认接口，再逐个回下载对比。在版本页核对四个附件。日志和报告应仅记录脱敏信息。[CNB OpenAPI](https://api.cnb.cool/swagger.json) · [故障排查](troubleshooting.md)
+将[已批准的提交](release.md)推送到 `main`。核对 `CNB_EVENT=push`、`CNB_BRANCH=main` 和完整的 `CNB_COMMIT`。同一次构建创建并核验版本标签，随后发布发行版。停用独立的 `tag_push` 任务。
+
+发布脚本向 [CNB API](https://api.cnb.cool/swagger.json) 发送 `Accept: application/vnd.cnb.api+json`，包括下载的首次请求。JSON 请求体使用 `Content-Type: application/json`。脚本为每个缺失的附件申请签名上传地址，设置 `overwrite=false` 禁止覆盖，设置 `ttl=0` 永久保留，上传后调用 CNB 确认接口。向签名地址上传或跟随下载重定向时均不传递 CNB 凭据。
+
+脚本会逐个回下载并比对四个附件。请在版本页核对，勿在[故障报告](troubleshooting.md)中记录签名地址。

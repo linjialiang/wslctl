@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Source only on disposable Debian/Ubuntu x86-64 workers. Local builds use resources.mjs.
 set -euo pipefail
-[[ "$(uname -sm)" == 'Linux x86_64' ]]
+[[ "$(uname -sm)" == 'Linux x86_64' ]] || { echo "Expected a Linux x86_64 worker" >&2; exit 1; }
 admin=()
 if (( EUID != 0 )); then
     admin=(sudo -n)
@@ -30,13 +30,13 @@ if ! command -v rustup >/dev/null; then
     "$tools_dir/rustup-init" -y --profile minimal --no-modify-path --default-toolchain none
 fi
 channel="$(awk -F '"' '/^channel *=/ { print $2 }' rust-toolchain.toml)"
-[[ "$channel" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+[[ "$channel" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid Rust channel" >&2; exit 1; }
 rustup toolchain install "$channel" --profile minimal --no-self-update \
     --component rustfmt,clippy --target x86_64-unknown-linux-musl,x86_64-pc-windows-gnu,x86_64-pc-windows-msvc
 rustup show active-toolchain
-[[ "$(rustc --version)" == "rustc $channel "* ]]
+[[ "$(rustc --version)" == "rustc $channel "* ]] || { echo "Expected Rust $channel" >&2; exit 1; }
 for tool in x86_64-w64-mingw32-gcc x86_64-w64-mingw32-windres clang llvm-ar llvm-rc; do
-    command -v "$tool"
+    command -v "$tool" >/dev/null || { echo "Missing tool: $tool" >&2; exit 1; }
 done
 
 if [[ "$(node --version 2>/dev/null || true)" != v24.24.0 ]]; then

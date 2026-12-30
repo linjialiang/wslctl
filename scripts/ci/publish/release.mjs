@@ -1,8 +1,6 @@
 import { client } from "./clients.mjs";
+import { operations, ReleaseError, retryTransient } from "./operations.mjs";
 import { metadata, readBundle, sums } from "../package/files.mjs";
-
-// Only messages generated here are safe to print. Provider errors can contain signed URLs.
-class ReleaseError extends Error {}
 
 function checkRelease(release, tag, commit, manifest) {
   const body = release?.body?.replaceAll("\r\n", "\n");
@@ -19,15 +17,28 @@ function assetFor(release, name) {
   return matches[0];
 }
 
-async function verifyAssets(remote, release, files, requireAll) {
+// An acknowledged write can take time to appear in the release listing. Retry reads only.
+async function readBack(remote, tag, commit, manifest, confirmed = [], published = false) {
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const release = await remote.find(tag);
+    if (release) {
+      checkRelease(release, tag, commit, manifest);
+      if ((!published || !release.draft) && confirmed.every((name) => assetFor(release, name))) return release;
+    }
+    if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, attempt * 1000));
+  }
+  throw new ReleaseError("Release or acknowledged attachments still missing after verification");
+}
+
+async function verifyAssets(remote, release, files) {
   const missing = new Map();
   for (const [name, bytes] of files) {
     const asset = assetFor(release, name);
-    if (!asset && !requireAll) {
+    if (!asset) {
       missing.set(name, bytes);
       continue;
     }
-    if (!asset || !(await remote.download(release, asset)).equals(bytes)) {
+    if (!(await remote.download(release, asset)).equals(bytes)) {
       throw new ReleaseError(`Missing or conflicting release asset: ${name}`);
     }
   }
@@ -64,12 +75,17 @@ async function createTag(remote, tag, commit) {
     await remote.createTag(tag, commit);
   } catch (error) {
     // A concurrent publisher can win the create-only operation. Never force-update a ref.
-    if (![409, 422].includes(error.status)) throw error;
+    if (![409, 422].includes(error.cause?.status)) throw error;
+    const winner = await remote.tagCommit(tag);
+    if (!winner) throw error;
+    if (winner !== commit) throw new ReleaseError("Remote tag mismatch after creation");
+    return;
   }
   if (await remote.tagCommit(tag) !== commit) throw new ReleaseError("Remote tag mismatch after creation");
 }
 
-export async function publish(remote, { tag, commit }, files) {
+export async function publish(provider, { tag, commit }, files) {
+  const remote = operations(provider);
   console.log(`Checking ${tag} for ${commit}`);
   const tagged = await remote.tagCommit(tag);
   let release = await remote.find(tag);
@@ -92,35 +108,36 @@ export async function publish(remote, { tag, commit }, files) {
       "", "```", manifest, "```",
     ].join("\n");
     console.log(`Creating release ${tag}`);
-    release = await remote.create({ tag_name: tag, name: `wslctl ${tag}`, target_commitish: commit,
+    await remote.create({ tag_name: tag, name: `wslctl ${tag}`, target_commitish: commit,
       body, prerelease: tag.includes("-") });
+    release = await readBack(remote, tag, commit, manifest);
+  } else {
+    checkRelease(release, tag, commit, manifest);
   }
-  checkRelease(release, tag, commit, manifest);
   // Reject all conflicts before adding any missing files. SHA256SUMS is added last.
-  let missing = await verifyAssets(remote, release, files, false);
+  let missing = await verifyAssets(remote, release, files);
   for (let attempt = 1; missing.size && attempt <= 3; attempt++) {
     if (await remote.tagCommit(tag) !== commit) throw new ReleaseError("Tag changed before upload");
+    const confirmed = [...files.keys()].filter((name) => !missing.has(name));
     try {
       for (const [name, data] of missing) {
         console.log(`Uploading ${name} (attempt ${attempt})`);
         await remote.upload(release, name, data);
+        confirmed.push(name);
       }
     } catch (error) {
-      if (attempt === 3 || [401, 403].includes(error.status)) throw error;
-      await new Promise((resolve) => setTimeout(resolve, attempt * 2000));
+      if (!await retryTransient(error.cause, attempt, "Upload")) throw error;
     }
-    release = await remote.find(tag);
-    checkRelease(release, tag, commit, manifest);
-    missing = await verifyAssets(remote, release, files, attempt === 3);
+    const refreshed = await readBack(remote, tag, commit, manifest, confirmed);
+    if (refreshed.id !== release.id) throw new ReleaseError("Release identity changed during upload");
+    release = refreshed;
+    missing = await verifyAssets(remote, release, files);
   }
   if (await remote.tagCommit(tag) !== commit) throw new ReleaseError("Tag changed during upload");
   if (release.draft) {
     await remote.finish(release);
-    const result = await remote.find(tag);
-    checkRelease(result, tag, commit, manifest);
-    if (result.id !== release.id || result.draft || ![...files.keys()].every((name) => assetFor(result, name))) {
-      throw new ReleaseError("Release is still a draft or missing assets");
-    }
+    const result = await readBack(remote, tag, commit, manifest, [...files.keys()], true);
+    if (result.id !== release.id) throw new ReleaseError("Release identity changed during publication");
   }
   console.log(`Verified ${files.size} downloads for ${tag}`);
   return "published";
@@ -135,16 +152,17 @@ if (import.meta.main) {
     delete process.env.GH_TOKEN;
     delete process.env.WSLCTL_GITEE_TOKEN;
     delete process.env.CNB_TOKEN;
-    stage = "checking main push, checkout and Windows bundle";
+    delete process.env.TWINE_PASSWORD;
+    stage = "checking main push and checkout";
     const info = metadata(platform);
+    stage = "verifying Windows bundle";
     const files = readBundle(info);
     stage = "publishing the tag and release";
     const result = await publish(remote, info, files);
     console.log(`${platform} ${info.tag} ${result}: ${remote.releasesUrl}/tag/${info.tag}`);
   } catch (error) {
-    const status = /HTTP \d{3}/.exec(error.message)?.[0];
-    const detail = error instanceof ReleaseError ? error.message : status || "check CI variables and permissions";
-    console.error(`Release failed while ${stage}: ${detail}`);
+    const detail = error instanceof ReleaseError ? error.message : "check inputs for this stage";
+    console.error(`[${platform}] Release failed while ${stage}: ${detail}`);
     process.exitCode = 1;
   }
 }

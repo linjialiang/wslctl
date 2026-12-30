@@ -21,7 +21,7 @@ export function mainPush(platform, env = process.env) {
       && env.GITHUB_EVENT_NAME === "push" && env.GITHUB_REF === "refs/heads/main") {
     commit = env.GITHUB_SHA;
   } else if (platform === "gitee" && ["main", "refs/heads/main"].includes(env.GITEE_BRANCH)
-      && !env.GITEE_PULL_ID && !env.GITEE_SOURCE_BRANCH && !env.GITEE_TAG) {
+      && !env.GITEE_PULL_ID && !env.GITEE_SOURCE_BRANCH && !env.GITEE_SOURCE_COMMIT && !env.GITEE_TAG) {
     commit = env.GITEE_COMMIT;
   } else if (platform === "cnb" && env.CNB_EVENT === "push" && env.CNB_BRANCH === "main") {
     commit = env.CNB_COMMIT;
@@ -30,16 +30,59 @@ export function mainPush(platform, env = process.env) {
   return commit;
 }
 
+export function repository(platform, env = process.env) {
+  const name = { github: env.GITHUB_REPOSITORY, gitee: env.WSLCTL_GITEE_REPO, cnb: env.CNB_REPO_SLUG }[platform];
+  if (!name || !/^[\w.-]+(?:\/[\w.-]+)+$/.test(name)
+      || name.split("/").some((part) => part === "." || part === "..")) {
+    throw new Error("Invalid repository path");
+  }
+  // Gitee Go can report a display name. metadata() also checks the full checkout origin.
+  if (platform === "gitee" && (name.split("/").length !== 2 || !env.GITEE_REPO
+      || (env.GITEE_REPO.includes("/") && env.GITEE_REPO !== name))) {
+    throw new Error("Unexpected Gitee Go repository");
+  }
+  return name;
+}
+
+// Never include the remote URL in an error. The checkout may use an embedded job credential.
+export function checkGiteeOrigin(repo, origin) {
+  let url;
+  try {
+    url = new URL(origin.replace(/^git@gitee\.com:/, "ssh://git@gitee.com/"));
+  } catch {
+    throw new Error("Invalid Gitee checkout origin");
+  }
+  if (!["https:", "ssh:"].includes(url.protocol) || url.hostname !== "gitee.com"
+      || url.search || url.hash || url.pathname.replace(/(?:\.git)?\/?$/, "") !== `/${repo}`) {
+    throw new Error("Gitee checkout origin differs from WSLCTL_GITEE_REPO");
+  }
+}
+
 export function metadata(platform) {
   const version = versionOf(readFileSync("Cargo.toml", "utf8"));
   const tag = `v${version}`;
   const archive = `wslctl-${version}-windows-x64.zip`;
   if (platform === "--local") return { tag, archive, commit: "local working tree" };
   const commit = mainPush(platform);
-  const head = execFileSync("git", ["rev-parse", "--verify", "HEAD"], { encoding: "utf8" }).trim();
+  const repo = repository(platform);
+  const git = (...args) => execFileSync("git", args, { encoding: "utf8", stdio: "pipe" }).trim();
+  if (platform === "gitee") {
+    checkGiteeOrigin(repo, git("remote", "get-url", "origin"));
+  }
+  const head = git("rev-parse", "--verify", "HEAD");
   if (commit !== head) throw new Error("Push and checkout commit differ");
-  execFileSync("git", ["diff", "--quiet", "HEAD", "--"]);
+  git("diff", "--quiet", "HEAD", "--");
   return { tag, archive, commit };
+}
+
+if (import.meta.main) {
+  try {
+    const { tag, commit } = metadata(process.argv[2]);
+    console.log(`Verified main push for ${tag} at ${commit}`);
+  } catch (error) {
+    console.error(error.status === undefined ? error.message : "Cannot verify Git checkout, origin or clean working tree");
+    process.exitCode = 1;
+  }
 }
 
 export function verifyExe(data, name, agent) {

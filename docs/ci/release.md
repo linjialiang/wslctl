@@ -6,7 +6,7 @@ Each public host builds and publishes from a push to its own `main`. A Git tag i
 
 1. Complete the [one-time setup](index.md) on all three hosts. Review the changelog, translations, migration rules and [acceptance records](../development/testing.md). The first candidate is `0.1.0-rc.1`.
 2. Set `workspace.package.version` in `Cargo.toml`. Run `cargo metadata --format-version 1 > /dev/null` and check that `Cargo.lock` reflects the new version for all eight workspace packages. Use `0.1.0-alpha.1`, `0.1.0-beta.1` or `0.1.0-rc.1` for a prerelease. After acceptance, use `0.1.0` for a separate stable release.
-3. Run the [isolated checks](build-environment.md). After approval, send the same reviewed `main` commit to [GitHub](github.md), [Gitee](gitee.md) and [CNB](cnb.md). Wait for all three to finish before advancing the branch. Each site can publish the first successful build of an unpublished version.
+3. Run the [isolated checks](build-environment.md). After approval, merge the PR into [GitHub](github.md) `main` and verify the release. Merging can change the commit SHA. Sync the resulting GitHub `main` commit to [CNB](cnb.md) and [Gitee](gitee.md). Wait for all three hosts to finish before advancing the branch.
 4. Check each site's run and **Releases** page. Record the tag, commit, release URL and file digests. The tag `v0.1.0-rc.1` must resolve to the same commit on all sites. Independent builds can have different checksums.
 
 ## What the workflow does

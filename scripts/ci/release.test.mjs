@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import childProcess from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 import { test } from "node:test";
-import { executables, mainPush, sums, verifyExe, versionOf } from "./package/files.mjs";
+import { checkGiteeOrigin, executables, mainPush, repository, sums, verifyExe, versionOf } from "./package/files.mjs";
 import { client } from "./publish/clients.mjs";
 import { publish } from "./publish/release.mjs";
 
@@ -49,7 +49,7 @@ test("only main push events supply release commits, even if a PR targets main", 
     ["github", github, [{ GITHUB_EVENT_NAME: "pull_request" }, { GITHUB_EVENT_NAME: "workflow_dispatch" },
       { GITHUB_SERVER_URL: "https://gitea.example.org" }, { GITHUB_REF: "refs/tags/v0.1.0" }]],
     ["gitee", gitee, [{ GITEE_BRANCH: "feature/test" }, { GITEE_PULL_ID: "23" },
-      { GITEE_SOURCE_BRANCH: "main" }, { GITEE_TAG: info.tag }]],
+      { GITEE_SOURCE_BRANCH: "main" }, { GITEE_SOURCE_COMMIT: info.commit }, { GITEE_TAG: info.tag }]],
     ["cnb", cnb, [{ CNB_EVENT: "pull_request" }, { CNB_EVENT: "tag_push" },
       { CNB_BRANCH: "other" }, { CNB_COMMIT: "1234" }]],
   ]) {
@@ -58,6 +58,18 @@ test("only main push events supply release commits, even if a PR targets main", 
   }
   assert.throws(() => client("gitee", { WSLCTL_GITEE_REPO: "a/repo",
     GITEE_REPO: "another/repo", WSLCTL_GITEE_TOKEN: "fixture" }));
+});
+
+test("Gitee checks the repository owner and path independently of the display name", () => {
+  const repo = repository("gitee", { GITEE_REPO: "wslctl（WSL 管家）", WSLCTL_GITEE_REPO: "owner/wslctl" });
+  for (const origin of ["https://user:fixture@gitee.com/owner/wslctl.git", "https://gitee.com/owner/wslctl/",
+    "git@gitee.com:owner/wslctl.git", "ssh://git@gitee.com:22/owner/wslctl.git"]) {
+    checkGiteeOrigin(repo, origin);
+  }
+  for (const origin of ["https://user:fixture@gitee.com/other/wslctl.git", "https://gitee.com/owner/other.git",
+    "git@other.example:owner/wslctl.git", "https://gitee.com.example/owner/wslctl.git", "fixture@bad-url"]) {
+    assert.throws(() => checkGiteeOrigin(repo, origin), (error) => !error.message.includes("fixture"));
+  }
 });
 
 test("GitHub publishes a verified draft once and never overwrites attachments", async (t) => {
@@ -140,7 +152,7 @@ test("partial publication retries missing files only and detects conflicts befor
     upload(_release, name, bytes) {
       uploaded.push(name);
       release.assets.push({ name, bytes });
-      if (uploaded.length === 1) throw new Error("Acknowledgement lost");
+      if (uploaded.length === 1) throw Object.assign(new Error("Acknowledgement lost"), { code: "ECONNRESET" });
     },
     download: (_release, asset) => asset.bytes,
   };
@@ -162,6 +174,8 @@ test("partial publication retries missing files only and detects conflicts befor
   await assert.rejects(publish(remote, info, files), /Unexpected release identity/);
 });
 
+const cnbAccept = "application/vnd.cnb.api+json";
+
 for (const platform of ["gitee", "cnb"]) {
   test(`${platform} verifies the upstream tag, uploads and re-downloads the exact bytes`, async (t) => {
     const env = { GITEE_REPO: "project", WSLCTL_GITEE_REPO: "owner/project", WSLCTL_GITEE_TOKEN: "fixture",
@@ -170,18 +184,30 @@ for (const platform of ["gitee", "cnb"]) {
     let release, tag;
     const assets = [];
     const bytes = new Map();
+    const uploads = [];
     t.mock.method(globalThis, "fetch", async (input, options) => {
       const url = new URL(input);
       const path = decodeURIComponent(url.pathname);
+      const headers = new Headers(options.headers);
       if (url.hostname === "cache.example.org") {
-        assert.equal(options.headers?.Authorization, undefined);
+        assert.equal(headers.has("Authorization"), false);
+        assert.notEqual(headers.get("Accept"), cnbAccept);
         if (options.method === "PUT") {
+          uploads.push(path.slice(1));
           bytes.set(path.slice(1), options.body);
           return new Response(null);
         }
         return new Response(bytes.get(path.slice(1)));
       }
-      assert.equal(options.headers.Authorization, "Bearer fixture");
+      assert.equal(headers.get("Authorization"), "Bearer fixture");
+      if (platform === "cnb") {
+        assert.equal(url.origin, "https://api.cnb.cool");
+        assert(path.startsWith("/org/repo/-/"));
+        assert.equal(headers.get("Accept"), cnbAccept);
+        if (options.body) assert.equal(headers.get("Content-Type"), "application/json");
+      } else {
+        assert.notEqual(headers.get("Accept"), cnbAccept);
+      }
       if (path.endsWith("/branches/main")) return Response.json({ commit: { sha: info.commit } });
       if (path.endsWith("/tags")) {
         if (options.method === "GET") return Response.json(tag ? [tag] : []);
@@ -206,8 +232,9 @@ for (const platform of ["gitee", "cnb"]) {
         assert.equal(release, undefined);
         const body = platform === "gitee" ? Object.fromEntries(options.body) : JSON.parse(options.body);
         assert.equal(body.target_commitish, info.commit);
-        release = { ...body, id: 7, prerelease: String(body.prerelease) === "true" };
-        return Response.json(release);
+        release = { ...body, id: platform === "cnb" ? "9007199254740993" : 7,
+          prerelease: String(body.prerelease) === "true" };
+        return Response.json(release, { status: 201 });
       }
       if (path.endsWith("attach_files")) {
         if (options.method !== "POST") return Response.json(assets);
@@ -218,16 +245,23 @@ for (const platform of ["gitee", "cnb"]) {
         return Response.json(asset);
       }
       if (path.endsWith("asset-upload-url")) {
+        assert.equal(options.method, "POST");
+        assert.equal(path, `/org/repo/-/releases/${release.id}/asset-upload-url`);
         const body = JSON.parse(options.body);
         assert.equal(body.overwrite, false);
         assert.equal(body.ttl, 0);
-        return Response.json({ upload_url: `https://cache.example.org/${body.asset_name}`,
-          verify_url: `https://api.cnb.cool/org/repo/-/releases/7/confirm/${body.asset_name}` });
+        assert.equal(body.size, files.get(body.asset_name).length);
+        const confirm = `https://api.cnb.cool/org/repo/-/releases/${release.id}/asset-upload-confirmation`;
+        return Response.json({ upload_url: `https://cache.example.org/${body.asset_name}?signature=fixture`,
+          verify_url: `${confirm}/fixture/${body.asset_name}?ttl=0` }, { status: 201 });
       }
-      if (path.includes("/confirm/")) {
+      if (path.startsWith(`/org/repo/-/releases/${release.id}/asset-upload-confirmation/fixture/`)) {
+        assert.equal(options.method, "POST");
+        assert.equal(url.searchParams.get("ttl"), "0");
         const name = path.split("/").at(-1);
+        assert.deepEqual(bytes.get(name), files.get(name));
         assets.push({ name });
-        return new Response(null);
+        return new Response(assets.length === 1 ? null : "OK", { status: 200 });
       }
       if (path.includes(`/releases/download/${info.tag}/`)) {
         return Response.redirect(`https://cache.example.org/${path.split("/").at(-1)}`, 302);
@@ -241,8 +275,28 @@ for (const platform of ["gitee", "cnb"]) {
     assert.deepEqual(bytes, files);
     assert.equal(await publish(remote, later, files), "skipped");
     assert.equal(assets.length, files.size);
+    if (platform === "cnb") assert.deepEqual(uploads, [...files.keys()]);
   });
 }
+
+test("CNB stops on HTTP 406 without retrying or treating the tag as missing", async (t) => {
+  const remote = client("cnb", { CNB_REPO_SLUG: "org/repo", CNB_TOKEN: "fixture" });
+  const requests = [];
+  t.mock.method(globalThis, "fetch", (url, options) => {
+    requests.push([options.method, url.pathname]);
+    assert.equal(new Headers(options.headers).get("Accept"), cnbAccept);
+    return new Response(null, { status: 406 });
+  });
+  await assert.rejects(publish(remote, info, files), /HTTP 406/);
+  assert.deepEqual(requests, [["GET", `/org/repo/-/git/tags/${info.tag}`]]);
+});
+
+test("an empty success response cannot authorize a new tag", async (t) => {
+  const remote = client("cnb", { CNB_REPO_SLUG: "org/repo", CNB_TOKEN: "fixture" });
+  const fetch = t.mock.method(globalThis, "fetch", () => new Response(null, { status: 200 }));
+  await assert.rejects(publish(remote, info, files), /Read tag failed/);
+  assert.equal(fetch.mock.callCount(), 1);
+});
 
 test("stale builds, denied writes, competing commits and missing tag readback cannot create a release", async () => {
   let tagWrites = 0;
@@ -353,4 +407,95 @@ test("Gitee checks all tag pages before treating a version as new", async (t) =>
       ? Array(100).fill({ name: "other" }) : [{ name: info.tag, commit: info.commit }]);
   });
   assert.equal(await remote.tagCommit(info.tag), info.commit);
+});
+
+test("read retries respect rate limits and stop after three attempts on timeouts or temporary failures", async (t) => {
+  const remote = client("cnb", { CNB_REPO_SLUG: "org/repo", CNB_TOKEN: "fixture" });
+  const delays = [];
+  t.mock.method(globalThis, "setTimeout", (resolve, delay) => {
+    delays.push(delay);
+    queueMicrotask(resolve);
+  });
+  const statuses = [429, 503, 404, 404, 406];
+  const requests = [];
+  t.mock.method(globalThis, "fetch", (url, options) => {
+    assert.equal(options.method, "GET");
+    requests.push(url.pathname);
+    const status = statuses.shift();
+    if (!status) throw new DOMException("hidden signed URL", "TimeoutError");
+    return new Response(null, { status, headers: status === 429 ? { "Retry-After": "3" } : {} });
+  });
+  await assert.rejects(publish(remote, info, files), /Read main failed \(HTTP 406\)/);
+  assert.deepEqual(delays, [3000, 2000]);
+  assert.equal(requests.length, 5);
+  assert.equal(new Set(requests.slice(0, 3)).size, 1);
+  await assert.rejects(publish(remote, info, files), /Read tag failed \(timeout\)/);
+  assert.equal(requests.length, 8);
+  assert.deepEqual(delays, [3000, 2000, 1000, 2000]);
+});
+
+test("missing tags do not mask release query errors and failed creates are never replayed", async (t) => {
+  const remote = client("cnb", { CNB_REPO_SLUG: "org/repo", CNB_TOKEN: "fixture" });
+  const requests = [];
+  let status;
+  t.mock.method(globalThis, "fetch", (url, options) => {
+    requests.push(options.method);
+    if (url.pathname.includes("/git/tags/")) return new Response(null, { status: 404 });
+    if (url.pathname.endsWith("/branches/main")) return Response.json({ commit: { sha: info.commit } });
+    if (options.method === "POST") return new Response("private message", { status: 503 });
+    return new Response("sensitive error details", { status, headers: { "Retry-After": "300" } });
+  });
+  for (status of [401, 403, 406, 429]) {
+    await assert.rejects(publish(remote, info, files), { message: `Read release failed (HTTP ${status})` });
+    assert.deepEqual(requests.splice(0), ["GET", "GET"]);
+  }
+  status = 404;
+  await assert.rejects(publish(remote, info, files), { message: "Create tag failed (HTTP 503)" });
+  assert.deepEqual(requests, ["GET", "GET", "GET", "POST"]);
+});
+
+test("permanent errors during an upload do not cause a second write or disclose provider output", async () => {
+  let writes = 0;
+  let release;
+  const remote = {
+    tagCommit: () => info.commit,
+    find: () => release,
+    create(fields) { release = { ...fields, id: 1, assets: [] }; },
+    upload() {
+      writes++;
+      throw Object.assign(new Error("https://storage.invalid/?signature=secret"),
+        { status: 1, stderr: Buffer.from("gh: private server response (HTTP 406)") });
+    },
+  };
+  await assert.rejects(publish(remote, info, files), { message: "Upload wslctl.exe failed (HTTP 406)" });
+  assert.equal(writes, 1);
+});
+
+test("delayed release listings retry reads without repeating successful writes", async (t) => {
+  t.mock.method(globalThis, "setTimeout", (resolve) => queueMicrotask(resolve));
+  const uploads = [];
+  let release, creates = 0, reads = 0;
+  const remote = {
+    tagCommit: () => info.commit,
+    create(fields) {
+      creates++;
+      release = { ...fields, id: 1, assets: [] };
+    },
+    find() {
+      if (!release) return undefined;
+      if (++reads === 1) throw Object.assign(new Error(), { status: 503 });
+      if (reads === 2) return undefined;
+      if (reads === 4) return { ...release, assets: release.assets.slice(0, 2) };
+      return release;
+    },
+    upload(_release, name, bytes) {
+      uploads.push(name);
+      release.assets.push({ name, bytes });
+    },
+    download: (_release, asset) => asset.bytes,
+  };
+  assert.equal(await publish(remote, info, files), "published");
+  assert.equal(creates, 1);
+  assert.equal(reads, 5);
+  assert.deepEqual(uploads, [...files.keys()]);
 });

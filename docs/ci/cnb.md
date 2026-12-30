@@ -11,4 +11,8 @@ CNB loads `.cnb.yml` from the event's source revision. The supplied jobs use a h
 
 ## Publish and verify
 
-Push the [approved commit](release.md) to `main`. Check `CNB_EVENT=push`, `CNB_BRANCH=main` and the full `CNB_COMMIT`. The same run creates and verifies the version tag and publishes the Release. Remove any separate `tag_push` job. The script requests an upload URL for each missing attachment. It sets `overwrite` to false and `ttl` to zero for permanent storage. It uploads the bytes, confirms each upload and downloads the result for comparison. Check all four files on the release page. Keep private URLs out of logs and reports. [CNB OpenAPI](https://api.cnb.cool/swagger.json) · [Troubleshooting](troubleshooting.md)
+Push the [approved commit](release.md) to `main`. Check `CNB_EVENT=push`, `CNB_BRANCH=main` and the full `CNB_COMMIT`. The same run creates and verifies the version tag and publishes the Release. Remove any separate `tag_push` job.
+
+The publisher sends `Accept: application/vnd.cnb.api+json` to the [CNB API](https://api.cnb.cool/swagger.json), including the initial download request. JSON request bodies use `Content-Type: application/json`. For each missing file the script requests a signed upload URL with `overwrite=false` and `ttl=0` for permanent storage, uploads the bytes and confirms the upload with CNB. Signed uploads and download redirects receive no CNB credentials.
+
+The script downloads and compares all four files. Check the release page and keep signed URLs out of [diagnostic reports](troubleshooting.md).

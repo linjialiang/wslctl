@@ -10,6 +10,6 @@
 
 ## 发布
 
-1. 把已批准的[版本提交](release.md)推送到 `main`。在 **Actions → Windows release** 中查看 **build**。该只读任务完成全部检查，将四个文件保存为 `windows-x64`，保留七天。**Validate Windows build** 仅用于 PR 和手动 **Run workflow** 校验。
-2. 只有 **publish** 使用带写权限的内置 `GITHUB_TOKEN`。它通过 Git 引用 API 创建标签，用 `gh release create --verify-tag --draft` 建立草稿，逐个上传和回下载校验后公开发行版。由于[内置令牌发起的推送](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow)不会触发另一个推送工作流，打标签和发布在同一次工作流中完成。
+1. 当前规则集要求通过 PR 将已批准的[版本](release.md)合并到 `main`。**Validate Windows build** 仅用于 PR 和手动校验。合并后，进入 **Actions → Windows release** 查看并行运行的 **Check main branch protection**（`protection`）和 **build**。即使保护检查失败，只读构建任务成功后仍会将四个文件保存为 `windows-x64`，保留七天。
+2. **publish** 要求两个任务都成功且 `main` 受保护。只有该任务使用带写权限的内置 `GITHUB_TOKEN`。它通过 Git 引用 API 创建标签，用 `gh release create --verify-tag --draft` 建立草稿，逐个上传和回下载校验后公开发行版。由于[内置令牌发起的推送](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow)不会触发另一个推送工作流，打标签和发布在同一次工作流中完成。
 3. 在 **Releases** 核对标签并下载四个附件。发布失败时可在保留期内选择 **Re-run failed jobs** 复用同一批构建产物。遇到冲突先按[故障排查](troubleshooting.md)核对。

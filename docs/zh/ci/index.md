@@ -14,6 +14,6 @@ Runner 是执行构建任务的机器。流水线配置指定触发条件、运�
 1. 在内网 Gitea 仓库设置中，将默认分支设为 `main`。在首次推送前进入仓库功能或单元设置，取消勾选 **Actions** 并保存。Gitea 也能读取 `.github/workflows`，GitHub 工作流另有平台地址检查。[Gitea 工作流目录配置](https://docs.gitea.com/administration/config-cheat-sheet/)
 2. 将三个公网仓库的默认分支设为 `main`，启用分支保护并要求审核工作流变更。允许发布身份和已授权维护者创建 `v*` 标签，禁止移动或删除已有标签。
 3. 在首次推送前，按上表各站手册完成配置。迁移旧流水线时，清除平台编辑器中保留的标签触发规则。目标为 `main` 的 PR 仅校验构建。
-4. 由发布电脑将同一个经过批准的 `main` 提交同步到三个公网仓库。各站独立执行[自动发布](release.md)。只推送到 Gitea 不会同步到公网。
+4. 按[发布步骤](release.md)同步 PR 合并后 GitHub `main` 的提交。各站独立发布。只推送到 Gitea 不会同步到公网。
 
 各站分别校验构建结果。下载 ZIP 时请使用同一站点的校验清单。另见[构建环境](build-environment.md)和[故障排查](troubleshooting.md)。

@@ -1,12 +1,5 @@
 import { execFileSync } from "node:child_process";
-
-function repoPath(name) {
-  if (!name || !/^[\w.-]+(?:\/[\w.-]+)+$/.test(name)
-      || name.split("/").some((part) => part === "." || part === "..")) {
-    throw new Error("Invalid repository path");
-  }
-  return name;
-}
+import { repository } from "../package/files.mjs";
 
 function commitSha(value) {
   const sha = typeof value === "string" ? value : value?.sha;
@@ -14,14 +7,13 @@ function commitSha(value) {
   return sha;
 }
 
-function github({ GITHUB_REPOSITORY, GH_TOKEN, GITHUB_SERVER_URL }) {
+function github(repo, { GH_TOKEN, GITHUB_SERVER_URL }) {
   if (!GH_TOKEN || GITHUB_SERVER_URL !== "https://github.com") {
     throw new Error("Expected GitHub.com Actions and release token");
   }
-  const repo = repoPath(GITHUB_REPOSITORY);
   const call = api(`https://api.github.com/repos/${repo}`, `Bearer ${GH_TOKEN}`);
   function gh(...args) {
-    return execFileSync("gh", args, { maxBuffer: 128 << 20, stdio: "pipe",
+    return execFileSync("gh", args, { maxBuffer: 128 << 20, stdio: "pipe", timeout: 180000,
       env: { PATH: process.env.PATH, HOME: process.env.HOME, GH_TOKEN, GH_REPO: repo } });
   }
   return {
@@ -52,7 +44,6 @@ function github({ GITHUB_REPOSITORY, GH_TOKEN, GITHUB_SERVER_URL }) {
     create(fields) {
       gh("release", "create", fields.tag_name, "--verify-tag", "--draft",
         "--title", fields.name, "--notes", fields.body, ...(fields.prerelease ? ["--prerelease"] : []));
-      return this.find(fields.tag_name);
     },
     upload(release, name) {
       gh("release", "upload", release.tag_name, `dist/${name}`);
@@ -66,10 +57,15 @@ function github({ GITHUB_REPOSITORY, GH_TOKEN, GITHUB_SERVER_URL }) {
   };
 }
 
-async function request(url, options = {}, allowMissing = false) {
+async function request(url, options, { allowMissing, download } = {}) {
   const response = await fetch(url, { ...options, redirect: "manual", signal: AbortSignal.timeout(180000) });
   if (response.ok || (allowMissing && response.status === 404)) return response;
-  throw Object.assign(new Error(`Release API returned HTTP ${response.status}`), { status: response.status });
+  if (download && [301, 302, 303, 307, 308].includes(response.status) && response.headers.has("location")) {
+    return response;
+  }
+  const { status } = response;
+  const retryAfter = response.headers.get("retry-after");
+  throw Object.assign(new Error(`Release API returned HTTP ${status}`), { status, retryAfter });
 }
 
 function https(url) {
@@ -80,11 +76,12 @@ function https(url) {
   return parsed;
 }
 
-function api(base, authorization) {
-  return async (path, { method = "GET", body, download = false, allowMissing = false } = {}) => {
+function api(base, authorization, accept) {
+  return async (path, { method = "GET", body, download = false, allowMissing = false, discard = false } = {}) => {
     const url = https(new URL(path, base + "/"));
     if (!url.href.startsWith(base + "/")) throw new Error("Release API path outside repository");
     const headers = { Authorization: authorization };
+    if (accept) headers.Accept = accept;
     if (body && !(body instanceof FormData) && !(body instanceof URLSearchParams)) {
       headers["Content-Type"] = "application/json";
       body = JSON.stringify(body);
@@ -93,29 +90,22 @@ function api(base, authorization) {
     if (download) {
       let current = url;
       for (let redirects = 0; redirects < 6; redirects++) {
-        const result = await fetch(current, { headers: redirects ? {} : headers, redirect: "manual",
-          signal: AbortSignal.timeout(180000) });
+        const result = await request(current, { method, headers: redirects ? {} : headers }, { download });
         if (result.ok) return Buffer.from(await result.arrayBuffer());
-        if (![301, 302, 303, 307, 308].includes(result.status) || !result.headers.has("location")) {
-          throw new Error(`Release download returned HTTP ${result.status}`);
-        }
         current = https(new URL(result.headers.get("location"), current));
       }
       throw new Error("Too many download redirects");
     }
-    const response = await request(url, { method, headers, body }, allowMissing);
+    const response = await request(url, { method, headers, body }, { allowMissing });
     if (response.status === 404) return undefined;
     const text = await response.text();
-    return text ? JSON.parse(text) : undefined;
+    if (method === "GET" && !text) throw new Error("Empty release API response");
+    return !discard && text ? JSON.parse(text) : undefined;
   };
 }
 
-function gitee({ WSLCTL_GITEE_REPO, WSLCTL_GITEE_TOKEN, GITEE_REPO }) {
+function gitee(repo, { WSLCTL_GITEE_TOKEN }) {
   if (!WSLCTL_GITEE_TOKEN) throw new Error("Missing Gitee Go private variable");
-  const repo = repoPath(WSLCTL_GITEE_REPO);
-  if (repo.split("/").length !== 2 || ![repo, repo.split("/")[1]].includes(GITEE_REPO)) {
-    throw new Error("Unexpected Gitee Go repository");
-  }
   const call = api(`https://gitee.com/api/v5/repos/${repo}`, `Bearer ${WSLCTL_GITEE_TOKEN}`);
   return {
     releasesUrl: `https://gitee.com/${repo}/releases`,
@@ -138,9 +128,8 @@ function gitee({ WSLCTL_GITEE_REPO, WSLCTL_GITEE_TOKEN, GITEE_REPO }) {
       if (entry) entry.assets = await call(`releases/${entry.id}/attach_files?per_page=100`);
       return entry;
     },
-    async create(fields) {
-      await call("releases", { method: "POST", body: new URLSearchParams(fields) });
-      return this.find(fields.tag_name);
+    create(fields) {
+      return call("releases", { method: "POST", body: new URLSearchParams(fields), discard: true });
     },
     upload(release, name, bytes) {
       const body = new FormData();
@@ -153,10 +142,9 @@ function gitee({ WSLCTL_GITEE_REPO, WSLCTL_GITEE_TOKEN, GITEE_REPO }) {
   };
 }
 
-function cnb({ CNB_REPO_SLUG, CNB_TOKEN }) {
+function cnb(repo, { CNB_TOKEN }) {
   if (!CNB_TOKEN) throw new Error("Missing CNB job token");
-  const repo = repoPath(CNB_REPO_SLUG);
-  const call = api(`https://api.cnb.cool/${repo}/-`, `Bearer ${CNB_TOKEN}`);
+  const call = api(`https://api.cnb.cool/${repo}/-`, `Bearer ${CNB_TOKEN}`, "application/vnd.cnb.api+json");
   return {
     releasesUrl: `https://cnb.cool/${repo}/-/releases`,
     async mainCommit() {
@@ -175,13 +163,14 @@ function cnb({ CNB_REPO_SLUG, CNB_TOKEN }) {
       return call(`releases/tags/${tag}`, { allowMissing: true });
     },
     create(fields) {
-      return call("releases", { method: "POST", body: fields });
+      return call("releases", { method: "POST", body: fields, discard: true });
     },
     async upload(release, name, bytes) {
       const upload = await call(`releases/${release.id}/asset-upload-url`, { method: "POST",
         body: { asset_name: name, size: bytes.length, overwrite: false, ttl: 0 } });
       await request(https(upload.upload_url), { method: "PUT", body: bytes });
-      await call(upload.verify_url, { method: "POST" });
+      // Confirmation is status-only. Its response may be empty or plain text.
+      await call(upload.verify_url, { method: "POST", discard: true });
     },
     download(release, asset) {
       return call(`releases/download/${release.tag_name}/${encodeURIComponent(asset.name)}`, { download: true });
@@ -190,10 +179,11 @@ function cnb({ CNB_REPO_SLUG, CNB_TOKEN }) {
 }
 
 export function client(platform, env = process.env) {
+  const repo = repository(platform, env);
   switch (platform) {
-    case "github": return github(env);
-    case "gitee": return gitee(env);
-    case "cnb": return cnb(env);
+    case "github": return github(repo, env);
+    case "gitee": return gitee(repo, env);
+    case "cnb": return cnb(repo, env);
     default: throw new Error("Unknown release platform");
   }
 }

@@ -9,7 +9,15 @@ fn main() {
         "x86_64-pc-windows-msvc" => {
             let mut rc = Command::new(if native { "rc.exe" } else { "llvm-rc" });
             if !native {
-                rc.arg("/no-preprocess");
+                // Older llvm-rc versions skip preprocessing and treat this flag as an input file.
+                let help = Command::new(rc.get_program())
+                    .arg("/?")
+                    .output()
+                    .expect("Install llvm-rc to compile Windows resources");
+                assert!(help.status.success(), "Failed to query llvm-rc options");
+                if String::from_utf8_lossy(&help.stdout).contains("/no-preprocess") {
+                    rc.arg("/no-preprocess");
+                }
             }
             rc.arg("/FO");
             (rc, out.join("wslctl.res"))

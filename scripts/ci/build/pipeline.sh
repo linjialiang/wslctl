@@ -13,16 +13,49 @@ gitee_secret=${WSLCTL_GITEE_TOKEN:-}
 cnb_secret=${CNB_TOKEN:-}
 unset WSLCTL_GITEE_TOKEN CNB_TOKEN TWINE_PASSWORD GH_TOKEN GITHUB_TOKEN
 
+begin_stage() {
+    ci_stage=$1
+    printf '[%s/%s] %s\n' "$platform" "$mode" "$ci_stage" >&2
+}
+report_failure() {
+    local status=$?
+    if (( status != 0 )); then
+        printf '[%s/%s] %s failed (exit %d)\n' "$platform" "$mode" "$ci_stage" "$status" >&2
+    fi
+}
+trap report_failure EXIT
+
+if [[ "$mode" == release && "$platform" != github ]]; then
+    begin_stage "Check release credentials"
+    if [[ "$platform" == gitee ]]; then
+        [[ -n "$gitee_secret" ]] || { echo "Missing WSLCTL_GITEE_TOKEN" >&2; exit 1; }
+        [[ -n "${WSLCTL_GITEE_REPO:-}" ]] || { echo "Missing WSLCTL_GITEE_REPO" >&2; exit 1; }
+    else
+        [[ -n "$cnb_secret" ]] || { echo "Missing CNB_TOKEN" >&2; exit 1; }
+    fi
+fi
+
+begin_stage "Prepare Linux toolchain"
 source scripts/ci/setup/linux.sh
+if [[ "$mode" == release ]]; then
+    begin_stage "Check push, repository and checkout"
+    node scripts/ci/package/files.mjs "$platform"
+fi
+begin_stage "Validate and cross-compile"
 bash scripts/ci/build/validate.sh
+begin_stage "Package and verify Windows files"
 if [[ "$mode" == validate ]]; then
     node scripts/ci/package/bundle.mjs --local
     exit
 fi
 
 node scripts/ci/package/bundle.mjs "$platform"
+if [[ "$platform" == github ]]; then
+    echo "The GitHub publish job will use this build's artifacts."
+    exit
+fi
+begin_stage "Publish Windows release"
 case "$platform" in
-    github) echo "The GitHub publish job will use this build's artifacts." ;;
     gitee) WSLCTL_GITEE_TOKEN="$gitee_secret" node scripts/ci/publish/release.mjs gitee ;;
     cnb) CNB_TOKEN="$cnb_secret" node scripts/ci/publish/release.mjs cnb ;;
 esac

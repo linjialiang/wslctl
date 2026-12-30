@@ -11,6 +11,20 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  protection:
+    name: Check main branch protection
+    if: github.server_url == 'https://github.com' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - name: Require protected main for publication
+        env:
+          PROTECTED: ${{ github.ref_protected }}
+        run: |
+          if [[ "$PROTECTED" != true ]]; then
+            echo "::error::Protect main before publishing. The independent build still produces windows-x64."
+            exit 1
+          fi
   build:
     if: github.server_url == 'https://github.com' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
@@ -30,15 +44,10 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           overwrite: true
-      - name: Require protected main for publication
-        if: ${{ !github.ref_protected }}
-        run: |
-          echo "::error::Protect main with a branch protection rule or ruleset before releasing. The build is available as windows-x64."
-          exit 1
   publish:
     if: github.server_url == 'https://github.com' && github.ref == 'refs/heads/main' && github.ref_protected
     runs-on: ubuntu-24.04
-    needs: build
+    needs: [protection, build]
     permissions:
       contents: write
     steps:
