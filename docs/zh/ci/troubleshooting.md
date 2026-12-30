@@ -22,7 +22,7 @@
 
 | 阶段或操作 | 排查方法 |
 | --- | --- |
-| `Check release credentials` | 确认 `ref_variable` 引用了两个变量，发布任务有权使用它们。令牌需填写原值，去掉空白字符，避免填写变量引用。 |
+| `Check release credentials` | 检查 `ref_variable` 是否仅引用加密通用变量 `WSLCTL_GITEE_TOKEN`，发布任务是否有权读取。删除流水线内的同名变量。令牌只填原值，去掉空白、前缀和变量引用。核对[发布配置](gitee.md#首次启用)中的 `variables.WSLCTL_GITEE_REPO.default`。 |
 | `Check push, repository and checkout` | 核对 `main` 推送、完整提交 SHA、工作区清洁状态及 `所有者/仓库路径`。排除 PR 和标签事件。 |
 | `Validate and cross-compile` 或 `Package and verify Windows files` | 处理首个失败的测试、构建或打包检查。此时尚未开始创建标签。 |
 | `Create tag` 或 `Create release` | 遇到 HTTP 400 或 415，检查 JSON 字段和请求类型。遇到 409 或 422，重试前先核对已有标签的 SHA 和发行版信息。禁止移动标签。 |
@@ -31,6 +31,8 @@
 分享日志前先脱敏，保留阶段、失败操作和 HTTP 状态码。请勿附带环境变量列表、远程仓库地址、认证请求头、原始 API 响应或带签名的下载链接。
 
 ## 中断后恢复
+
+若 Gitee 缺少历史候选版本，请先按[补发步骤](gitee.md#补发历史预发布版本)恢复，再重新触发发布。
 
 若只有一站失败，保留其他站的成功结果，在失败站点按原提交恢复。上传程序会先检查已有文件，再补传缺失项。使用同一批本地文件最多尝试三次，并核对每个回下载的附件。在 GitHub 使用 **Re-run failed jobs** 复用已有构建。Gitee 和 CNB 排查期间应尽量保留隔离任务工作区内的原始 `dist/`。重新运行可能产生不同的程序摘要。发现同名附件内容不符时保留旧版，另发修订版本。禁止将原标签改指其他提交。
 

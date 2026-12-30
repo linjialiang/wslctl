@@ -6,35 +6,48 @@ Use the Gitee repository's **Gitee Go** service and its managed `build@gcc` Linu
 
 1. In the target repository, open **Gitee Go / 流水线** and activate it. If prompted, complete the account verification and check the organization's build-minute balance. Select the existing or custom configuration. Creating pipelines from a template can add a commit. [Activation guide](https://help.gitee.com/gitee-go/get-started-in-3-steps)
 2. Protect `main` and enable both reviewed files in the pipeline editor. Set `.workflow/validate.yml` to PRs targeting `main` only. Set `.workflow/release.yml` to pushes matching `main` exactly. Remove the old tag filter and disable any duplicate tag pipeline. [Trigger settings](https://help.gitee.com/gitee-go/pipeline/trigger)
-3. Create a credential for a maintainer with access to this project, permission to create `v*` tags and releases, and the `projects` scope. Set `WSLCTL_GITEE_REPO` to the exact owner and repository path (for example, `linjialiang/wslctl`). Store the token alone in the private variable `WSLCTL_GITEE_TOKEN`. The publisher adds the `Bearer` prefix. Only the release pipeline should reference these through `ref_variable`. Restrict edits, manual runs and use of private variables to trusted maintainers. Never expose release credentials to PRs. [Pipeline parameters](https://help.gitee.com/gitee-go/pipeline/parameter)
-4. Select the x64 [cloud compiler](https://help.gitee.com/gitee-go/plugin/ci-build) with GCC 10.3. The script prepares [Rust and other tools](build-environment.md). The MSVC resource build supports older `llvm-rc` versions on Ubuntu 20.04 that lack `/no-preprocess`. Allow time for tests and cross-compilation and confirm that the ZIP check completes.
+3. Revoke any token exposed in YAML or logs. Issue a fresh token with the `projects` scope for a maintainer who can create `v*` tags and releases in this repository.
+4. In Gitee Go, set the encrypted common variable `WSLCTL_GITEE_TOKEN` to the raw token. The publisher adds `Bearer`. Only the release pipeline should reference this variable via `ref_variable`. Keep the token out of YAML and remove any pipeline variable with the same name. Restrict edits, manual runs and secret access to trusted maintainers. Never expose credentials to PRs. [Pipeline parameters](https://help.gitee.com/gitee-go/pipeline/parameter)
+5. In `.workflow/release.yml`, `variables.WSLCTL_GITEE_REPO` is a `TEXT` variable with the default `linjialiang/wslctl`. For a fork, change the default to its exact `owner/repository` path. No second common variable is needed.
+6. Select the x64 [cloud compiler](https://help.gitee.com/gitee-go/plugin/ci-build) with GCC 10.3. The script prepares [Rust and other tools](build-environment.md). The MSVC resource build supports older `llvm-rc` versions on Ubuntu 20.04 that lack `/no-preprocess`. Allow time for tests and cross-compilation and confirm that the ZIP check completes.
 
 For an isolated self-managed worker, add a disposable Linux x64 host to a Gitee Go host group. Select `shell@agent`, bind the group and check out the event commit. Preserve the pipeline parameters. Run `bash scripts/ci/build/pipeline.sh validate gitee` for PRs or `bash scripts/ci/build/pipeline.sh release gitee` for trusted pushes to `main`. [Host groups and commands](https://help.gitee.com/gitee-go/plugin/shell)
 
 ## Publish and verify
 
-Push the [reviewed commit](release.md) to `main`. Open **wslctl Windows release** in Gitee Go and follow the `[gitee/release]` lines.
+If Gitee is missing `v0.1.0-rc.2`, [recover it first](#recover-historical-prereleases). For a new version, push the [reviewed commit](release.md) to `main`. Open **wslctl Windows release** in Gitee Go and follow the `[gitee/release]` lines.
 
 1. The job checks for both variables, prepares the Linux toolchain and verifies the checkout. The full `GITEE_COMMIT` must match `HEAD`, and `origin` must match the configured Gitee repository even when `GITEE_REPO` is a display name. The publisher rejects PRs because `GITEE_BRANCH` and `GITEE_COMMIT` can describe their target.
 2. Tests, Windows cross-compilation and ZIP checks must pass before the job reaches `Publish Windows release`.
 3. For a new version the publisher verifies the remote `main` commit. It sends JSON to [OpenAPI v5](https://gitee.com/api/v5/swagger_doc/repos) to create the tag and release, using the full commit SHA in `refs` and `target_commitish`. If the new tag takes time to appear, the publisher retries the lookup only. It must confirm the SHA before creating the release.
 4. The publisher uploads each attachment to `attach_files` as `multipart/form-data`, then downloads and checks the files. Look for `Verified 4 downloads` and confirm both EXEs, the ZIP and `SHA256SUMS` in **Releases / 发行版**. A rerun skips a complete, verified release. See [attachment limits](https://help.gitee.com/repository/release/create) and [troubleshooting](troubleshooting.md).
 
-## Recover v0.1.0-rc.1
+## Recover historical prereleases
 
-Use this procedure only for the missing historical Gitee release. Later versions continue to publish automatically.
+Gitee's `main` has advanced past both release commits. If `v0.1.0-rc.2` is missing, pause the release trigger before syncing or rerunning the pipeline. Recover the original tag and files before resuming publication. Never tag the latest commit with a historical version.
 
-1. Before syncing the next version, check the [original GitHub release](https://github.com/linjialiang/wslctl/releases/tag/v0.1.0-rc.1) and [Gitee main](https://gitee.com/api/v5/repos/linjialiang/wslctl/branches/main). The original tag, the release notes' `Source` line and the intended Gitee commit must all identify `0a78d778f41d5fbd9e4f3fe43d40086227698989`. If the branch has advanced, stop for review. Never tag a newer commit with the old version.
-2. Save the two original EXEs, Windows x64 ZIP and `SHA256SUMS` from that GitHub release in a separate `dist/gitee-rc1/` directory. Run the following checks from the repository root. Confirm the version and commit in `BUILD.txt`. Stop on any mismatch.
+| GitHub release | Original commit | Local directory |
+| --- | --- | --- |
+| [v0.1.0-rc.1](https://github.com/linjialiang/wslctl/releases/tag/v0.1.0-rc.1) | `0a78d778f41d5fbd9e4f3fe43d40086227698989` | `dist/gitee-rc1/` |
+| [v0.1.0-rc.2](https://github.com/linjialiang/wslctl/releases/tag/v0.1.0-rc.2) | `6a85152e7f97bed9009de07435b880b6e705a3e1` | `dist/gitee-rc2/` |
+
+1. Check that the GitHub tag and the release notes' `Source` line match the original commit in the table. Verify that this exact commit exists on Gitee. Stop on any mismatch.
+2. Save both original EXEs, the Windows x64 ZIP and `SHA256SUMS` from that GitHub release in the indicated directory. Run the checks from the repository root with `rc=2` or `rc=1`. Verify the version and commit in `BUILD.txt` before continuing.
 
 ~~~sh
 (
   set -e
-  cd dist/gitee-rc1
-  echo 'fb59036e369e7b5ba76d49b3944a5c9579d8094616a05c679c5efb0159f48234  SHA256SUMS' | sha256sum -c -
+  rc=2
+  case "$rc" in
+    1) manifest=fb59036e369e7b5ba76d49b3944a5c9579d8094616a05c679c5efb0159f48234 ;;
+    2) manifest=38f9934df8b40c494605516bf4a1ccea76592f44ec04cf543f2ef896f8757033 ;;
+    *) exit 1 ;;
+  esac
+  cd "dist/gitee-rc$rc"
+  echo "$manifest  SHA256SUMS" | sha256sum -c -
   sha256sum -c SHA256SUMS
-  unzip -tq wslctl-0.1.0-rc.1-windows-x64.zip
-  unzip -p wslctl-0.1.0-rc.1-windows-x64.zip BUILD.txt
+  unzip -tq "wslctl-0.1.0-rc.$rc-windows-x64.zip"
+  unzip -p "wslctl-0.1.0-rc.$rc-windows-x64.zip" BUILD.txt
 )
 ~~~
 

@@ -28,13 +28,13 @@ trap report_failure EXIT
 if [[ "$mode" == release && "$platform" != github ]]; then
     begin_stage "Check release credentials"
     if [[ "$platform" == gitee ]]; then
-        [[ -n "$gitee_secret" ]] || { echo "Missing WSLCTL_GITEE_TOKEN. Check the private variable and ref_variable in Gitee Go." >&2; exit 1; }
+        [[ -n "$gitee_secret" ]] || { echo "Missing WSLCTL_GITEE_TOKEN. Check the encrypted common variable and ref_variable in Gitee Go." >&2; exit 1; }
         case "$gitee_secret" in
             *[[:space:]]*|'$WSLCTL_GITEE_TOKEN'|'${WSLCTL_GITEE_TOKEN}')
                 echo "Invalid WSLCTL_GITEE_TOKEN. Supply the raw token without whitespace or a variable reference." >&2
                 exit 1 ;;
         esac
-        [[ -n "${WSLCTL_GITEE_REPO:-}" ]] || { echo "Missing WSLCTL_GITEE_REPO. Set owner/repository in Gitee Go and check ref_variable." >&2; exit 1; }
+        [[ -n "${WSLCTL_GITEE_REPO:-}" ]] || { echo "Missing WSLCTL_GITEE_REPO. Check variables.WSLCTL_GITEE_REPO.default in .workflow/release.yml." >&2; exit 1; }
     else
         [[ -n "$cnb_secret" ]] || { echo "Missing CNB_TOKEN" >&2; exit 1; }
     fi

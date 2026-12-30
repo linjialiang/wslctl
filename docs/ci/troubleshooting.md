@@ -22,7 +22,7 @@ Sign in to the repository and open **wslctl Windows release** for the push SHA. 
 
 | Stage or operation | What to check |
 | --- | --- |
-| `Check release credentials` | Verify both `ref_variable` entries and their availability to the release job. Enter the raw token without whitespace or a variable reference. |
+| `Check release credentials` | Check that `ref_variable` references only the encrypted common variable `WSLCTL_GITEE_TOKEN` and the release job can read it. Remove any same-named local variable. Enter the raw token without whitespace, a prefix or a variable reference. Check `variables.WSLCTL_GITEE_REPO.default` in the [release configuration](gitee.md#first-setup). |
 | `Check push, repository and checkout` | Verify the push to `main`, the full commit SHA, a clean checkout and the exact `owner/repository` path. Leave PR and tag events out of the release pipeline. |
 | `Validate and cross-compile` or `Package and verify Windows files` | Fix the first failed test, build or package check. Tag creation has not started. |
 | `Create tag` or `Create release` | For HTTP 400 or 415 check the JSON fields and content type. For 409 or 422 check the existing tag SHA and release identity before retrying. Never move the tag. |
@@ -31,6 +31,8 @@ Sign in to the repository and open **wslctl Windows release** for the push SHA. 
 Share the stage, failed operation and HTTP status only after redacting the log. Omit environment dumps, remote URLs, authorization headers, raw API responses and signed download links.
 
 ## Interrupted uploads
+
+For a missing Gitee release candidate, follow the [historical recovery steps](gitee.md#recover-historical-prereleases) before retriggering publication.
 
 If only one site fails, recover that site from the original commit. Keep the other releases intact. The uploader checks existing files before adding missing ones, retries interrupted transfers up to three attempts with the same local files, and verifies every download. Use the retained GitHub build with **Re-run failed jobs**. On Gitee or CNB keep the original job's `dist/` in its isolated workspace while investigating. A new run may generate different binary hashes. If any existing attachment differs, leave the old release intact and issue a corrected version. Do not reuse a tag for another commit.
 

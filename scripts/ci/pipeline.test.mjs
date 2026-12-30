@@ -1,9 +1,20 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
+
+test("Gitee Go imports only the release token and supplies a local repository default", () => {
+  const release = readFileSync(".workflow/release.yml", "utf8");
+  const validate = readFileSync(".workflow/validate.yml", "utf8");
+  // A same-named TEXT variable can shadow the encrypted common variable.
+  assert.equal(release.match(/\bWSLCTL_GITEE_TOKEN\b/g)?.length, 1);
+  assert.ok(/^ref_variable:\s+- WSLCTL_GITEE_TOKEN\s*$/m.test(release));
+  assert.equal(release.match(/\bWSLCTL_GITEE_REPO\b/g)?.length, 1);
+  assert.ok(/^variables:\s+WSLCTL_GITEE_REPO:\s+type: TEXT\s+default: ["']?[\w.-]+\/[\w.-]+["']?\s*$/m.test(release));
+  assert.ok(!validate.includes("WSLCTL_GITEE_TOKEN"));
+});
 
 // Exercise the real shell entrypoint with stand-ins for host setup, compilation and network writes.
 test("only the publisher for a successful main build receives its own credentials", (t) => {
