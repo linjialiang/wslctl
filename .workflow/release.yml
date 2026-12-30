@@ -1,25 +1,32 @@
-version: '1.0'
+version: "1.0"
 name: release
 displayName: wslctl Windows release
+stages:
+- name: Windows release
+  displayName: Windows release
+  strategy: fast
+  trigger: auto
+  steps:
+  - step: build@gcc
+    name: release
+    displayName: Validate main and publish new Windows versions
+    gccVersion: "10.3"
+    commands:
+    - bash scripts/ci/build/pipeline.sh release gitee
 triggers:
+  trigger: auto
   push:
     branches:
-      precise: [main]
+      prefix: []
+      precise:
+      - main
+      include: []
+notify: []
 strategy:
   blocking: true
-  stepTimeout: 120
+variables:
+  WSLCTL_GITEE_TOKEN:
+    type: TEXT
+    default: 8015d7b6e49d7b3510177a908ec40026
 ref_variable:
-  - WSLCTL_GITEE_REPO
-  - WSLCTL_GITEE_TOKEN
-stages:
-  - name: release
-    displayName: Windows release
-    trigger: auto
-    strategy: fast
-    steps:
-      - step: build@gcc
-        name: release
-        displayName: Validate main and publish new Windows versions
-        gccVersion: '10.3'
-        commands:
-          - bash scripts/ci/build/pipeline.sh release gitee
+- WSLCTL_GITEE_REPO
