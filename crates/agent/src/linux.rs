@@ -229,21 +229,22 @@ fn same_suite(policy: &str, code: &str) -> bool {
     main
 }
 fn valid_upgrade_marker(marker: &str) -> bool {
-    matches!(
-        marker,
-        VERSION
-            | "3.0.0-alpha.16"
-            | "3.0.0-alpha.17"
-            | "3.0.0-alpha.18"
-            | "3.0.0-alpha.19"
-            | "3.0.0-alpha.20"
-            | "3.0.0-alpha.21"
-            | "3.0.0-alpha.22"
-            | "3.0.0-alpha.23"
-            | "3.0.0-alpha.24"
-            | "3.0.0-alpha.25"
-            | "0.1.0-rc.1"
-    )
+    wslctl_engine::compatible_previous_release(marker)
+        || matches!(
+            marker,
+            VERSION
+                | "3.0.0-alpha.16"
+                | "3.0.0-alpha.17"
+                | "3.0.0-alpha.18"
+                | "3.0.0-alpha.19"
+                | "3.0.0-alpha.20"
+                | "3.0.0-alpha.21"
+                | "3.0.0-alpha.22"
+                | "3.0.0-alpha.23"
+                | "3.0.0-alpha.24"
+                | "3.0.0-alpha.25"
+                | "0.1.0-rc.1"
+        )
 }
 
 fn step(c: &Component, user: &str, action: Action, req: &Request) -> Result<bool> {
@@ -504,8 +505,12 @@ mod tests {
         assert!(valid_upgrade_marker("3.0.0-alpha.18"));
         assert!(valid_upgrade_marker("3.0.0-alpha.25"));
         assert!(valid_upgrade_marker("0.1.0-rc.1"));
+        assert!(valid_upgrade_marker("0.1.0-rc.2"));
         for value in [
             "",
+            "0.1.0-rc.2\n",
+            "0.1.0-rc.02",
+            "0.1.0-rc.999999",
             "3.0.0-alpha.16\n",
             "3.0.0-alpha.18\n",
             "3.0.0-alpha.15",

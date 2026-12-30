@@ -260,6 +260,7 @@ mod tests {
         assert_eq!(candidate.software.apt_source, AptSource::Keep);
         for (field, value) in [
             ("version", json!("3.0.0-alpha.16")),
+            ("version", json!("0.1.0-rc.2")),
             ("version", json!(env!("CARGO_PKG_VERSION"))),
             ("phase", json!("Features")),
             ("phase", json!("Runtime")),

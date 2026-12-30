@@ -1,4 +1,6 @@
 * text=auto
+.githooks/* text eol=lf
+crates/engine/src/compatible-releases.txt text eol=lf
 *.sh text eol=lf
 *.slint text eol=lf
 *.rs text eol=lf

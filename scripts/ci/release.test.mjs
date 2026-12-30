@@ -17,6 +17,7 @@ test("workspace version supports the four release channels", () => {
 });
 
 test("release PE verification checks subsystem, architecture and embedded binary", () => {
+  assert.deepEqual(executables, ["wslctl.exe", "wslctl-cli.exe"]);
   const agent = Buffer.from("static-agent");
   const data = Buffer.alloc(256);
   data.write("MZ");
@@ -37,9 +38,22 @@ test("release PE verification checks subsystem, architecture and embedded binary
 
 const info = { tag: "v0.1.0-beta.2", commit: "b".repeat(40) };
 const later = { ...info, commit: "c".repeat(40) };
-const files = new Map([...executables, "app.zip"]
-  .map((name) => [name, Buffer.from(name)]));
-files.set("SHA256SUMS", Buffer.from(sums(files)));
+const files = releaseFiles(info.tag);
+
+function releaseFiles(tag) {
+  const files = new Map([...executables, `wslctl-${tag.slice(1)}-windows-x64.zip`]
+    .map((name) => [name, Buffer.from(name)]));
+  files.set("SHA256SUMS", Buffer.from(sums(files)));
+  return files;
+}
+
+function testReleaseChannels(description, exercise) {
+  for (const [tag, prerelease] of [["v0.1.0-rc.3", true], ["v0.1.0", false]]) {
+    test(`${description} (${tag})`, (t) => exercise(t, {
+      info: { ...info, tag }, later: { ...later, tag }, files: releaseFiles(tag), prerelease,
+    }));
+  }
+}
 
 test("only main push events supply release commits, even if a PR targets main", () => {
   const github = { GITHUB_SHA: info.commit, GITHUB_SERVER_URL: "https://github.com",
@@ -73,7 +87,9 @@ test("Gitee checks the repository owner and path independently of the display na
   }
 });
 
-test("GitHub publishes a verified draft once and never overwrites attachments", async (t) => {
+testReleaseChannels("GitHub publishes a verified draft once and never overwrites attachments", async (t, {
+  info, later, files, prerelease,
+}) => {
   const remote = client("github", { GH_TOKEN: "fixture", GITHUB_REPOSITORY: "org/repo",
     GITHUB_SERVER_URL: "https://github.com" });
   const releases = [];
@@ -106,8 +122,9 @@ test("GitHub publishes a verified draft once and never overwrites attachments", 
     switch (args[1]) {
       case "create":
         assert.equal(ref.object.sha, info.commit);
-        assert(args.includes("--verify-tag") && args.includes("--draft") && args.includes("--prerelease"));
-        releases.push({ id: 1, tag_name: info.tag, draft: true, prerelease: true,
+        assert(args.includes("--verify-tag") && args.includes("--draft"));
+        assert.equal(args.includes("--prerelease"), prerelease);
+        releases.push({ id: 1, tag_name: info.tag, draft: true, prerelease,
           body: args[args.indexOf("--notes") + 1], assets: [] });
         break;
       case "upload":
@@ -132,7 +149,7 @@ test("GitHub publishes a verified draft once and never overwrites attachments", 
     assert.equal(await publish(remote, later, files), "skipped");
     assert.equal(releases.length, 1);
     assert.equal(releases[0].draft, false);
-    assert.equal(releases[0].assets.length, files.size);
+    assert.deepEqual(releases[0].assets.map((asset) => asset.name), [...files.keys()]);
   } finally {
     commands.mock.restore();
     syncBuiltinESMExports();
@@ -178,7 +195,9 @@ test("partial publication retries missing files only and detects conflicts befor
 const cnbAccept = "application/vnd.cnb.api+json";
 
 for (const platform of ["gitee", "cnb"]) {
-  test(`${platform} verifies the upstream tag, uploads and re-downloads the exact bytes`, async (t) => {
+  testReleaseChannels(`${platform} verifies the upstream tag, uploads and re-downloads the exact bytes`, async (t, {
+    info, later, files, prerelease,
+  }) => {
     const env = { GITEE_REPO: "project", WSLCTL_GITEE_REPO: "owner/project", WSLCTL_GITEE_TOKEN: "fixture",
       CNB_REPO_SLUG: "org/repo", CNB_TOKEN: "fixture" };
     const remote = client(platform, env);
@@ -250,7 +269,7 @@ for (const platform of ["gitee", "cnb"]) {
         const body = JSON.parse(options.body);
         assert.equal(body.target_commitish, info.commit);
         assert.equal(body.tag_name, info.tag);
-        assert.equal(body.prerelease, true);
+        assert.equal(body.prerelease, prerelease);
         release = { ...body, id: platform === "cnb" ? "9007199254740993" : 7 };
         return Response.json(release, { status: 201 });
       }
@@ -349,6 +368,7 @@ test("stale builds, denied writes, competing commits and missing tag readback ca
 
 test("concurrent creation of the same tag can finish its stable release, never a moved tag", async () => {
   const stable = { ...info, tag: "v0.1.0" };
+  const files = releaseFiles(stable.tag);
   let release, published = false;
   const remote = {
     tagCommit: () => undefined,

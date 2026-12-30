@@ -1026,7 +1026,7 @@ fn diagnostic_source_is_allowlisted() {
 #[cfg(windows)]
 pub(crate) fn snapshot(source: Option<&str>) -> Result<Value> {
     let source = source.unwrap_or(VERSION);
-    if !crate::SNAPSHOT_VERSIONS.contains(&source) {
+    if !crate::snapshot_versions().any(|known| known == source) {
         return Err(FAILED);
     }
     let root = home()?;

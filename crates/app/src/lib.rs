@@ -229,7 +229,11 @@ enum Action {
         #[arg(long)]
         snapshot: bool,
         #[arg(help = wslctl_windows::i18n::text("读取指定旧版本事件，保留当前正在运行的安装程序"))]
-        #[arg(long, requires = "snapshot", value_parser = wslctl_windows::SNAPSHOT_VERSIONS)]
+        #[arg(
+            long,
+            requires = "snapshot",
+            value_parser = clap::builder::PossibleValuesParser::new(wslctl_windows::snapshot_versions())
+        )]
         source_version: Option<String>,
     },
     #[command(about = wslctl_windows::i18n::text("列出组件"))]

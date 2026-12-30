@@ -160,8 +160,12 @@ impl Task {
     pub fn started_ns(&self) -> u64 {
         self.started_ns
     }
-    fn compatible_version(&self) -> bool {
+    fn current_receipt_schema(&self) -> bool {
         self.version == env!("CARGO_PKG_VERSION")
+            || wslctl_engine::compatible_previous_release(&self.version)
+    }
+    fn compatible_version(&self) -> bool {
+        self.current_receipt_schema()
             || matches!(
                 self.version.as_str(),
                 "3.0.0-alpha.2"
@@ -207,7 +211,7 @@ impl Task {
         if !self.distribution_valid() {
             return false;
         }
-        if self.version == env!("CARGO_PKG_VERSION")
+        if self.current_receipt_schema()
             || matches!(
                 self.version.as_str(),
                 "3.0.0-alpha.18"
@@ -230,7 +234,7 @@ impl Task {
     }
     fn distribution_valid(&self) -> bool {
         self.distribution.as_deref().is_none_or(|name| {
-            (self.version == env!("CARGO_PKG_VERSION")
+            (self.current_receipt_schema()
                 || matches!(
                     self.version.as_str(),
                     "3.0.0-alpha.19"
@@ -374,7 +378,7 @@ impl Store {
     }
     pub fn upgrade_preview(path: &Path, owner: &str) -> Result<(Task, String), Error> {
         let mut t = Self::load(path)?.ok_or(Error::State)?;
-        if !matches!(
+        let legacy = matches!(
             t.version.as_str(),
             "3.0.0-alpha.16"
                 | "3.0.0-alpha.17"
@@ -387,7 +391,8 @@ impl Store {
                 | "3.0.0-alpha.24"
                 | "3.0.0-alpha.25"
                 | "0.1.0-rc.1"
-        ) || !t.software.legacy_services()
+        ) && t.software.legacy_services();
+        if !(legacy || wslctl_engine::compatible_previous_release(&t.version))
             || !t.recorded_release_valid()
             || t.phase != Phase::Complete
             || t.base_user.is_none()
@@ -607,6 +612,7 @@ mod tests {
         for version in [
             "3.0.0-alpha.25",
             "0.1.0-rc.1",
+            "0.1.0-rc.2",
             "3.0.0-alpha.26",
             env!("CARGO_PKG_VERSION"),
         ] {
@@ -660,6 +666,7 @@ mod tests {
             "3.0.0-alpha.24",
             "3.0.0-alpha.25",
             "0.1.0-rc.1",
+            "0.1.0-rc.2",
         ] {
             t.version = version.into();
             t.version_id = matches!(
@@ -673,6 +680,7 @@ mod tests {
                     | "3.0.0-alpha.24"
                     | "3.0.0-alpha.25"
                     | "0.1.0-rc.1"
+                    | "0.1.0-rc.2"
             )
             .then(|| "13".to_owned());
             t.registration = Some("registration".into());
@@ -686,7 +694,7 @@ mod tests {
             assert!(!base.matches_completed("owner", "dev", "replacement"));
             assert!(base.validate("owner").is_err());
             let mut old = serde_json::to_value(&t).unwrap();
-            if version.ends_with(".2") {
+            if version == "3.0.0-alpha.2" {
                 old.as_object_mut().unwrap().remove("base_user");
             }
             fs::write(&receipt, old.to_string()).unwrap();
@@ -699,6 +707,62 @@ mod tests {
             fs::write(&receipt, old.to_string()).unwrap();
             assert!(Store::read(&receipt, "owner").is_err());
         }
+    }
+    #[test]
+    fn rc2_agent_upgrade_preserves_service_choices_only_for_completed_instances() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::lock(dir.path()).unwrap();
+        let path = dir.path().join("instance-Demo.json");
+        let mut task = Task::new(
+            Target {
+                distro: "Demo".into(),
+                location: "target".into(),
+            },
+            "alice".into(),
+        );
+        task.version = "0.1.0-rc.2".into();
+        task.phase = Phase::Complete;
+        task.base_user = Some("dev".into());
+        task.runtime = Some([2, 6, 3]);
+        task.codename = Some("trixie".into());
+        task.registration = Some("registered".into());
+        task.distribution = Some("Debian".into());
+        task.version_id = Some("13".into());
+        task.software.selection = wslctl_engine::Selection::parse("git,gitea").unwrap();
+        task.software.git_credential_store = Some(true);
+        task.software.sources.docker = Some("1ms".into());
+        task.software.gitea = Some(wslctl_engine::Gitea {
+            lan_host: Some("git.lan".into()),
+            ..Default::default()
+        });
+        task.software.gitea_fingerprint = Some("a".repeat(64));
+        assert!(task.matches_completed("alice", "Demo", "registered"));
+        let mut raw = serde_json::to_value(&task).unwrap();
+        for (field, value) in [
+            ("version", serde_json::json!("0.1.0-rc.1")),
+            ("version", serde_json::json!("0.1.0-rc.999999")),
+            ("phase", serde_json::json!("Verify")),
+            ("version_id", serde_json::Value::Null),
+            ("unknown", serde_json::json!(true)),
+        ] {
+            let mut bad = raw.clone();
+            bad[field] = value;
+            fs::write(&path, bad.to_string()).unwrap();
+            assert!(Store::upgrade_candidate(&path, "alice").is_err());
+        }
+        raw["software"]["protected"] = serde_json::json!([42]);
+        fs::write(&path, raw.to_string()).unwrap();
+        assert!(Store::upgrade_candidate(&path, "alice").is_err());
+
+        fs::write(&path, serde_json::to_vec(&task).unwrap()).unwrap();
+        assert!(matches!(Store::read(&path, "alice"), Err(Error::Conflict)));
+        assert!(Store::upgrade_candidate(&path, "bob").is_err());
+        let (next, version) = Store::upgrade_preview(&path, "alice").unwrap();
+        assert_eq!(version, task.version);
+        task.version = env!("CARGO_PKG_VERSION").into();
+        assert_eq!(next, task);
+        store.commit_upgrade(&next).unwrap();
+        assert_eq!(Store::read(&path, "alice").unwrap(), Some(task));
     }
     #[test]
     fn explicit_agent_upgrade_preserves_settings_and_rejects_replacement() {

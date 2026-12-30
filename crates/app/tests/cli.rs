@@ -753,6 +753,7 @@ fn snapshot_accepts_current_and_previous_versions_without_reading_windows_files(
         "3.0.0-alpha.24",
         "3.0.0-alpha.25",
         "0.1.0-rc.1",
+        "0.1.0-rc.2",
         "3.0.0-alpha.17",
     ] {
         let response = invoke(

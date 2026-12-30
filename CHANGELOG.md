@@ -1,12 +1,26 @@
 # Changelog
 
-## 0.1.0-rc.2 — Unreleased
+## 0.1.0-rc.3 — Unreleased
+
+- Align the Reports button with the other installer actions and keep its click area within the footer.
+- Read the Gitee publishing token from the encrypted common variable and supply the repository path in the workflow.
+- Increment the release candidate number at commit time. Promote an accepted candidate to a stable release with the [release command](docs/ci/release.md).
+- Keep completed rc.2 installations and diagnostic snapshots accessible after upgrading.
+
+## 0.1.0-rc.3 — 尚未发布
+
+- 修复安装实例页的诊断报告按钮高度和点击范围。
+- Gitee 发布流水线从加密通用变量读取令牌，并在配置中提供默认仓库路径。
+- 提交代码时自动递增 RC 序号。验收通过后可用[发布命令](docs/zh/ci/release.md)转为正式版。
+- 升级后仍能管理 rc.2 已安装的实例和读取旧版诊断快照。
+
+## 0.1.0-rc.2 — English
 
 - New Git installations remember HTTPS credentials for the daily Linux account by default. The optional `store` helper saves credentials in plaintext. Existing helpers are preserved.
 - Add optional Gitea on Docker with SQLite, local or LAN access, a one-time initial password and mandatory password change at first sign-in.
 - Select Docker Hub, DaoCloud or 1ms per instance. Docker Hub remains the default. Compatible older instances retain their settings when upgrading the management helper.
 
-## 0.1.0-rc.2 — 尚未发布
+## 0.1.0-rc.2 — 简体中文
 
 - 新装 Git 时，日常 Linux 账号默认记住 HTTPS 凭据。可关闭明文保存凭据的 `store` 助手，保留用户已有的助手设置。
 - 可选装基于 Docker 和 SQLite 的 Gitea，支持本机或局域网访问，初始密码仅显示一次，首次登录必须改密。

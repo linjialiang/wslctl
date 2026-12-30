@@ -3,6 +3,18 @@ use serde::Serialize;
 use std::collections::BTreeSet;
 use wslctl_catalog::{Catalog, Component};
 
+/// Earlier releases sharing the current completed receipt, marker and event
+/// formats. Pending tasks and protocol messages still require their own checks.
+pub fn compatible_releases() -> impl Iterator<Item = &'static str> {
+    include_str!("compatible-releases.txt").lines()
+}
+
+pub fn compatible_previous_release(version: &str) -> bool {
+    !version.is_empty()
+        && version != env!("CARGO_PKG_VERSION")
+        && compatible_releases().any(|known| known == version)
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Plan<'a> {

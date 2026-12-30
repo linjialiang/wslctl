@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+# Git may already have cached the merge tree. Never let it commit an old RC
+# while leaving the new version staged for an unrelated follow-up commit.
+before=$(git write-tree)
+bash scripts/release-version.sh --staged
+if [ "$before" != "$(git write-tree)" ]; then
+    echo "wslctl: Updated the merge version. Review git diff --cached, then run git commit." >&2
+    exit 1
+fi

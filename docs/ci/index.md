@@ -2,6 +2,8 @@
 
 A runner is the machine that executes a workflow. A workflow selects the events, tools and commands. Each of the three public repositories builds Windows x64 binaries on its own Linux runner.
 
+See how to [increment RC numbers automatically](release.md#increment-rc-numbers-automatically) and [publish a stable release](release.md#publish-a-stable-release). Both workflows produce downloadable EXEs.
+
 | Repository | Trigger and configuration | Destination |
 | --- | --- | --- |
 | Gitea | Source storage, Actions disabled | LAN source and tags |

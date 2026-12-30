@@ -134,10 +134,19 @@ mod tests {
         }
         assert_eq!(classify_version(1, "WSL version: 3.0.5", ""), Unknown);
     }
+    #[test]
+    fn compatible_releases_are_ordered_before_the_current_version() {
+        let mut previous = semver::Version::parse("0.1.0-rc.1").unwrap();
+        for entry in wslctl_engine::compatible_releases() {
+            let version = semver::Version::parse(entry).unwrap();
+            assert!(version.build.is_empty() && version > previous);
+            previous = version;
+        }
+        assert!(previous < semver::Version::parse(env!("CARGO_PKG_VERSION")).unwrap());
+    }
 }
 
-/// Both the CLI parser and the Windows event reader use this allowlist.
-pub const SNAPSHOT_VERSIONS: [&str; 17] = [
+const SNAPSHOT_VERSIONS: [&str; 17] = [
     env!("CARGO_PKG_VERSION"),
     "3.0.0-alpha.11",
     "3.0.0-alpha.12",
@@ -156,6 +165,13 @@ pub const SNAPSHOT_VERSIONS: [&str; 17] = [
     "3.0.0-alpha.25",
     "0.1.0-rc.1",
 ];
+
+/// Both the CLI parser and the Windows event reader use this allowlist.
+pub fn snapshot_versions() -> impl Iterator<Item = &'static str> {
+    SNAPSHOT_VERSIONS
+        .into_iter()
+        .chain(wslctl_engine::compatible_releases())
+}
 
 mod deployment;
 pub mod i18n;

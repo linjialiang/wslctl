@@ -1,13 +1,46 @@
 # Automatic Windows releases
 
-Each public host builds and publishes from a push to its own `main`. A Git tag identifies a commit. The **Release** for that tag holds the downloadable EXEs. The workflow creates both. No separate tag push is needed.
+**Stable releases and release candidates both get Windows EXEs automatically.** GitHub, Gitee and CNB each build on a push to their own `main`, using `workspace.package.version` from the committed `Cargo.toml`. When a new version passes checks, the workflow creates the tag and **Release** and uploads both EXEs, the ZIP and the checksums. No separate tag push is needed. Internal Gitea stores source only.
 
-## Prepare a version
+## Increment RC numbers automatically
 
-1. Complete the [one-time setup](index.md) on all three hosts. Review the changelog, translations, migration rules and [acceptance records](../development/testing.md). These examples use `0.1.0-rc.2`.
-2. Set `workspace.package.version` in `Cargo.toml`. Run `cargo metadata --format-version 1 > /dev/null` and check that `Cargo.lock` reflects the new version for all eight workspace packages. Use `0.1.0-alpha.1`, `0.1.0-beta.1` or `0.1.0-rc.2` for a prerelease. After acceptance, use `0.1.0` for a separate stable release.
-3. Run the [isolated checks](build-environment.md). After approval, merge the PR into [GitHub](github.md) `main` and verify the release. Merging can change the commit SHA. Sync the resulting GitHub `main` commit to [CNB](cnb.md) and [Gitee](gitee.md). Wait for all three hosts to finish before advancing the branch.
-4. Check each site's run and **Releases** page. Record the tag, commit, release URL and file digests. The tag `v0.1.0-rc.2` must resolve to the same commit on all sites. Independent builds can have different checksums.
+Enable the hooks once per clone from the repository root. They require Git, Bash and awk. Run `git config --show-origin --get core.hooksPath` and inspect `.git/hooks/` first. If you use custom hooks, integrate them before changing the path. Otherwise run the following command.
+
+~~~sh
+git config --local core.hooksPath .githooks
+~~~
+
+Stage changes with `git add`, then run `git commit`. The hook examines the staged changes to decide whether to advance the version, for example from `0.1.0-rc.3` to `0.1.0-rc.4`. All three hosts use the version in that commit.
+
+- Changes to `crates/`, `assets/`, `catalog/`, `locales/`, `templates/`, `.cargo/` or the root `Cargo.toml`, `Cargo.lock` or `rust-toolchain.toml` trigger an increment. Changes limited to documentation, CI, ignore rules or `crates/*/tests/` keep the version.
+- The hook updates and stages `Cargo.toml`, `Cargo.lock` and the list of compatible versions in `crates/engine/src/compatible-releases.txt` together. The hook stops if these files have unstaged edits or if you try a partial commit with `git commit <path>`.
+- Two branches may independently pick the same RC. When that happens during a local merge, the hook stages the next RC and pauses the merge. After `Updated the merge version`, review `git diff --cached` and run `git commit` to complete the merge.
+- Check the target `main` version before merging. Web edits, clones without the hook and concurrent branches can reuse a version. If needed, run `bash scripts/release-version.sh rc` on the latest base. Review and stage all three files and the changelog, then commit the new RC. The hook preserves an explicit version change.
+
+## Publish a stable release
+
+1. Complete the [one-time setup](index.md) on all three hosts and confirm the RC passed [acceptance](../development/testing.md). Create a release branch from the reviewed RC commit with a clean working tree. From the repository root, promote the candidate, for example `0.1.0-rc.3` to `0.1.0`.
+
+~~~sh
+bash scripts/release-version.sh stable
+git diff
+~~~
+
+2. The `stable` and `rc` commands only edit the three version files above. Check all eight workspace package versions, the compatibility list, translations and migration rules. Update `CHANGELOG.md`. Run the [isolated checks](build-environment.md) and obtain approval before committing.
+
+~~~sh
+cargo metadata --locked --format-version 1 > /dev/null
+git add Cargo.toml Cargo.lock crates/engine/src/compatible-releases.txt CHANGELOG.md
+git diff --cached
+git commit -m "release: v0.1.0"
+~~~
+
+3. Merge the PR into [GitHub](github.md) `main`. PR runs only validate the build. After merging, verify the stable tag `v0.1.0` and all four attachments. Confirm the release has no prerelease flag. Merging can change the SHA. Sync the resulting GitHub `main` commit to [CNB](cnb.md) and [Gitee](gitee.md).
+4. Wait for all three hosts to finish before advancing `main`. Record the tag, commit, release URL and digests for each host. Tags must resolve to the same commit. Independent builds can have different checksums.
+
+Only RC numbers advance automatically. Select stable, alpha and beta versions manually. To start the next cycle, set a new version such as `0.1.1-rc.1`, run `cargo metadata --format-version 1 > /dev/null` to update the lockfile and review compatibility again.
+
+The compatibility list covers completed installation receipts, Linux agent markers and diagnostic snapshots. Review the list and add migration tests when changing these formats. Unfinished installations still follow their own migration rules.
 
 ## What the workflow does
 
@@ -18,12 +51,12 @@ Each public host builds and publishes from a push to its own `main`. A Git tag i
 
 ## Check the downloads
 
-Download `wslctl.exe`, `wslctl-cli.exe`, `wslctl-0.1.0-rc.2-windows-x64.zip` and `SHA256SUMS` from the same release into an empty directory. The ZIP contains both unsigned programs, the bilingual handbook, the MIT license, third-party notices, the corresponding fnm source and `BUILD.txt`.
+For the example stable release `v0.1.0`, download `wslctl.exe`, `wslctl-cli.exe`, `wslctl-0.1.0-windows-x64.zip` and `SHA256SUMS` from the same release into an empty directory. The ZIP contains both unsigned programs, the bilingual handbook, the MIT license, third-party notices, the corresponding fnm source and `BUILD.txt`.
 
 ~~~sh
 sha256sum --check SHA256SUMS
-unzip -t wslctl-0.1.0-rc.2-windows-x64.zip
-unzip -p wslctl-0.1.0-rc.2-windows-x64.zip BUILD.txt
+unzip -t wslctl-0.1.0-windows-x64.zip
+unzip -p wslctl-0.1.0-windows-x64.zip BUILD.txt
 ~~~
 
 Compare the version and source SHA with the approved commit. Verify the extracted programs again using the [Windows instructions](../guide/installation.md). Record hardware acceptance separately from build and download checks.
