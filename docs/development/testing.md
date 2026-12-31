@@ -45,6 +45,7 @@ Prepare disposable Windows 10 LTSC 2021 and Windows 11 LTSC 2024 x64 machines wi
 | Coexistence | Check original DevKit data, external and protected registrations, SSH identities, linked VHDX protection and other running instances before and after operations |
 | Backup and restore | Export selected guests only. Reject interruption, low space and modified archives. Restore a trusted copy with a distinct ID in a fresh directory. Compare sample hashes, permissions, links and application data while isolated |
 | Removal | Use disposable copies only. Test invalid confirmations, external consent, default replacement and duplicate names. Verify a failed backup prevents unregistering. Recheck unrelated registrations and restored copies |
+| Stale registrations | With a missing-folder fixture, check wizard and CLI preview, exact name, GUID, no-backup consent and default replacement. Verify offline drives, access failures, reappearing directories, linked disks and changed registrations block cleanup. Recheck failed removals, name reuse after success and separate confirmation for purge |
 | Diagnostics | Check exit codes and stage transitions. Confirm that private keys, tokens, real identities, proxy URLs and unredacted terminal output are absent |
 
 ## Record the result

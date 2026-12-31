@@ -493,6 +493,59 @@ fn uninstall_requires_explicit_scope_policy_and_confirmation() {
         invoke(&args, 2);
     }
 }
+
+#[test]
+fn stale_cleanup_requires_one_name_registration_and_explicit_consent() {
+    let id = "{01234567-abcd-4321-9876-0123456789ab}";
+    for extra in [
+        "--dry-run",
+        "--distro A --distro B --dry-run",
+        "--distro A --all --dry-run",
+        "--distro A --purge --dry-run",
+        "--distro A --backup-dir backups --dry-run",
+        "--distro A --yes --dry-run",
+        "--distro A --no-backup --confirm-name A --yes",
+    ] {
+        let mut args = vec!["cleanup-stale", "--json"];
+        args.extend(extra.split_whitespace());
+        assert_eq!(invoke(&args, 2)["errorCode"], "cli.invalid");
+    }
+    let command = [
+        "cleanup-stale",
+        "--distro",
+        "Lab",
+        "--registration-id",
+        id,
+        "--json",
+    ];
+    for flags in [
+        "--no-backup --yes",
+        "--confirm-name Lab --yes",
+        "--confirm-name lab --no-backup --yes",
+        "--confirm-name Lab --no-backup",
+    ] {
+        let mut args = command.to_vec();
+        args.extend(flags.split_whitespace());
+        assert_eq!(invoke(&args, 2)["errorCode"], "cli.invalid");
+    }
+    #[cfg(not(windows))]
+    {
+        let preview = ["cleanup-stale", "--distro", "Lab", "--dry-run", "--json"];
+        assert_eq!(invoke(&preview, 1)["errorCode"], "windows.unsupported");
+        let mut args = command.to_vec();
+        args.extend([
+            "--confirm-name",
+            "Lab",
+            "--no-backup",
+            "--allow-external",
+            "--new-default",
+            "Keep",
+            "--yes",
+        ]);
+        assert_eq!(invoke(&args, 1)["errorCode"], "windows.unsupported");
+    }
+}
+
 #[cfg(not(windows))]
 #[test]
 fn uninstall_preview_accepts_multiple_or_all() {
@@ -882,6 +935,9 @@ fn language_can_precede_or_follow_nested_subcommands_and_defaults_to_english() {
         help(&["--lang", "zh-CN", "network", "show", "--help"])
     );
     assert!(help(&["network", "show", "--help"]).contains("Show network settings"));
+    let cleanup = help(&["cleanup-stale", "--help"]);
+    assert!(cleanup.contains("--registration-id") && cleanup.contains("registration GUID"));
+    assert!(help(&["cleanup-stale", "--lang=zh-CN", "--help"]).contains("完整注册 GUID"));
 }
 
 #[test]

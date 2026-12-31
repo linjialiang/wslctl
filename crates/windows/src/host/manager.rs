@@ -2,6 +2,7 @@ use super::*;
 pub(crate) mod keys;
 pub(crate) mod library;
 use crate::management::*;
+use inspection::overlap;
 use receipts::{Recovery, normalized};
 use std::path::PathBuf;
 
@@ -48,11 +49,6 @@ fn list(args: &[&str]) -> Result<Vec<String>> {
         .map(String::from)
         .collect())
 }
-fn overlap(a: &str, b: &str) -> bool {
-    let a = format!("{}\\", normalized(a));
-    let b = format!("{}\\", normalized(b));
-    a.starts_with(&b) || b.starts_with(&a)
-}
 fn canonical(path: &Path) -> Result<String> {
     let mut base = path;
     while !base.try_exists().map_err(|_| disk())? {
@@ -64,33 +60,27 @@ fn canonical(path: &Path) -> Result<String> {
     Ok(normalized(full.to_str().ok_or_else(disk)?))
 }
 impl WindowsManager {
+    fn pending(&self) -> Result<bool> {
+        match self.state.join("pending.json").symlink_metadata() {
+            Ok(_) => Ok(true),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(_) => Err(STATE),
+        }
+    }
     fn receipt(&self, name: &str, restored: bool) -> PathBuf {
         let prefix = if restored { "restored" } else { "instance" };
         self.state.join(format!("{prefix}-{name}.json"))
     }
-    fn classify(&self, i: &Instance) -> Result<Kind> {
-        if i.name.contains(['/', '\\', ':'])
-            || i.name.is_empty()
-            || i.name.starts_with('-')
-            || i.name.trim() != i.name
-            || i.name.chars().any(char::is_control)
-            || !matches!(i.version, 1 | 2)
-            || !Path::new(&i.location).is_dir()
-        {
-            return Err(denied());
-        }
-        path_check(Path::new(&i.location))?;
-        if protected(&i.name)
-            || i.location.split('\\').any(|part| {
-                matches!(
-                    part.to_ascii_lowercase().as_str(),
-                    "docker" | "dockerdesktop" | "docker-desktop" | "rancher-desktop" | "podman"
-                )
-            })
-        {
-            return Ok(Kind::Protected);
-        }
-        self.record_kind(i)
+    fn classify(&self, i: &Instance) -> std::result::Result<Kind, InstanceIssue> {
+        inspection::classify(
+            i,
+            || {
+                // classify has already checked the absolute Windows path syntax.
+                native::free(&i.location[..3]).map_err(|_| IssueReason::DiskUnavailable)?;
+                inspection::directory_exists(Path::new(&i.location))
+            },
+            || self.record_kind(i),
+        )
     }
     fn record_kind(&self, i: &Instance) -> Result<Kind> {
         let managed = checked_read(&self.receipt(&i.name, false))?;
@@ -183,23 +173,34 @@ impl Backend for WindowsManager {
         ))
     }
 
-    fn snapshot(&self) -> Result<Vec<Instance>> {
+    fn inventory(&self) -> Result<Inventory> {
+        let mut inventory = Inventory::default();
         let root = match RegKey::predef(HKEY_CURRENT_USER)
             .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Lxss")
         {
             Ok(k) => k,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(inventory),
             Err(_) => return Err(invalid()),
         };
+        let mut ids = vec![];
+        for key in root.enum_keys() {
+            let id = key.map_err(|_| invalid())?;
+            if id.starts_with('{') {
+                ids.push(id);
+            }
+        }
+        if ids.is_empty() {
+            return Ok(inventory);
+        }
+        if !matches!(runtime()?, Runtime::Installed(_)) {
+            return Err(crate::runtime::UNKNOWN);
+        }
+        let names = list(&["--list", "--quiet"])?;
+        let running = list(&["--list", "--running", "--quiet"])?;
         let default = root
             .get_value::<String, _>("DefaultDistribution")
             .unwrap_or_default();
-        let mut items = vec![];
-        for id in root.enum_keys() {
-            let id = id.map_err(|_| invalid())?;
-            if !id.starts_with('{') {
-                continue;
-            }
+        for id in ids {
             let key = root.open_subkey(&id).map_err(|_| invalid())?;
             let name: String = key.get_value("DistributionName").map_err(|_| invalid())?;
             let p: String = key.get_value("BasePath").unwrap_or_default();
@@ -212,37 +213,36 @@ impl Backend for WindowsManager {
                 running: false,
                 kind: Kind::Unknown,
             };
-            item.kind = self.classify(&item).unwrap_or(Kind::Unknown);
-            items.push(item)
+            match self.classify(&item) {
+                Ok(kind) => item.kind = kind,
+                Err(mut issue) => {
+                    if issue.can_cleanup {
+                        let local = match key.get_value::<String, _>("VhdFileName") {
+                            Ok(name) => inspection::local_vhd(&name),
+                            Err(e) => e.kind() == io::ErrorKind::NotFound,
+                        };
+                        if !local {
+                            issue = InstanceIssue::blocked(IssueReason::UnsafePath);
+                        }
+                    }
+                    inventory.issues.insert(item.id.clone(), issue);
+                }
+            }
+            inventory.items.push(item);
         }
-        if items.is_empty() {
-            return Ok(items);
-        }
-        if !matches!(runtime()?, Runtime::Installed(_)) {
-            return Err(crate::runtime::UNKNOWN);
-        }
-        let names = list(&["--list", "--quiet"])?;
-        let running = list(&["--list", "--running", "--quiet"])?;
-        let ambiguous = items.iter().filter(|i| i.default).count() != 1
-            || names.len() != items.len()
-            || names.iter().any(|n| !items.iter().any(|i| i.name == *n))
-            || running.iter().any(|n| !names.contains(n));
-        let snapshot = items.clone();
-        for i in &mut items {
-            i.running = running.contains(&i.name);
-            if ambiguous
-                || !names.contains(&i.name)
-                || snapshot.iter().any(|j| {
-                    j.id != i.id
-                        && (j.name.to_lowercase() == i.name.to_lowercase()
-                            || (!j.location.is_empty() && overlap(&i.location, &j.location)))
-                })
+        inspection::reconcile(&mut inventory, &names, &running);
+        if inventory.issues.values().any(|issue| issue.can_cleanup)
+            && self.pending().unwrap_or(true)
+        {
+            for issue in inventory
+                .issues
+                .values_mut()
+                .filter(|issue| issue.can_cleanup)
             {
-                i.kind = Kind::Unknown
+                *issue = InstanceIssue::blocked(IssueReason::Pending);
             }
         }
-        items.sort_by_key(|i| (!i.default, i.name.to_lowercase()));
-        Ok(items)
+        Ok(inventory)
     }
     fn directory(&self, dir: &Path, all: &[Instance], space: u64) -> Result<()> {
         path_check(dir).map_err(|_| disk())?;
@@ -356,7 +356,7 @@ pub(super) fn ensure_unclaimed(t: &Task, dir: &Path) -> Result<()> {
         default: false,
         kind: Kind::Unknown,
     };
-    if host.classify(&i)? != Kind::External {
+    if host.classify(&i).map_err(|_| denied())? != Kind::External {
         return Err(denied());
     }
     Ok(())
@@ -391,6 +391,7 @@ pub(crate) fn execute(req: Request, dry: bool, mut bound: Option<Vec<Instance>>)
             | Request::Backup { .. }
             | Request::Restore { .. }
             | Request::Purge { .. }
+            | Request::CleanupStale { .. }
             | Request::Uninstall { .. }
     );
     let _lock = if write && !dry {
@@ -399,12 +400,7 @@ pub(crate) fn execute(req: Request, dry: bool, mut bound: Option<Vec<Instance>>)
     } else {
         None
     };
-    if write
-        && h.state
-            .join("pending.json")
-            .try_exists()
-            .map_err(|_| STATE)?
-    {
+    if write && h.pending()? {
         let Request::Stop { name } = &req else {
             return Err(busy());
         };

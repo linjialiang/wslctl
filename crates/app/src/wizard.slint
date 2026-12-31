@@ -40,7 +40,7 @@ component Label inherits Text {
 component Note inherits Text {
     font-size: 13px; color: Theme.muted; wrap: word-wrap; vertical-alignment: center;
 }
-export struct InstanceRow {name:string, description:string, location:string, checked:bool, allowed:bool, running:bool, autostart:bool, keys:bool}
+export struct InstanceRow {name:string, description:string, location:string, checked:bool, allowed:bool, running:bool, autostart:bool, keys:bool, cleanup-id:string}
 export struct ArchiveRow {title:string, path:string, valid:bool}
 export struct OptionRow {id:string,name:string,hint:string,status:string,checked:bool,installed:bool}
 export enum PlatformState { checking, missing, outdated, unavailable, restart, ready }
@@ -269,6 +269,15 @@ export component Wizard inherits Window {
     in property <[InstanceRow]> rows;
     in property <[ArchiveRow]> archives;
     in property <string> snapshot;
+    in property <string> instance-issues;
+    in property <string> next-cleanup;
+    in-out property <string> cleanup-id;
+    in property <string> cleanup-path;
+    property <bool> cleanup-review: root.page == 5 && root.cleanup-id != "";
+    function review-stale(id: string) {
+        root.cleanup-id = id;
+        root.manage("review-stale");
+    }
     in-out property <string> backup-root;
     in-out property <string> source;
     in-out property <string> restore-name;
@@ -686,13 +695,14 @@ export component Wizard inherits Window {
         Rectangle {
             x: root.work-x + 74px; y: root.work-y + 23px; width: 532px; height: 558px; visible: !root.busy;
             Text { x: 0; y: 23px; height: 36px; font-size: 24px; font-weight: 700; color: Theme.ink;
-                text: root.page == 8 ? Ui.uninstall : root.page == 3 ? Ui.my-wsl : root.page == 4 ? Ui.backup : root.purge ? Ui.purge-title : Ui.confirm-uninstall; }
+                text: root.page == 8 ? Ui.uninstall : root.page == 3 ? Ui.my-wsl : root.page == 4 ? Ui.backup : root.cleanup-review ? Ui.cleanup-title : root.purge ? Ui.purge-title : Ui.confirm-uninstall; }
             if root.list-page: Label { x: 185px; y: 25px; width: 105px; height: 32px; text: Ui.selection(root.checked-count); color: #517086; }
             if root.list-page: Button { x: 290px; y: 25px; width: 120px; height: 32px; text: root.all-checked ? Ui.clear-all : Ui.select-all; enabled: root.has-selectable && root.may-write; clicked => {root.manage("select-all");} }
             if root.page != 5: Button { x: 421px; y: 25px; width: 111px; height: 32px; text: root.page == 4 ? Ui.scan-directory : Ui.refresh; enabled: !root.busy;
                 clicked => {root.manage(root.page == 4 ? "archives" : root.page == 8 ? "removals" : "refresh");} }
-            Label { x: 0; y: 77px; width: 82px; height: 34px; text: Ui.backup-folder; }
-            LineEdit { x: 82px; y: 77px; width: 450px; height: 34px; text <=> root.backup-root; enabled: !root.busy && (root.page != 5 || !root.skip-backup);
+            Label { x: 0; y: 77px; width: 82px; height: 34px; text: root.cleanup-review ? Ui.original-path : Ui.backup-folder; }
+            if root.cleanup-review: LineEdit { x: 82px; y: 77px; width: 450px; height: 34px; read-only: true; text: root.cleanup-path; }
+            if !root.cleanup-review: LineEdit { x: 82px; y: 77px; width: 450px; height: 34px; text <=> root.backup-root; enabled: !root.busy && (root.page != 5 || !root.skip-backup);
                 placeholder-text: Ui.backup-root; }
             if root.list-page: Rectangle {
                 y: 127px; height: 260px;
@@ -706,7 +716,10 @@ export component Wizard inherits Window {
                             enabled: row.allowed && !root.busy && root.may-write; toggled => { row.checked = self.checked; root.selection-changed(); } }
                         Text { x: 266px; y: 11px; width: 238px; overflow: elide; horizontal-alignment: right; font-size: 12px; font-weight: 600;
                             text: root.message(row.description); color: row.allowed ? Theme.accent : #775044; }
-                        Text { x: 37px; y: 37px; width: root.page == 3 && row.allowed ? (row.running ? 128px : 226px) : row.running && row.allowed ? 347px : 466px; height: 21px; text: row.location; color: #536879; overflow: elide; font-size: 12px; }
+                        Text { x: 37px; y: 37px; width: root.page == 8 && row.cleanup-id != "" ? 303px : root.page == 3 && row.allowed ? (row.running ? 128px : 226px) : row.running && row.allowed ? 347px : 466px; height: 21px; text: row.location; color: #536879; overflow: elide; font-size: 12px; }
+                        if root.page == 8 && row.cleanup-id != "": Button { x: 346px; y: 32px; width: 160px; height: 30px;
+                            text: Ui.cleanup-review; enabled: !root.locked && root.may-write && !root.pending-remove;
+                            clicked => {root.review-stale(row.cleanup-id);} }
                         if root.page == 3 && row.allowed: Button { x: row.running ? 172px : 270px; y: 32px; width: 101px; height: 30px; text: row.keys ? Ui.ssh-keys : Ui.need-wsl-two; enabled: row.keys && !root.locked && root.may-write; clicked => {root.ssh-open(row.name);} }
                         if row.running && row.allowed: Button { x: root.page == 3 ? 280px : 408px; y: 32px; width: 94px; height: 30px;
                             text: Ui.stop; enabled: !root.locked; clicked => {root.ask("stop",row.name);} }
@@ -732,10 +745,10 @@ export component Wizard inherits Window {
             }
             if root.page == 5: Rectangle {
                 y: 119px; height: 272px;
-                CheckBox { x: 0; y: 0; width: 532px; height: 32px; enabled: !root.busy; checked <=> root.skip-backup; text: root.purge ? Ui.purge-no-backup : Ui.remove-no-backup;
+                CheckBox { x: 0; y: 0; width: 532px; height: 32px; enabled: !root.busy; checked <=> root.skip-backup; text: root.cleanup-review ? Ui.cleanup-consent : root.purge ? Ui.purge-no-backup : Ui.remove-no-backup;
                     toggled => {root.confirmation = ""; root.external-ack = false;} }
                 Note { x: 0; y: 33px; width: 532px; height: 70px; font-size: root.chinese ? 14px : 13px; color: Theme.danger;
-                    text: root.purge ? Ui.purge-warning : Ui.delete-warning + (root.skip-backup ? Ui.irreversible : Ui.verified-first); }
+                    text: root.cleanup-review ? Ui.cleanup-warning : root.purge ? Ui.purge-warning : Ui.delete-warning + (root.skip-backup ? Ui.irreversible : Ui.verified-first); }
                 if !root.change-default: Note { x: 0; y: 101px; width: 532px; height: 30px;
                     text: root.confirmation != "" && root.confirmation != root.selected ? Ui.confirmation-mismatch : Ui.confirmation-help; }
                 if root.change-default: Label { x: 0; y: 100px; height: 32px; text: Ui.new-default; }
@@ -760,7 +773,9 @@ export component Wizard inherits Window {
                     viewport-height: summary.preferred-height;
                     summary := Text { x: 0; y: 0; width: 390px; text: root.management-summary; wrap: char-wrap; font-size: 13px; color: root.problem ? Theme.danger : #325460; }
                 }
-                CopyButton { x: 426px; y: 20px; width: 98px; height: 34px; caption: Ui.copy-info;
+                if root.page == 8 && root.next-cleanup != "": Button { x: 420px; y: 20px; width: 105px; height: 34px; text: Ui.go-cleanup;
+                    enabled: !root.locked && root.may-write && !root.pending-remove; clicked => {root.review-stale(root.next-cleanup);} }
+                if root.page != 8 || root.next-cleanup == "": CopyButton { x: 426px; y: 20px; width: 98px; height: 34px; caption: Ui.copy-info;
                     value: root.management-summary; }
             }
             Button { x: 0; y: 489px; width: 150px; height: 40px; enabled: !root.busy && (root.page != 4 || root.source != "");
@@ -772,9 +787,9 @@ export component Wizard inherits Window {
             if root.page == 8 && root.pending-remove: Button { x: 164px; y: 489px; width: 180px; height: 40px; enabled: !root.locked && root.checked-count == 1; text: Ui.abandon-setup; clicked => {root.ask("abandon",root.guest-name);} }
             if root.page == 8: Button { x: 358px; y: 489px; width: 174px; height: 40px; enabled: root.snapshot != "" && root.may-write; destructive: true; text: Ui.purge; clicked => {root.manage("purge");} }
             if root.page != 8: Button { x: 358px; y: 489px; width: 174px; height: 40px; primary: root.page != 5; destructive: root.page == 5;
-                enabled: !root.busy && root.may-write && (root.page != 3 || root.checked-count > 0) && (root.page != 4 || (root.source != "" && root.restore-name != "")) && (root.page != 5 || (root.confirmation == root.selected && (!root.external || root.external-ack) && (!root.change-default || root.replacement != "")));
-                text: root.page == 3 ? Ui.backup-selected : root.page == 4 ? Ui.restore-new : root.skip-backup ? Ui.delete-now : Ui.backup-delete;
-                clicked => {root.manage(root.page == 3 ? "backup" : root.page == 4 ? "restore" : "uninstall");} }
+                enabled: !root.busy && root.may-write && (root.page != 3 || root.checked-count > 0) && (root.page != 4 || (root.source != "" && root.restore-name != "")) && (root.page != 5 || (root.confirmation == root.selected && (!root.external || root.external-ack) && (!root.change-default || root.replacement != "") && (!root.cleanup-review || root.skip-backup)));
+                text: root.page == 3 ? Ui.backup-selected : root.page == 4 ? Ui.restore-new : root.cleanup-review ? Ui.cleanup-now : root.skip-backup ? Ui.delete-now : Ui.backup-delete;
+                clicked => {root.manage(root.page == 3 ? "backup" : root.page == 4 ? "restore" : root.cleanup-review ? "cleanup-stale" : "uninstall");} }
         }
         if root.busy: Rectangle {
             x: root.work-x + 74px; y: root.work-y + 23px; width: 532px; height: 558px;

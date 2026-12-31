@@ -294,6 +294,7 @@ const CODES: &[&str] = &[
     "resume.conflict",
     "resume.missing",
     "uninstall.receipt",
+    "uninstall.stale",
     "uninstall.verify",
     "uninstall.external",
     "uninstall.confirm",
@@ -681,6 +682,7 @@ fn hint(code: &str) -> &'static str {
         }
         "backup.directory" | "backup.io" | "windows.disk" => "核对本地路径、权限和剩余空间。",
         "instance.default" => "指定其他可用默认实例。",
+        "uninstall.stale" => "请先逐个清理失效注册，再重新确认彻底卸载 WSL",
         "uninstall.external" | "uninstall.confirm" => {
             "核实发行版归属、完整名称及备份目标，外部实例须单独确认。"
         }

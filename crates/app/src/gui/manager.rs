@@ -3,6 +3,8 @@ use serde_json::Value;
 use slint::{Model, ModelRc};
 use wslctl_windows::management::{self, Instance, Kind, Request};
 
+mod cleanup;
+
 fn report(ui: &Wizard, text: &str, err: bool) {
     ui.set_report(text.into());
     ui.set_problem(err)
@@ -45,6 +47,7 @@ fn selection(ui: &Wizard) {
 fn render_list(ui: &Wizard, v: &Value) -> Result<()> {
     let all: Vec<Instance> = serde_json::from_value(v["instances"].clone())
         .map_err(|_| super::super::bad("无法读取实例列表"))?;
+    let issues: cleanup::Issues = serde_json::from_value(v["issues"].clone()).unwrap_or_default();
     let rows = all
         .iter()
         .map(|i| {
@@ -54,9 +57,16 @@ fn render_list(ui: &Wizard, v: &Value) -> Result<()> {
                 Kind::Linked => "已关联 · 原盘保护",
                 Kind::External => "外部",
                 Kind::Protected => "系统保护",
-                Kind::Unknown => "身份异常",
+                Kind::Unknown => issues
+                    .get(&i.id)
+                    .map_or("身份异常", |issue| issue.reason.label()),
             };
             InstanceRow {
+                cleanup_id: if ui.get_page() == 8 && cleanup::origin(i, &issues).is_some() {
+                    i.id.as_str().into()
+                } else {
+                    "".into()
+                },
                 name: i.name.as_str().into(),
                 location: i.location.as_str().into(),
                 running: i.running,
@@ -73,13 +83,16 @@ fn render_list(ui: &Wizard, v: &Value) -> Result<()> {
                 } else {
                     i.backup() && !(ui.get_page() == 8 && i.kind == Kind::Linked)
                 },
-                description: format!(
-                    "{}{} · WSL {} · {kind}",
-                    if i.default { "默认 · " } else { "" },
-                    if i.running { "运行中" } else { "已停止" },
-                    i.version
-                )
-                .into(),
+                description: {
+                    let default = if i.default { "默认 · " } else { "" };
+                    if i.kind == Kind::Unknown {
+                        format!("{default}{kind}")
+                    } else {
+                        let status = if i.running { "运行中" } else { "已停止" };
+                        format!("{default}{status} · WSL {} · {kind}", i.version)
+                    }
+                    .into()
+                },
             }
         })
         .collect::<Vec<_>>();
@@ -96,16 +109,72 @@ fn render_list(ui: &Wizard, v: &Value) -> Result<()> {
     }
     ui.set_startup_unavailable(v["autostartError"].is_string());
     ui.set_snapshot(v["instances"].to_string().into());
+    ui.set_instance_issues(v["issues"].to_string().into());
     ui.set_rows(ModelRc::from(rows.as_slice()));
     selection(ui);
     Ok(())
 }
+fn clear_review(ui: &Wizard) {
+    ui.set_confirmation("".into());
+    ui.set_external_ack(false);
+    ui.set_skip_backup(false);
+    ui.set_replacement("".into());
+    ui.set_selected("".into());
+    ui.set_purge(false);
+    ui.set_cleanup_id("".into());
+    ui.set_cleanup_path("".into());
+    ui.set_next_cleanup("".into());
+}
+
+fn clear_list(ui: &Wizard) {
+    ui.set_rows(ModelRc::default());
+    ui.set_snapshot("".into());
+    ui.set_instance_issues("".into());
+    ui.set_next_cleanup("".into());
+    selection(ui);
+}
+
+fn default_choices(ui: &Wizard, all: &[Instance], selected: &[&Instance], replacing: bool) {
+    let choices = std::iter::once(slint::SharedString::from(
+        super::language(ui.get_chinese()).render("请选择保留的发行版"),
+    ))
+    .chain(
+        all.iter()
+            .filter(|i| i.backup() && !selected.contains(i))
+            .map(|i| i.name.as_str().into()),
+    )
+    .collect::<Vec<_>>();
+    ui.set_change_default(replacing && choices.len() > 1);
+    ui.set_choices(ModelRc::from(choices.as_slice()));
+}
+
+// Even a failed unregister may have changed the default or removed the registration.
+fn finish_cleanup(ui: &Wizard, result: Result<Value>, refresh: Result<Value>) {
+    clear_review(ui);
+    clear_list(ui);
+    ui.set_page(8);
+    let unavailable = refresh.and_then(|v| render_list(ui, &v)).is_err();
+    summary(ui, unavailable || result.is_err(), |lang| {
+        let mut text = match &result {
+            Ok(data) => format!(
+                "{}   {}",
+                data["removed"].as_str().unwrap_or_default(),
+                lang.render("失效注册已清理，未创建备份。")
+            ),
+            Err(e) => format!("{}  [{}]", lang.render(e.message), e.reason),
+        };
+        if unavailable {
+            text.push('\n');
+            text.push_str(&lang.render("无法核实最新列表，请刷新后再操作。"));
+        }
+        text
+    });
+}
+
 fn show(ui: &Wizard, v: Value, refresh: Option<Result<Value>>) {
     if let Some(r) = refresh {
         ui.set_page(3);
-        ui.set_rows(ModelRc::default());
-        ui.set_snapshot("".into());
-        selection(ui);
+        clear_list(ui);
         if let Ok(data) = r {
             let _ = render_list(ui, &data);
         }
@@ -237,6 +306,7 @@ pub(super) fn begin(ui: &Wizard, op: &str) {
             "backup" => "备份 WSL 实例",
             "uninstall" if ui.get_purge() => "彻底卸载 WSL",
             "uninstall" => "卸载 WSL 实例",
+            "cleanup-stale" => "清理失效注册",
             "restore" => "恢复 WSL 实例",
             "verify" => "校验备份",
             "diagnostics" => "导出完整诊断包",
@@ -314,11 +384,20 @@ fn action(ui: &Wizard, op: &str, draft: &software::Draft) -> Result<()> {
         ui.set_guest_id("".into());
     }
     use wizard::ManagerPage;
-    if matches!(op, "purge" | "remove" | "batch-remove") && ui.get_page() != 8
-        || op == "uninstall" && ui.get_page() != 5
+    if matches!(op, "purge" | "remove" | "batch-remove" | "review-stale") && ui.get_page() != 8
+        || matches!(op, "uninstall" | "cleanup-stale") && ui.get_page() != 5
+        || op == "uninstall" && !ui.get_cleanup_id().is_empty()
         || op == "purge" && ui.get_snapshot().is_empty()
     {
         return Err(super::super::bad("请在卸载管理中重新核对实例列表。"));
+    }
+    if (ui.get_resuming()
+        || ui.get_recovery_blocked()
+        || !ui.get_saved_token().is_empty()
+        || ui.get_pending_remove())
+        && matches!(op, "review-stale" | "cleanup-stale")
+    {
+        return Err(super::super::bad("请先继续安装或放弃进度。"));
     }
     if (ui.get_resuming() || ui.get_recovery_blocked())
         && matches!(
@@ -337,6 +416,14 @@ fn action(ui: &Wizard, op: &str, draft: &software::Draft) -> Result<()> {
         return Err(super::super::bad("请先继续安装或放弃进度。"));
     }
     if op == "install" && ui.get_page() == 0 && !ui.get_configuring() {
+        return Ok(());
+    }
+    let snapshot = || {
+        serde_json::from_str::<Vec<Instance>>(&ui.get_snapshot())
+            .map_err(|_| super::super::bad("请刷新列表"))
+    };
+    // Explain blockers in the original session, before raising a UAC prompt.
+    if op == "purge" && cleanup::blocked(ui, &snapshot()?) {
         return Ok(());
     }
     if op == "elevate" || (op == "purge" && !ui.get_administrator()) {
@@ -391,12 +478,7 @@ fn action(ui: &Wizard, op: &str, draft: &software::Draft) -> Result<()> {
             | "recovery"
     ) {
         if ui.get_page() == 5 {
-            ui.set_confirmation("".into());
-            ui.set_external_ack(false);
-            ui.set_skip_backup(false);
-            ui.set_replacement("".into());
-            ui.set_selected("".into());
-            ui.set_purge(false);
+            clear_review(ui);
         }
         if ui.get_page() == 0 && op != "install" {
             ui.set_git_name("".into());
@@ -492,10 +574,6 @@ fn action(ui: &Wizard, op: &str, draft: &software::Draft) -> Result<()> {
         .filter(|r| r.checked)
         .map(|r| r.name.to_string())
         .collect();
-    let snapshot = || {
-        serde_json::from_str::<Vec<Instance>>(&ui.get_snapshot())
-            .map_err(|_| super::super::bad("请刷新列表"))
-    };
     let mut bound = None;
     let req = match op {
         "software" => {
@@ -594,9 +672,7 @@ fn action(ui: &Wizard, op: &str, draft: &software::Draft) -> Result<()> {
                 "apps" => 10,
                 _ => 8,
             });
-            ui.set_rows(ModelRc::default());
-            ui.set_snapshot("".into());
-            selection(ui);
+            clear_list(ui);
             Request::Instances
         }
         "archives" => {
@@ -642,6 +718,51 @@ fn action(ui: &Wizard, op: &str, draft: &software::Draft) -> Result<()> {
             selection(ui);
             return Ok(());
         }
+        "review-stale" => {
+            let all = snapshot()?;
+            let (item, kind) = cleanup::target(ui, &all)
+                .ok_or_else(|| super::super::bad("请在卸载管理中重新核对实例列表。"))?;
+            // The single stale registration is independent of any checked batch.
+            let rows = ui
+                .get_rows()
+                .iter()
+                .map(|mut row| {
+                    row.checked = false;
+                    row
+                })
+                .collect::<Vec<_>>();
+            ui.set_rows(ModelRc::from(rows.as_slice()));
+            selection(ui);
+            clear_review(ui);
+            ui.set_cleanup_id(item.id.as_str().into());
+            ui.set_cleanup_path(item.location.as_str().into());
+            ui.set_selected(item.name.as_str().into());
+            ui.set_external(kind == Kind::External);
+            default_choices(ui, &all, &[item], item.default);
+            ui.set_page(5);
+            summary(ui, false, |lang| {
+                let origin = match kind {
+                    Kind::Managed => "受管",
+                    Kind::Restored => "已恢复",
+                    _ => "外部",
+                };
+                format!(
+                    "{}   {}\n{}\n{}",
+                    item.name,
+                    lang.render(origin),
+                    item.location,
+                    item.id
+                )
+            });
+            return Ok(());
+        }
+        "cleanup-stale" => {
+            let all = snapshot()?;
+            let req =
+                cleanup::request(ui, &all).ok_or_else(|| super::super::bad("请确认卸载目标"))?;
+            bound = Some(all);
+            req
+        }
         "remove" | "batch-remove" | "purge" => {
             if op == "remove" && names.len() != 1 {
                 return Err(super::super::bad(
@@ -653,15 +774,7 @@ fn action(ui: &Wizard, op: &str, draft: &software::Draft) -> Result<()> {
             }
             let all = snapshot()?;
             let purge = op == "purge";
-            if purge
-                && all
-                    .iter()
-                    .any(|i| matches!(i.kind, Kind::Unknown | Kind::Linked))
-            {
-                return Err(super::super::bad(
-                    "存在关联原盘或身份异常实例，无法彻底卸载。",
-                ));
-            }
+            clear_review(ui);
             ui.set_purge(purge);
             let selected = all
                 .iter()
@@ -675,8 +788,6 @@ fn action(ui: &Wizard, op: &str, draft: &software::Draft) -> Result<()> {
                 ));
             }
             ui.set_external(purge || selected.iter().any(|i| i.kind == Kind::External));
-            ui.set_external_ack(false);
-            ui.set_skip_backup(false);
             ui.set_selected(
                 if !purge && names.len() == 1 {
                     names[0].clone()
@@ -685,23 +796,12 @@ fn action(ui: &Wizard, op: &str, draft: &software::Draft) -> Result<()> {
                 }
                 .into(),
             );
-            ui.set_change_default(
-                !purge
-                    && selected.iter().any(|i| i.default)
-                    && all.iter().any(|i| i.backup() && !names.contains(&i.name)),
+            default_choices(
+                ui,
+                &all,
+                &selected,
+                !purge && selected.iter().any(|i| i.default),
             );
-            ui.set_confirmation("".into());
-            let choices = std::iter::once(slint::SharedString::from(
-                super::language(ui.get_chinese()).render("请选择保留的发行版"),
-            ))
-            .chain(
-                all.iter()
-                    .filter(|i| i.backup() && !names.contains(&i.name))
-                    .map(|i| i.name.as_str().into()),
-            )
-            .collect::<Vec<_>>();
-            ui.set_choices(ModelRc::from(choices.as_slice()));
-            ui.set_replacement("".into());
             ui.set_page(5);
             summary(ui, false, |lang| {
                 let protected = lang.render("（应用内部）");
@@ -756,11 +856,21 @@ fn action(ui: &Wizard, op: &str, draft: &software::Draft) -> Result<()> {
             | Request::Backup { .. }
     );
     let review = op == "refresh-review" && ui.get_administrator();
+    let cleanup = matches!(req, Request::CleanupStale { .. });
     begin(ui, op);
     report(ui, "正在核对本机状态…", false);
     let weak = ui.as_weak();
     thread::spawn(move || {
         let result = management::execute(req, false, bound);
+        if cleanup {
+            let fresh = management::execute(Request::Instances, false, None);
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                ui.invoke_poll();
+                finish_cleanup(&ui, result, fresh);
+                end(&ui);
+            });
+            return;
+        }
         let refresh =
             (write && result.is_ok()).then(|| management::execute(Request::Instances, false, None));
         let _ = weak.upgrade_in_event_loop(move |ui| {

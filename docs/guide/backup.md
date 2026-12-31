@@ -36,4 +36,27 @@ Use a fresh name and a new directory. After review, replace `--dry-run` with `--
 
 `--new-default` is needed when removing the default while another regular instance remains. Check `--confirm-name` for every target and `--allow-external` for external instances. A backup directory or explicit `--no-backup` is required. Ordinary `--all` skips protected linked disks. Entries with uncertain identity require investigation.
 
-A platform purge includes application distributions such as Docker Desktop for the current account. It removes the runtime and disables Windows features for **all users**. It requires administrator permission, individual name confirmations and `--confirm-platform`. A linked disk blocks purge. Failure can leave some operations complete. Refresh the instance list and review the report.
+## Clean up a stale registration
+
+WSL can retain a registration after someone deletes its installation folder. **Unregistering permanently deletes associated data. A missing folder cannot be backed up.** Stop if the folder may have moved, the drive letter changed or you need to recover data. Check that the original disk is online and readable, then verify the account, instance name and original path.
+
+In **Uninstall**, choose **Review cleanup…** on that row. Type the exact name and acknowledge removal without a backup. Cleanup requires a stopped instance, a confirmed missing folder and verified ownership. Offline drives, access errors, registration conflicts, application instances and linked disks block cleanup. If only the virtual disk file is missing, investigate first. Keep the directory and registry entries intact.
+
+In the CLI, inspect the list and preview one target.
+
+~~~powershell
+.\wslctl-cli.exe instances --json
+.\wslctl-cli.exe cleanup-stale --distro Debian-work --dry-run --json
+~~~
+
+Check `management.target` in the preview. Only after accepting the data loss, replace the example GUID below with the full `management.target.id`, keeping the braces and quotes. Add `--allow-external` for an external instance. If `requiresNewDefault` is `true`, supply `--new-default` with a regular instance to keep. When multiple registrations are stale, clear the default last.
+
+~~~powershell
+.\wslctl-cli.exe cleanup-stale --distro Debian-work --registration-id '{GUID}' --confirm-name Debian-work --no-backup
+~~~
+
+After verifying removal, wslctl clears its own sign-in entry and archives the matching managed or restored receipt. If interrupted or unsuccessful, refresh the list and verify the default and outcome before attempting further operations. To remove WSL, start and confirm a separate purge after cleanup.
+
+## Remove WSL
+
+A platform purge includes application distributions such as Docker Desktop for the current account. It removes the runtime and disables Windows features for **all users**. It requires administrator permission, individual name confirmations and `--confirm-platform`. Linked disks and unidentified instances block purge. Failure can leave some operations complete. Refresh the instance list and review the report.

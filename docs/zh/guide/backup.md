@@ -36,4 +36,27 @@
 
 移除默认实例且仍有普通实例时，需指定 `--new-default`。逐个目标用 `--confirm-name` 确认名称，外部实例还需 `--allow-external`。必须指定备份目录或明确选择 `--no-backup`。普通 `--all` 会跳过受保护的关联原盘。身份不明时先排查。
 
-彻底卸载包括当前账号下 Docker Desktop 等应用的内部发行版，会移除运行时并为**所有用户**禁用相关 Windows 功能。此操作需管理员权限、逐项确认名称和 `--confirm-platform`。有关联原盘时禁止彻底卸载。操作中断时部分步骤可能已经完成，请刷新实例列表并核对报告。
+## 清理失效注册
+
+手动删除安装目录后，WSL 可能仍保留实例注册。**注销会永久删除关联数据，目录丢失时无法备份。** 如果目录可能被移动、盘符有变化或还需恢复数据，请先停止操作。确认原磁盘在线可读，核对账号、实例名和原路径。
+
+在**卸载管理**中找到目标，选择**清理失效注册…**，输入完整实例名并确认无需备份。只有实例已停止、安装目录确实缺失且归属核验通过时才可清理。磁盘离线、权限不足、注册冲突、应用内部实例及关联原盘均受保护。若只是目录内的虚拟磁盘文件丢失，请先排查，勿手动删除目录或注册表项。
+
+使用命令行时，先查看列表并预览单个目标。
+
+~~~powershell
+.\wslctl-cli.exe instances --json
+.\wslctl-cli.exe cleanup-stale --distro Debian-work --dry-run --json
+~~~
+
+核对预览中的 `management.target`。仅在已确认放弃数据后，将下方示例中的 GUID 替换为 `management.target.id` 的完整值，保留花括号和引号。外部实例另需 `--allow-external`。若 `requiresNewDefault` 为 `true`，用 `--new-default` 指定要保留的普通实例。多个实例均失效时先清理非默认项。
+
+~~~powershell
+.\wslctl-cli.exe cleanup-stale --distro Debian-work --registration-id '{GUID}' --confirm-name Debian-work --no-backup
+~~~
+
+确认注销后，wslctl 会清理自身创建的登录启动项，并归档匹配的受管或恢复回执。失败或中断时刷新列表、核对默认项和结果，再决定如何处理。不要直接重试。需要彻底卸载时，清理完成后重新发起并确认。
+
+## 彻底卸载 WSL
+
+彻底卸载包括当前账号下 Docker Desktop 等应用的内部发行版，会移除运行时并为**所有用户**禁用相关 Windows 功能。此操作需管理员权限、逐项确认名称和 `--confirm-platform`。存在关联原盘或身份异常实例时禁止彻底卸载。操作中断时部分步骤可能已经完成，请刷新实例列表并核对报告。

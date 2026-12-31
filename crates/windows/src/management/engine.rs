@@ -30,6 +30,65 @@ fn default_err() -> Failure {
     )
 }
 pub(crate) use wslctl_engine::protected_instance as protected;
+#[derive(Default)]
+pub(crate) struct Inventory {
+    pub items: Vec<Instance>,
+    pub issues: std::collections::BTreeMap<String, InstanceIssue>,
+}
+
+impl Inventory {
+    // WSL automatically picks another default on unregister. Never let that
+    // silently promote an unidentified registration.
+    fn check_cleanup_order(&mut self) {
+        if !self.items.iter().any(Instance::backup)
+            && self
+                .items
+                .iter()
+                .any(|i| !i.default && i.kind == Kind::Unknown)
+            && let Some(default) = self.items.iter().find(|i| i.default)
+            && let Some(issue) = self.issues.get_mut(&default.id)
+            && issue.can_cleanup
+        {
+            issue.reason = IssueReason::DefaultBlocked;
+            issue.can_cleanup = false;
+        }
+    }
+
+    // Use only a live inspection. Never grant normal instance permissions to this row.
+    fn stale_origin(&self, item: &Instance) -> Result<Kind> {
+        if let Some(issue) = self.issues.get(&item.id)
+            && !issue.can_cleanup
+        {
+            return Err(if issue.reason == IssueReason::DefaultBlocked {
+                Failure::new(
+                    "uninstall",
+                    "instance.default",
+                    "请先处理其他异常实例，再清理失效的默认实例",
+                )
+            } else {
+                Failure::new("instances", "instance.protected", issue.reason.label())
+            });
+        }
+        let Some(InstanceIssue {
+            reason: IssueReason::MissingDirectory,
+            origin: Some(origin @ (Kind::Managed | Kind::Restored | Kind::External)),
+            can_cleanup: true,
+        }) = self.issues.get(&item.id).copied()
+        else {
+            return Err(denied());
+        };
+        if item.kind != Kind::Unknown
+            || item.running
+            || inspection::protected_item(item)
+            || !crate::deployment::debian::registration_id(&item.id)
+            || !crate::deployment::validate_location(&item.location)
+        {
+            return Err(denied());
+        }
+        Ok(origin)
+    }
+}
+
 fn identity<'a>(all: &'a [Instance], name: &str) -> Result<&'a Instance> {
     let mut iter = all
         .iter()
@@ -110,7 +169,10 @@ impl PlatformStep {
 pub(crate) trait Backend {
     fn platform_plan(&self) -> Result<Vec<PlatformStep>>;
     fn remove_component(&self, step: PlatformStep) -> Result<bool>;
-    fn snapshot(&self) -> Result<Vec<Instance>>;
+    fn inventory(&self) -> Result<Inventory>;
+    fn snapshot(&self) -> Result<Vec<Instance>> {
+        Ok(self.inventory()?.items)
+    }
     fn directory(&self, dir: &Path, all: &[Instance], space: u64) -> Result<()>;
     fn estimate(&self, item: &Instance) -> Result<u64>;
     fn command(&self, args: &[&str]) -> Result<()>;
@@ -191,18 +253,43 @@ fn stop(host: &impl Backend, item: &Instance) -> Result<()> {
         "未确认实例已停止，请关闭使用它的应用后刷新列表。",
     ))
 }
+enum Removal<'a> {
+    Ordinary(Option<&'a Saved>),
+    Stale(Kind),
+}
+
+impl Removal<'_> {
+    fn check(&self, live: &Inventory, expected: &[Instance], id: &str) -> Result<()> {
+        intact(expected, &live.items)?;
+        let item = expected.iter().find(|i| i.id == id).ok_or_else(denied)?;
+        match self {
+            Self::Ordinary(_) => ensure_current(item, &live.items, true),
+            Self::Stale(origin) => {
+                let current = live.items.iter().find(|i| i.id == id).ok_or_else(denied)?;
+                if live.stale_origin(current)? != *origin {
+                    return Err(denied());
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
 fn remove_one(
     host: &impl Backend,
     before: &[Instance],
     item: &Instance,
     new: Option<&Instance>,
-    saved: Option<&Saved>,
+    removal: Removal<'_>,
 ) -> Result<()> {
-    let current = host.snapshot()?;
-    intact(before, &current)?;
-    ensure_current(item, &current, true)?;
+    let current = host.inventory()?;
+    removal.check(&current, before, &item.id)?;
+    let saved = match removal {
+        Removal::Ordinary(saved) => saved,
+        Removal::Stale(_) => None,
+    };
     if let Some(b) = saved {
-        host.directory(&b.dir, &current, 0)?;
+        host.directory(&b.dir, &current.items, 0)?;
         if archive::read(&b.dir)? != b.expected {
             return Err(archive::BAD);
         }
@@ -215,9 +302,9 @@ fn remove_one(
             i.default = i.id == other.id
         }
     }
-    let last = host.snapshot()?;
-    intact(&expected, &last)?;
-    ensure_current(identity(&expected, &item.name)?, &last, true)?;
+    let live = host.inventory()?;
+    removal.check(&live, &expected, &item.id)?;
+    let last = live.items;
     stage(if saved.is_some() {
         "注销已备份的实例"
     } else {
@@ -243,6 +330,17 @@ fn remove_one(
         return Err(uncertain);
     }
     others(&last, &after, &item.id).map_err(|_| uncertain)?;
+    // A missing directory stayed Unknown throughout. Use the verified owner only
+    // now, so retirement can re-read the correct receipt after unregistration.
+    let mut original;
+    let item = if let Removal::Stale(origin) = removal {
+        validate_snapshot(&after).map_err(|_| uncertain)?;
+        original = item.clone();
+        original.kind = origin;
+        &original
+    } else {
+        item
+    };
     let startup = host.clear_startup(item);
     if matches!(item.kind, Kind::Managed | Kind::Restored) {
         host.retired(item, saved.map(|b| b.dir.as_path()))?;
@@ -353,7 +451,7 @@ fn uninstall(
                 &current,
                 i,
                 if i.default { new } else { None },
-                b.as_ref(),
+                Removal::Ordinary(b.as_ref()),
             ) {
                 Ok(()) => {
                     current.retain(|x| x.id != i.id);
@@ -381,12 +479,13 @@ fn uninstall(
 }
 fn purge(
     host: &impl Backend,
-    all: &[Instance],
+    inventory: &Inventory,
     root: Option<&Path>,
     confirm: &[String],
     ack: bool,
     dry: bool,
 ) -> Result<Value> {
+    let all = inventory.items.as_slice();
     if !dry
         && (!ack || confirm.len() != all.len() || all.iter().any(|i| !confirm.contains(&i.name)))
     {
@@ -394,6 +493,13 @@ fn purge(
             "uninstall",
             "uninstall.confirm",
             "彻底卸载需要确认系统级影响并逐一核对全部实例，包括应用内部实例",
+        ));
+    }
+    if inventory.issues.values().any(|issue| issue.can_cleanup) {
+        return Err(Failure::new(
+            "uninstall",
+            "uninstall.stale",
+            "请先逐个清理失效注册，再重新确认彻底卸载 WSL",
         ));
     }
     if all
@@ -493,12 +599,14 @@ pub(crate) fn perform(
         }
         _ => (),
     }
-    let all = host.snapshot()?;
+    let mut inventory = host.inventory()?;
+    inventory.check_cleanup_order();
+    let all = inventory.items.as_slice();
     if !matches!(req, Request::Instances) {
-        validate_snapshot(&all)?;
+        validate_snapshot(all)?;
     }
     if let Some(old) = bound {
-        others(&old, &all, "")?;
+        others(&old, all, "")?;
         if old.len() != all.len()
             || old.iter().find(|x| x.default).map(|i| &i.id)
                 != all.iter().find(|x| x.default).map(|i| &i.id)
@@ -508,13 +616,60 @@ pub(crate) fn perform(
     }
     match req {
         Request::Stop { name } => {
-            let item = find(&all, &name)?;
+            let item = find(all, &name)?;
             if !dry {
                 stop(host, item)?;
             }
             Ok(json!({"name":name,"wasRunning":item.running,"stopped":!dry || !item.running}))
         }
-        Request::Instances => Ok(json!({"instances":all})),
+        Request::Instances => Ok(json!({"instances":all,"issues":inventory.issues})),
+        Request::CleanupStale {
+            name,
+            registration,
+            confirm,
+            no_backup,
+            allow_external,
+            replacement,
+            expected_origin,
+        } => {
+            let item = all.iter().find(|i| i.name == name).ok_or_else(denied)?;
+            let origin = inventory.stale_origin(item)?;
+            if expected_origin.is_some_and(|kind| kind != origin)
+                || registration.as_ref().is_some_and(|id| id != &item.id)
+            {
+                return Err(denied());
+            }
+            let requires_new = item.default && all.iter().any(Instance::backup);
+            let new = match replacement.as_deref() {
+                Some(n) if requires_new => Some(find(all, n).map_err(|_| default_err())?),
+                None if dry || !requires_new => None,
+                _ => return Err(default_err()),
+            };
+            if dry {
+                return Ok(json!({"target":item, "origin":origin, "skipBackup":true,
+                    "requiresExternalConsent":origin==Kind::External, "requiresNewDefault":requires_new,
+                    "newDefault":new, "staleRegistration":true}));
+            }
+            if registration.is_none() || confirm.as_ref() != Some(&item.name) || !no_backup {
+                return Err(Failure::new(
+                    "uninstall",
+                    "uninstall.confirm",
+                    "清理失效注册需要核对注册 ID、完整实例名并确认不备份",
+                ));
+            }
+            if origin == Kind::External && !allow_external {
+                return Err(Failure::new(
+                    "uninstall",
+                    "uninstall.external",
+                    "请核对外部发行版归属，命令行需额外指定 --allow-external",
+                ));
+            }
+            targets(&[item]);
+            work(0, 1, Some(0), "注销实例");
+            remove_one(host, all, item, new, Removal::Stale(origin))?;
+            item_status(0, "已注销");
+            Ok(json!({"removed":name,"staleRegistration":true,"backup":null}))
+        }
         Request::Backup { names, root } => {
             let dir = Path::new(&root);
             let mut items = vec![];
@@ -523,14 +678,14 @@ pub(crate) fn perform(
                 return Err(denied());
             }
             for name in &names {
-                let i = find(&all, name)?;
+                let i = find(all, name)?;
                 if items.contains(&i) {
                     return Err(denied());
                 }
                 space = space.saturating_add(host.estimate(i)?);
                 items.push(i)
             }
-            host.directory(dir, &all, space)?;
+            host.directory(dir, all, space)?;
             if dry {
                 return Ok(json!({"backup":names,"root":root,"estimatedBytes":space}));
             }
@@ -571,7 +726,7 @@ pub(crate) fn perform(
             platform_ack,
         } => purge(
             host,
-            &all,
+            &inventory,
             root.as_deref().map(Path::new),
             &confirm,
             platform_ack,
@@ -600,7 +755,7 @@ pub(crate) fn perform(
             }
             let mut items = vec![];
             for name in &names {
-                let i = find(&all, name)?;
+                let i = find(all, name)?;
                 if items.contains(&i) {
                     return Err(denied());
                 }
@@ -630,7 +785,7 @@ pub(crate) fn perform(
             }
             uninstall(
                 host,
-                &all,
+                all,
                 items,
                 root.as_deref().map(Path::new),
                 replacement.as_deref(),
@@ -645,8 +800,8 @@ pub(crate) fn perform(
         } => {
             let src = Path::new(&source);
             let dst = Path::new(&location);
-            host.directory(dst, &all, 0)?;
-            host.directory(src, &all, 0)?;
+            host.directory(dst, all, 0)?;
+            host.directory(src, all, 0)?;
             if dst.starts_with(src)
                 || wslctl_engine::validate_new_instance(&name).is_err()
                 || all.iter().any(|i| i.name.eq_ignore_ascii_case(&name))
@@ -665,12 +820,12 @@ pub(crate) fn perform(
                 work(0, 3, Some(0), "校验备份");
             }
             let (m, _guard) = archive::verify(src)?;
-            host.directory(dst, &all, m.bytes)?;
+            host.directory(dst, all, m.bytes)?;
             if dry {
                 return Ok(json!({"restore":name,"location":dst,"metadata":m}));
             }
             let now = host.snapshot()?;
-            others(&all, &now, "")?;
+            others(all, &now, "")?;
             if now.len() != all.len() {
                 return Err(denied());
             }
@@ -696,7 +851,7 @@ pub(crate) fn perform(
             ])?;
             work(2, 3, Some(0), "核对实例注册信息");
             let after = host.snapshot()?;
-            others(&all, &after, "")?;
+            others(all, &after, "")?;
             validate_snapshot(&after)?;
             if after.len() != all.len() + 1
                 || all

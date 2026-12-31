@@ -1,5 +1,7 @@
 use super::{engine::*, *};
-use std::{cell::RefCell, fs, path::Path};
+use std::{cell::RefCell, collections::BTreeMap, fs, path::Path};
+
+mod stale;
 
 fn item(name: &str, kind: Kind) -> Instance {
     Instance {
@@ -14,6 +16,9 @@ fn item(name: &str, kind: Kind) -> Instance {
 }
 struct Fake {
     items: RefCell<Vec<Instance>>,
+    issues: RefCell<BTreeMap<String, InstanceIssue>>,
+    startup_cleared: RefCell<Vec<String>>,
+    archived: RefCell<Vec<(String, Kind)>>,
     calls: RefCell<Vec<String>>,
     root: tempfile::TempDir,
     fault: &'static str,
@@ -28,6 +33,9 @@ impl Fake {
                 item("docker-desktop", Kind::Protected),
             ]),
             calls: RefCell::new(vec![]),
+            issues: RefCell::default(),
+            startup_cleared: RefCell::default(),
+            archived: RefCell::default(),
             fault,
         }
     }
@@ -79,8 +87,11 @@ impl Backend for Fake {
         }
         Ok(step == PlatformStep::VirtualMachinePlatform)
     }
-    fn snapshot(&self) -> Result<Vec<Instance>> {
-        Ok(self.items.borrow().clone())
+    fn inventory(&self) -> Result<Inventory> {
+        let items = self.items.borrow().clone();
+        let mut issues = self.issues.borrow().clone();
+        issues.retain(|id, _| items.iter().any(|item| item.id == *id));
+        Ok(Inventory { items, issues })
     }
     fn directory(&self, dir: &Path, _: &[Instance], _: u64) -> Result<()> {
         if self.fault == "full" || !dir.starts_with(self.root.path()) {
@@ -139,12 +150,25 @@ impl Backend for Fake {
                 if self.fault == "late" {
                     items[0].id = "new".into()
                 }
+                if self.fault == "directory-restored" {
+                    self.issues.borrow_mut().clear();
+                }
+                if self.fault == "owner-changed" {
+                    for issue in self.issues.borrow_mut().values_mut() {
+                        issue.origin = Some(Kind::External);
+                    }
+                }
             }
             ["--unregister", name] => {
                 if self.fault == "unregister" && *name == "B" {
                     return Err(denied());
                 }
-                items.retain(|i| i.name != *name)
+                if self.fault != "registration-remains" {
+                    items.retain(|i| i.name != *name);
+                }
+                if self.fault == "other-replaced" {
+                    items[0].id = "replacement".into();
+                }
             }
             ["--import", name, location, source, "--version", "2"] => {
                 assert!(Path::new(source).is_file());
@@ -167,11 +191,19 @@ impl Backend for Fake {
             .kind = Kind::Restored;
         Ok(())
     }
+    fn clear_startup(&self, i: &Instance) -> Result<()> {
+        self.startup_cleared.borrow_mut().push(i.name.clone());
+        Ok(())
+    }
     fn retired(&self, i: &Instance, p: Option<&Path>) -> Result<()> {
         assert_ne!(i.kind, Kind::External);
         if let Some(p) = p {
             archive::verify(p)?;
         }
+        if self.fault == "archive" {
+            return Err(denied());
+        }
+        self.archived.borrow_mut().push((i.name.clone(), i.kind));
         Ok(())
     }
 }

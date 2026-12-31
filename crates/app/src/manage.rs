@@ -49,6 +49,23 @@ pub(super) enum Command {
         #[command(flatten)]
         options: Options,
     },
+    #[command(about = wslctl_windows::i18n::text("清理一个安装目录已丢失的 WSL 注册。先用 --dry-run 核对目标"))]
+    CleanupStale {
+        #[arg(long)]
+        distro: String,
+        #[arg(long, help = wslctl_windows::i18n::text("执行时提供预览中的完整注册 GUID，保留花括号"))]
+        registration_id: Option<String>,
+        #[arg(long, help = wslctl_windows::i18n::text("执行时重复输入完整实例名称"))]
+        confirm_name: Option<String>,
+        #[arg(long, help = wslctl_windows::i18n::text("永久删除且不生成备份"))]
+        no_backup: bool,
+        #[arg(long, help = wslctl_windows::i18n::text("确认允许永久注销普通外部发行版"))]
+        allow_external: bool,
+        #[arg(long, help = wslctl_windows::i18n::text("清理默认实例时指定保留的普通实例作为新默认项"))]
+        new_default: Option<String>,
+        #[command(flatten)]
+        options: Options,
+    },
     #[command(about = wslctl_windows::i18n::text("卸载一个或多个发行版。默认需指定备份目录"))]
     Uninstall {
         #[arg(help = wslctl_windows::i18n::text("可重复指定"))]
@@ -84,6 +101,22 @@ pub(super) enum Command {
         options: Options,
     },
 }
+
+fn warn_removal(no_backup: bool, allow_external: bool) {
+    if no_backup {
+        eprintln!(
+            "{}",
+            wslctl_windows::i18n::text("警告：本次不生成备份，注销后数据将永久丢失。")
+        )
+    }
+    if allow_external {
+        eprintln!(
+            "{}",
+            wslctl_windows::i18n::text("已允许注销外部实例。请确认这些发行版不属于其他应用。")
+        )
+    }
+}
+
 pub(super) fn execute(cmd: Command, machine: bool) -> Result<Value> {
     use Command::*;
     let interactive = !machine && io::stdin().is_terminal() && io::stderr().is_terminal();
@@ -118,6 +151,45 @@ pub(super) fn execute(cmd: Command, machine: bool) -> Result<Value> {
             },
             Some(options),
         ),
+        CleanupStale {
+            distro,
+            registration_id,
+            confirm_name,
+            no_backup,
+            allow_external,
+            new_default,
+            options,
+        } => {
+            if !options.dry_run {
+                if !no_backup
+                    || registration_id
+                        .as_deref()
+                        .is_none_or(|id| id.trim().is_empty())
+                    || distro.trim().is_empty()
+                    || confirm_name.as_deref() != Some(&distro)
+                {
+                    return Err(bad(
+                        "请先用 --dry-run 预览，执行时提供 --registration-id、与实例名一致的 --confirm-name 和 --no-backup",
+                    ));
+                }
+                if !machine {
+                    warn_removal(no_backup, allow_external);
+                }
+            }
+            (
+                "cleanup-stale",
+                Request::CleanupStale {
+                    name: distro,
+                    registration: registration_id,
+                    confirm: confirm_name,
+                    no_backup,
+                    allow_external,
+                    replacement: new_default,
+                    expected_origin: None,
+                },
+                Some(options),
+            )
+        }
         Uninstall {
             distro,
             all,
@@ -134,19 +206,8 @@ pub(super) fn execute(cmd: Command, machine: bool) -> Result<Value> {
                 return Err(bad("--confirm-platform 只能配合 --purge 使用"));
             }
             if !options.dry_run {
-                if !machine && no_backup {
-                    eprintln!(
-                        "{}",
-                        wslctl_windows::i18n::text("警告：本次不生成备份，注销后数据将永久丢失。")
-                    )
-                }
-                if allow_external && !machine {
-                    eprintln!(
-                        "{}",
-                        wslctl_windows::i18n::text(
-                            "已允许注销外部实例。请确认这些发行版不属于其他应用。"
-                        )
-                    )
+                if !machine {
+                    warn_removal(no_backup, allow_external);
                 }
                 if confirm_name.is_empty() && interactive && !options.yes && !all && !purge {
                     for n in &distro {
@@ -218,6 +279,12 @@ pub(super) fn execute(cmd: Command, machine: bool) -> Result<Value> {
             Request::Purge { confirm, root, .. } => eprintln!("{}", wslctl_windows::i18n::cli().render(&format!(
                 "全部注销 {confirm:?}，包括应用内部实例。备份目录 {root:?}。卸载运行时并禁用 WSL 和虚拟机平台，影响所有用户。"
             ))),
+            Request::CleanupStale { name, replacement, .. } => {
+                eprintln!("{}", wslctl_windows::i18n::cli().render(&format!("不备份，永久注销 {name:?}。")));
+                if let Some(n) = replacement {
+                    eprintln!("{}", wslctl_windows::i18n::cli().render(&format!("新默认实例 {n}")))
+                }
+            }
             Request::Uninstall {
                 confirm,
                 root,

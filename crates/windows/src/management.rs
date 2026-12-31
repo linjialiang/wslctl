@@ -28,6 +28,15 @@ pub enum Request {
         confirm: Vec<String>,
         platform_ack: bool,
     },
+    CleanupStale {
+        name: String,
+        registration: Option<String>,
+        confirm: Option<String>,
+        no_backup: bool,
+        allow_external: bool,
+        replacement: Option<String>,
+        expected_origin: Option<Kind>,
+    },
     Uninstall {
         names: Vec<String>,
         all: bool,
@@ -56,6 +65,50 @@ pub enum Kind {
     Protected,
     Unknown,
 }
+
+// Keep live diagnostics out of Instance, which is also serialized in recovery receipts.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct InstanceIssue {
+    pub reason: IssueReason,
+    pub origin: Option<Kind>,
+    pub can_cleanup: bool,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum IssueReason {
+    MissingDirectory,
+    DiskUnavailable,
+    AccessDenied,
+    UnsafePath,
+    RegistrationConflict,
+    ReceiptMismatch,
+    LinkedDisk,
+    Protected,
+    Running,
+    Pending,
+    DefaultBlocked,
+    Unverified,
+}
+impl IssueReason {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::MissingDirectory => "安装目录已丢失",
+            Self::DiskUnavailable => "磁盘离线或不可访问",
+            Self::AccessDenied => "目录访问权限不足",
+            Self::UnsafePath => "路径不安全或存在链接",
+            Self::RegistrationConflict => "注册信息冲突",
+            Self::ReceiptMismatch => "安装或恢复回执异常",
+            Self::LinkedDisk => "关联原盘受保护",
+            Self::Protected => "应用内部实例受保护",
+            Self::Running => "目录丢失，实例仍在运行",
+            Self::Pending => "存在未完成的安装任务",
+            Self::DefaultBlocked => "请先处理其他异常实例",
+            Self::Unverified => "身份异常",
+        }
+    }
+}
 impl Instance {
     pub fn backup(&self) -> bool {
         matches!(
@@ -72,7 +125,9 @@ pub fn execute(req: Request, dry: bool, bound: Option<Vec<Instance>>) -> Result<
             Request::Backup { .. } => "backup",
             Request::Restore { .. } => "restore",
             Request::Verify { .. } => "verify-backup",
-            Request::Purge { .. } | Request::Uninstall { .. } => "uninstall",
+            Request::Purge { .. } | Request::Uninstall { .. } | Request::CleanupStale { .. } => {
+                "uninstall"
+            }
             _ => "",
         };
         crate::diagnostics::trace(
@@ -95,6 +150,8 @@ pub fn execute(req: Request, dry: bool, bound: Option<Vec<Instance>>) -> Result<
 mod archive;
 #[cfg(any(test, all(windows, target_arch = "x86_64")))]
 mod engine;
+#[cfg(any(test, all(windows, target_arch = "x86_64")))]
+pub(crate) mod inspection;
 #[cfg(all(windows, target_arch = "x86_64"))]
 pub(crate) use engine::*;
 #[cfg(any(test, all(windows, target_arch = "x86_64")))]

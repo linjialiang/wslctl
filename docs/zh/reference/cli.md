@@ -27,9 +27,12 @@
 | `recovery status`、`recovery inspect-guest`、`recovery reset` | 依次用于检查本地待办、启动并检查目标、隔离待办记录。参见[故障恢复](../guide/recovery.md) |
 | `instances`、`stop`、`autostart` | 列出实例、停止指定发行版或以 `--enable` / `--disable` 设置登录自启 |
 | `backup`、`backups`、`verify-backup`、`restore`、`uninstall` | [导出、扫描、核验、恢复或卸载](../guide/backup.md) |
+| `cleanup-stale` | 用 `--distro <名称> --dry-run` 预览单个目录已丢失的实例。[清理失效注册](../guide/backup.md#清理失效注册)需 `--registration-id`、`--confirm-name` 和 `--no-backup` |
 | `ssh-keys` | 为已核验实例和账号[检查或授权密钥](../guide/ssh.md) |
 | `network show`、`network set`、`network test` | [检查或设置代理与镜像](../guide/network.md) |
 | `diagnostics` | 生成[诊断报告](diagnostics.md)。`--snapshot` 只读取本地事件和待办信息 |
+
+`instances --json` 的 `management.issues` 按注册 ID 给出异常原因 `reason`、识别到的归属 `origin` 和清理资格 `canCleanup`。仅对允许清理的目标运行 `cleanup-stale` 预览。根据 `management.requiresExternalConsent` 和 `management.requiresNewDefault` 补充 `--allow-external` 和 `--new-default`。非交互执行还需 `--yes`。清理不支持 `--all` 或 `--purge`。
 
 ## Git、Docker 和 Gitea 选项
 

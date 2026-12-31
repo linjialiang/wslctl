@@ -11,6 +11,8 @@ slint::slint! { export { Wizard, OptionRow, InstanceRow, PlatformState } from "s
 
 #[path = "../src/gui/catalog.rs"]
 mod catalog;
+#[path = "../src/gui/manager/cleanup.rs"]
+mod cleanup;
 #[path = "../src/gui/distribution.rs"]
 mod distribution;
 #[path = "../src/gui/preferences.rs"]
@@ -1151,6 +1153,89 @@ fn software_settings_are_scoped_to_the_instance_and_allow_config_only_edits() {
     assert!(ui.get_gitea_host().is_empty());
     ui.invoke_pick("docker".into(), true);
     assert_eq!(plan().unwrap().sources.docker.as_deref(), Some("daocloud"));
+}
+
+#[test]
+fn stale_review_is_separate_from_bulk_removal_and_requires_fresh_consent() {
+    use wslctl_windows::management::{Instance, InstanceIssue, IssueReason, Kind, Request};
+    let win = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    slint::platform::set_platform(Box::new(Headless(win.clone()))).unwrap();
+    let ui = Wizard::new().unwrap();
+    win.set_size(slint::PhysicalSize::new(960, 680));
+    ui.show().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    ui.on_manage(move |op| tx.send(op.to_string()).unwrap());
+    ui.set_page(8);
+    let item = Instance {
+        name: "已完成".into(),
+        id: "stale".into(),
+        location: r"D:\已停止\旧实例".into(),
+        default: false,
+        version: 2,
+        running: false,
+        kind: Kind::Unknown,
+    };
+    let issue = InstanceIssue {
+        reason: IssueReason::MissingDirectory,
+        can_cleanup: true,
+        origin: Some(Kind::External),
+    };
+    let issues = cleanup::Issues::from([(item.id.clone(), issue)]);
+    ui.set_instance_issues(serde_json::to_string(&issues).unwrap().into());
+    ui.set_rows(slint::ModelRc::from(
+        [InstanceRow {
+            name: item.name.as_str().into(),
+            cleanup_id: item.id.as_str().into(),
+            ..Default::default()
+        }]
+        .as_slice(),
+    ));
+    let all = [item.clone()];
+    ui.set_recovery_blocked(true);
+    click(&ui, 760., 300.);
+    assert!(rx.try_recv().is_err());
+    ui.set_recovery_blocked(false);
+    click(&ui, 760., 300.);
+    assert_eq!(rx.try_recv().unwrap(), "review-stale");
+    assert_eq!(ui.get_cleanup_id(), "stale");
+    ui.set_cleanup_id("".into());
+    assert!(cleanup::blocked(&ui, &all));
+    assert!(ui.get_management_summary().contains(&item.location));
+    click(&ui, 797., 512.);
+    assert_eq!(rx.try_recv().unwrap(), "review-stale");
+    assert_eq!(cleanup::target(&ui, &all).unwrap().1, Kind::External);
+    ui.set_page(5);
+    ui.set_external(true);
+    ui.set_selected(item.name.as_str().into());
+    ui.set_cleanup_path(item.location.as_str().into());
+    ui.set_confirmation(item.name.as_str().into());
+    for (skip, consent, ready) in [
+        (false, true, false),
+        (true, false, false),
+        (true, true, true),
+    ] {
+        ui.set_skip_backup(skip);
+        ui.set_external_ack(consent);
+        click(&ui, 759., 587.);
+        assert_eq!(
+            rx.try_recv().ok().as_deref(),
+            ready.then_some("cleanup-stale")
+        );
+        assert_eq!(cleanup::request(&ui, &all).is_some(), ready);
+    }
+    assert!(
+        matches!(cleanup::request(&ui, &all), Some(Request::CleanupStale {
+        registration: Some(id), expected_origin: Some(Kind::External), ..
+    }) if id == item.id)
+    );
+    ui.set_change_default(true);
+    assert!(cleanup::request(&ui, &all).is_none());
+    ui.set_replacement("Debian".into());
+    assert!(cleanup::request(&ui, &all).is_some());
+    ui.set_confirmation("other".into());
+    assert!(cleanup::request(&ui, &all).is_none());
+    ui.set_instance_issues("{}".into());
+    assert!(cleanup::target(&ui, &all).is_none());
 }
 
 #[test]

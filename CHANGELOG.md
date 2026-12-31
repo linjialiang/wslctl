@@ -1,11 +1,21 @@
 # Changelog
 
-## 0.1.0-rc.4 — Unreleased
+## 0.1.0-rc.5 — Unreleased
+
+- Show why a registration blocks full WSL removal. Use Uninstall or the [`cleanup-stale` command](docs/guide/backup.md) to review and unregister a stopped instance whose installation folder was deleted.
+- Keep linked disks and inaccessible locations protected. After verifying removal, clear the instance's wslctl startup entry and archive any matching installation or restore record.
+
+## 0.1.0-rc.5 — 尚未发布
+
+- 卸载管理列出阻止彻底卸载 WSL 的实例及原因。安装目录已删除且实例已停止时，可在界面或通过 [`cleanup-stale` 命令](docs/zh/guide/backup.md)逐个核对并清理失效注册。
+- 继续保护关联原盘和无法访问的目录。核实注销成功后，清理该实例的 wslctl 自启动项并归档匹配的安装或恢复回执。
+
+## 0.1.0-rc.4 — English
 
 - Advance the RC when a commit changes a release workflow, build script or bundled CI dependency. Explain skipped releases when another commit uses the same RC.
 - Prefer domestic mirrors on Gitee and verify the bundled fnm archive offline to avoid GitHub download timeouts.
 
-## 0.1.0-rc.4 — 尚未发布
+## 0.1.0-rc.4 — 简体中文
 
 - 修改发布流水线、构建脚本或内置构建依赖时自动递增 RC。若新提交沿用旧 RC，发布日志会提示跳过原因和处理方法。
 - Gitee 优先使用国内镜像，离线校验仓库内的 fnm 归档，避免从 GitHub 下载超时。
