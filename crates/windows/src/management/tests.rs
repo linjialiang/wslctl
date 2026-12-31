@@ -1,6 +1,7 @@
 use super::{engine::*, *};
 use std::{cell::RefCell, collections::BTreeMap, fs, path::Path};
 
+mod set_default;
 mod stale;
 
 fn item(name: &str, kind: Kind) -> Instance {
@@ -89,6 +90,21 @@ impl Backend for Fake {
     }
     fn inventory(&self) -> Result<Inventory> {
         let items = self.items.borrow().clone();
+        if self.fault == "replace-before-default" {
+            self.items.borrow_mut()[1].id = "replacement".into();
+        }
+        if !self.calls.borrow().is_empty() {
+            match self.fault {
+                "default-read-failed" => return Err(denied()),
+                "default-read-cancelled" => {
+                    return Err(Failure {
+                        code: 130,
+                        ..denied()
+                    });
+                }
+                _ => (),
+            }
+        }
         let mut issues = self.issues.borrow().clone();
         issues.retain(|id, _| items.iter().any(|item| item.id == *id));
         Ok(Inventory { items, issues })
@@ -142,6 +158,17 @@ impl Backend for Fake {
                 }
             }
             ["--set-default", name] => {
+                match self.fault {
+                    "default-failed" => return Err(denied()),
+                    "default-cancelled" => {
+                        return Err(Failure {
+                            code: 130,
+                            ..denied()
+                        });
+                    }
+                    "default-target-replaced" => items[1].id = "replacement".into(),
+                    _ => (),
+                }
                 if self.fault != "default" {
                     for i in &mut *items {
                         i.default = i.name == *name
@@ -149,6 +176,9 @@ impl Backend for Fake {
                 }
                 if self.fault == "late" {
                     items[0].id = "new".into()
+                }
+                if self.fault == "sort-default-first" {
+                    items.sort_by_key(|i| !i.default);
                 }
                 if self.fault == "directory-restored" {
                     self.issues.borrow_mut().clear();

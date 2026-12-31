@@ -44,7 +44,7 @@ fn selection(ui: &Wizard) {
             }),
     );
 }
-fn render_list(ui: &Wizard, v: &Value) -> Result<()> {
+fn render_list(ui: &Wizard, v: &Value) -> Result<Vec<Instance>> {
     let all: Vec<Instance> = serde_json::from_value(v["instances"].clone())
         .map_err(|_| super::super::bad("无法读取实例列表"))?;
     let issues: cleanup::Issues = serde_json::from_value(v["issues"].clone()).unwrap_or_default();
@@ -70,6 +70,7 @@ fn render_list(ui: &Wizard, v: &Value) -> Result<()> {
                 name: i.name.as_str().into(),
                 location: i.location.as_str().into(),
                 running: i.running,
+                is_default: i.default,
                 keys: i.version == 2,
                 checked: ui.get_page() == 8
                     && i.id == ui.get_guest_id().as_str()
@@ -84,7 +85,11 @@ fn render_list(ui: &Wizard, v: &Value) -> Result<()> {
                     i.backup() && !(ui.get_page() == 8 && i.kind == Kind::Linked)
                 },
                 description: {
-                    let default = if i.default { "默认 · " } else { "" };
+                    let default = if i.default && ui.get_page() != 3 {
+                        "默认 · "
+                    } else {
+                        ""
+                    };
                     if i.kind == Kind::Unknown {
                         format!("{default}{kind}")
                     } else {
@@ -112,7 +117,7 @@ fn render_list(ui: &Wizard, v: &Value) -> Result<()> {
     ui.set_instance_issues(v["issues"].to_string().into());
     ui.set_rows(ModelRc::from(rows.as_slice()));
     selection(ui);
-    Ok(())
+    Ok(all)
 }
 fn clear_review(ui: &Wizard) {
     ui.set_confirmation("".into());
@@ -148,12 +153,38 @@ fn default_choices(ui: &Wizard, all: &[Instance], selected: &[&Instance], replac
     ui.set_choices(ModelRc::from(choices.as_slice()));
 }
 
-// Even a failed unregister may have changed the default or removed the registration.
-fn finish_cleanup(ui: &Wizard, result: Result<Value>, refresh: Result<Value>) {
-    clear_review(ui);
+// A failed command may still have changed the default or removed a registration.
+fn finish_registration_change(
+    ui: &Wizard,
+    result: Result<Value>,
+    refresh: Result<Value>,
+    new_default: Option<Instance>,
+) {
+    if new_default.is_none() {
+        clear_review(ui);
+    }
     clear_list(ui);
-    ui.set_page(8);
-    let unavailable = refresh.and_then(|v| render_list(ui, &v)).is_err();
+    ui.set_page(if new_default.is_some() { 3 } else { 8 });
+    let fresh = refresh.and_then(|v| render_list(ui, &v));
+    let unavailable = fresh.is_err();
+    if let (Ok(data), Some(expected)) = (&result, new_default) {
+        if let Ok(items) = fresh {
+            if data["newDefault"] == expected.name
+                && items.iter().any(|i| {
+                    i.default && i.id == expected.id && i.name == expected.name && i.backup()
+                })
+            {
+                summary(ui, false, |lang| {
+                    format!("{}   {}", expected.name, lang.render("已设为默认实例。"))
+                });
+            } else {
+                report(ui, "实例已更改，请刷新列表。", true);
+            }
+        } else {
+            report(ui, "无法核实最新列表，请刷新后再操作。", true);
+        }
+        return;
+    }
     summary(ui, unavailable || result.is_err(), |lang| {
         let mut text = match &result {
             Ok(data) => format!(
@@ -181,7 +212,7 @@ fn show(ui: &Wizard, v: Value, refresh: Option<Result<Value>>) {
     }
     if v.get("instances").is_some() {
         match render_list(ui, &v) {
-            Ok(()) => {
+            Ok(_) => {
                 let hint = if ui.get_page() == 8 && ui.get_pending_remove() {
                     "已按注册 ID 选中原实例。请先保存数据并停止实例。可返回故障恢复保留进度，或确认放弃后再选择卸载。"
                 } else if ui.get_page() == 3 && v["autostartError"].is_string() {
@@ -300,6 +331,7 @@ pub(super) fn begin(ui: &Wizard, op: &str) {
     ui.set_operation(
         match op {
             "stop" => "停止选中实例",
+            "set-default" => "切换默认发行版",
             "autostart" => "设置实例登录启动",
             "elevate" => "申请管理员权限",
             "upgrade-agent" => "升级实例管理组件",
@@ -395,7 +427,7 @@ fn action(ui: &Wizard, op: &str, draft: &software::Draft) -> Result<()> {
         || ui.get_recovery_blocked()
         || !ui.get_saved_token().is_empty()
         || ui.get_pending_remove())
-        && matches!(op, "review-stale" | "cleanup-stale")
+        && matches!(op, "review-stale" | "cleanup-stale" | "set-default")
     {
         return Err(super::super::bad("请先继续安装或放弃进度。"));
     }
@@ -575,7 +607,19 @@ fn action(ui: &Wizard, op: &str, draft: &software::Draft) -> Result<()> {
         .map(|r| r.name.to_string())
         .collect();
     let mut bound = None;
+    let mut new_default = None;
     let req = match op {
+        "set-default" if ui.get_page() == 3 => {
+            let all = snapshot()?;
+            let name = ui.get_default_target().to_string();
+            let item = all
+                .iter()
+                .find(|i| i.name == name && i.backup() && !i.default)
+                .ok_or_else(|| super::super::bad("实例已更改，请刷新列表。"))?;
+            new_default = Some(item.clone());
+            bound = Some(all);
+            Request::SetDefault { name }
+        }
         "software" => {
             if names.len() != 1 || ui.get_resuming() {
                 return Err(super::super::bad("请勾选一个受管实例并完成待续装任务"));
@@ -862,11 +906,11 @@ fn action(ui: &Wizard, op: &str, draft: &software::Draft) -> Result<()> {
     let weak = ui.as_weak();
     thread::spawn(move || {
         let result = management::execute(req, false, bound);
-        if cleanup {
+        if cleanup || new_default.is_some() {
             let fresh = management::execute(Request::Instances, false, None);
             let _ = weak.upgrade_in_event_loop(move |ui| {
                 ui.invoke_poll();
-                finish_cleanup(&ui, result, fresh);
+                finish_registration_change(&ui, result, fresh, new_default);
                 end(&ui);
             });
             return;

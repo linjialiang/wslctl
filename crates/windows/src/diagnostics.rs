@@ -29,6 +29,7 @@ const FAILED: Failure = Failure {
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const OPS: &[&str] = &[
     "stop",
+    "set-default",
     "repair-guest",
     "inspect-guest",
     "prepare-wsl",
@@ -166,6 +167,7 @@ const STEPS: &[&str] = &[
     "检查并停止选中实例",
     "导出 Linux 文件系统",
     "切换默认发行版",
+    "核实默认发行版",
     "注销已备份的实例",
     "无备份注销实例",
     "核实注销结果",
@@ -288,6 +290,7 @@ const CODES: &[&str] = &[
     "guest.missing",
     "instance.changed",
     "instance.default",
+    "instance.set-default",
     "instance.protected",
     "management.busy",
     "restore.receipt",
@@ -682,6 +685,9 @@ fn hint(code: &str) -> &'static str {
         }
         "backup.directory" | "backup.io" | "windows.disk" => "核对本地路径、权限和剩余空间。",
         "instance.default" => "指定其他可用默认实例。",
+        "instance.set-default" => {
+            "无法确认默认实例是否已切换，请刷新实例列表或运行 wsl -l -v 核对默认项。"
+        }
         "uninstall.stale" => "请先逐个清理失效注册，再重新确认彻底卸载 WSL",
         "uninstall.external" | "uninstall.confirm" => {
             "核实发行版归属、完整名称及备份目标，外部实例须单独确认。"

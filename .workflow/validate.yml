@@ -19,3 +19,8 @@ stages:
         gccVersion: '10.3'
         commands:
           - bash scripts/ci/build/pipeline.sh validate gitee
+        strategy:
+          retry: "0"
+          resource:
+            cpu: "2"
+            memory: "4"

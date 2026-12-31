@@ -23,6 +23,7 @@
 | 阶段或操作 | 排查方法 |
 | --- | --- |
 | `Check release credentials` | 检查 `ref_variable` 是否仅引用加密通用变量 `WSLCTL_GITEE_TOKEN`，发布任务是否有权读取。删除流水线内的同名变量。令牌只填原值，去掉空白、前缀和变量引用。核对[发布配置](gitee.md#首次启用)中的 `variables.WSLCTL_GITEE_REPO.default`。 |
+| 容器仍显示 1C2G 或提示 `Below 2C4G` | 核对触发提交的 YAML 中的[任务规格](gitee.md#构建资源与下载)。分别打开两个 `build@gcc` 任务，确认「通知与高级设置 → 任务运行时环境」显示 2C4G。若配额显示 `unknown` 或 `unlimited`，请核对 Gitee 容器日志开头的实际规格。 |
 | `Prepare Linux toolchain` | APT 的 `Get:` 行说明容器已启动。对比 `[gitee/apt]` 的测速、耗时和切换结果。探测值 `0 B/s` 表示未取得有效样本。下载间隔长不足以确认超时。所有源均慢时检查节点出口或改用[自有构建机](gitee.md#构建资源与下载)。 |
 | Rust、Cargo、Node.js 或 pnpm 准备失败 | 根据 `[gitee]` 日志中的来源和退出码，核对[镜像顺序和自定义配置](build-environment.md#缓存与镜像)。显式指定源时检查该源的配置和连通性。校验失败时先核对可信归档、CA 证书或锁文件。离线构建缺少依赖时，使用相同的锁文件和节点缓存重新执行环境准备。 |
 | 任务被终止 | 对照平台提示核查 120 分钟任务上限、手动取消和剩余构建额度。编译时出现 `Killed` 或退出码 137，需结合节点内存记录或 `OOMKilled` 提示确认是否内存耗尽。 |

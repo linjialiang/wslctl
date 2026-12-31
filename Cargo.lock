@@ -5964,7 +5964,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "wslctl-agent"
-version = "0.1.0-rc.5"
+version = "0.1.0-rc.6"
 dependencies = [
  "base64 0.22.1",
  "command-fds",
@@ -5983,7 +5983,7 @@ dependencies = [
 
 [[package]]
 name = "wslctl-app"
-version = "0.1.0-rc.5"
+version = "0.1.0-rc.6"
 dependencies = [
  "clap",
  "getrandom 0.4.4",
@@ -6000,7 +6000,7 @@ dependencies = [
 
 [[package]]
 name = "wslctl-catalog"
-version = "0.1.0-rc.5"
+version = "0.1.0-rc.6"
 dependencies = [
  "serde",
  "serde_json",
@@ -6008,7 +6008,7 @@ dependencies = [
 
 [[package]]
 name = "wslctl-download"
-version = "0.1.0-rc.5"
+version = "0.1.0-rc.6"
 dependencies = [
  "reqwest",
  "serde",
@@ -6020,7 +6020,7 @@ dependencies = [
 
 [[package]]
 name = "wslctl-engine"
-version = "0.1.0-rc.5"
+version = "0.1.0-rc.6"
 dependencies = [
  "serde",
  "wslctl-catalog",
@@ -6028,7 +6028,7 @@ dependencies = [
 
 [[package]]
 name = "wslctl-protocol"
-version = "0.1.0-rc.5"
+version = "0.1.0-rc.6"
 dependencies = [
  "serde",
  "serde_json",
@@ -6038,7 +6038,7 @@ dependencies = [
 
 [[package]]
 name = "wslctl-storage"
-version = "0.1.0-rc.5"
+version = "0.1.0-rc.6"
 dependencies = [
  "serde",
  "serde_json",
@@ -6049,7 +6049,7 @@ dependencies = [
 
 [[package]]
 name = "wslctl-windows"
-version = "0.1.0-rc.5"
+version = "0.1.0-rc.6"
 dependencies = [
  "base64 0.22.1",
  "chrono",

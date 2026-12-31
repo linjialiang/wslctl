@@ -1,5 +1,51 @@
 #!/usr/bin/env bash
 # Sourced by linux.sh on Gitee only. Never echo server URLs or signed redirects.
+
+# Read the container limits before installing packages. Host CPU and RAM totals
+# can exceed the allocation. An unavailable controller must not block the build.
+gitee_report_limits() {
+    LC_ALL=C awk -v root="$1" '
+        function limit(file, value) {
+            file = root "/" file
+            if ((getline value < file) != 1) value = ""
+            close(file)
+            return value
+        }
+        BEGIN {
+            CONVFMT = "%.10g"
+            cpu = memory = "unknown"
+            spec = limit("cpu.max")
+            if (spec == "") {
+                quota = limit("cpu/cpu.cfs_quota_us")
+                period = limit("cpu/cpu.cfs_period_us")
+                if (quota == "") {
+                    quota = limit("cpu,cpuacct/cpu.cfs_quota_us")
+                    period = limit("cpu,cpuacct/cpu.cfs_period_us")
+                }
+            } else if (split(spec, fields) == 2) {
+                quota = fields[1]
+                period = fields[2]
+            }
+            if (quota == "max" || quota == "-1") cpu = "unlimited"
+            else if (quota ~ /^[1-9][0-9]*$/ && period ~ /^[1-9][0-9]*$/) {
+                cpu = quota / period
+                if (cpu < 2) low = 1
+            }
+
+            bytes = limit("memory.max")
+            if (bytes == "") bytes = limit("memory/memory.limit_in_bytes")
+            if (bytes == "max" || bytes == "-1") memory = "unlimited"
+            else if (bytes ~ /^[0-9]+$/) {
+                # The cgroup v1 default on x86-64 is LONG_MAX rounded down to a page.
+                memory = bytes >= 9223372036854771712 ? "unlimited" : (bytes / 1073741824) "Gi"
+                if (bytes < 4294967296) low = 1
+            }
+            print "[gitee] Container quota: cpu: " cpu ", memory: " memory
+            if (low) print "[gitee] WARNING: Below 2C4G. Check build@gcc strategy.resource and the Gitee task configuration."
+        }
+    ' >&2 || echo "[gitee] Container quotas unavailable" >&2
+}
+
 gitee_registry_fetch() {
     local limit=$1 label=$2 log status=0 started=$SECONDS
     shift 2

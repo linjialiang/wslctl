@@ -12,10 +12,26 @@ Use the instance list to match the full name, folder, management status and curr
 
 WSL DevKit 3.0.0-alpha.26 has a separate state directory. Continue its pending tasks and manage its keys with that program. Ordinary DevKit distributions appear as external. Preserve DevKit's original disk protection records so wslctl can recognize previously linked disks. If identity or protection is uncertain, stop and verify the original disk.
 
-## Stop or start at sign-in
+## Set the default instance
+
+Running `wsl` opens the default instance for the current Windows account. In **My instances**, a green **Default** badge marks the current choice. Select **Set as default** on the target row and wait for the list to refresh.
+
+You can select a verified managed, external, restored or linked instance whether it is running or stopped. Changing the default leaves all instances in their current state and preserves sign-in settings. App-internal and unverified instances are ineligible.
+
+In the CLI, copy the exact name from the instance list. The following example previews the change to `Debian-work` and applies it after you check the target. Verify that the asterisk in `wsl -l -v` appears next to the selected instance.
 
 ~~~powershell
 .\wslctl-cli.exe instances --json
+.\wslctl-cli.exe set-default --distro Debian-work --dry-run
+.\wslctl-cli.exe set-default --distro Debian-work --yes
+wsl -l -v
+~~~
+
+Selecting the current default again leaves it unchanged. If the change fails or the result is uncertain, refresh the list and check the default with `wsl -l -v`.
+
+## Stop or start at sign-in
+
+~~~powershell
 .\wslctl-cli.exe stop --distro Debian-work --dry-run
 .\wslctl-cli.exe autostart --distro Debian-work --enable --dry-run
 .\wslctl-cli.exe autostart --distro Debian-work --disable --dry-run

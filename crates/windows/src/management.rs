@@ -7,6 +7,9 @@ pub enum Request {
     Stop {
         name: String,
     },
+    SetDefault {
+        name: String,
+    },
     Instances,
     Backups {
         root: String,
@@ -122,6 +125,7 @@ pub fn execute(req: Request, dry: bool, bound: Option<Vec<Instance>>) -> Result<
     {
         let op = match req {
             Request::Stop { .. } => "stop",
+            Request::SetDefault { .. } => "set-default",
             Request::Backup { .. } => "backup",
             Request::Restore { .. } => "restore",
             Request::Verify { .. } => "verify-backup",

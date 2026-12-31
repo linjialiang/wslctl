@@ -26,11 +26,14 @@ Run `wslctl-cli.exe [--lang en|zh-CN] <command> [options]` from a Windows termin
 | `resume` | Continue saved work under the same Windows account. The task retains its selection |
 | `recovery status`, `recovery inspect-guest`, `recovery reset` | Inspect local pending state, start and inspect a pending guest, or quarantine the pending record. [Recovery guide](../guide/recovery.md) |
 | `instances`, `stop`, `autostart` | List instances, stop a named distribution or set `--enable` / `--disable` for login |
+| `set-default` | [Set the default instance](../guide/instances.md#set-the-default-instance) for the current Windows account with `--distro <exact-name>`. Use `--dry-run` for a preview or `--yes` for a non-interactive change |
 | `backup`, `backups`, `verify-backup`, `restore`, `uninstall` | [Export, scan, validate, restore or remove](../guide/backup.md) |
 | `cleanup-stale` | Preview one missing folder with `--distro <name> --dry-run`. [Cleaning up a stale registration](../guide/backup.md#clean-up-a-stale-registration) requires `--registration-id`, `--confirm-name` and `--no-backup` |
 | `ssh-keys` | [Inspect or authorize a key](../guide/ssh.md) for a verified instance and user |
 | `network show`, `network set`, `network test` | [Inspect or configure proxies and mirrors](../guide/network.md) |
 | `diagnostics` | Write a [diagnostic report](diagnostics.md). `--snapshot` reads only saved events and local task data |
+
+`set-default --distro Debian-work --yes --json` returns the original and target instance names as `previousDefault` and `newDefault` under `management`. The `wouldChange` flag indicates whether the names differ. The `changed` flag indicates whether this run applied and verified a change. It is always `false` in a preview.
 
 `instances --json` reports the issue `reason`, detected `origin` and `canCleanup` flag by registration ID in `management.issues`. Preview only eligible targets with `cleanup-stale`. Check `management.requiresExternalConsent` and `management.requiresNewDefault` to determine whether to add `--allow-external` and `--new-default`. Non-interactive writes also require `--yes`. Cleanup rejects `--all` and `--purge`.
 

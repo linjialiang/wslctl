@@ -10,6 +10,7 @@ packages=(ca-certificates git curl build-essential pkg-config clang llvm gcc-min
     binutils-mingw-w64-x86-64 musl-tools zip unzip xz-utils fonts-noto-cjk libfontconfig1-dev)
 if [[ ${platform:-} == gitee ]]; then
     source scripts/ci/setup/gitee-tools.sh
+    gitee_report_limits /sys/fs/cgroup
     export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-1}"
     echo "[gitee] Cargo build jobs: $CARGO_BUILD_JOBS" >&2
     distro=$(source /etc/os-release; echo "$ID:${VERSION_CODENAME:-}")

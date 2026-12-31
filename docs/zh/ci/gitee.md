@@ -13,7 +13,9 @@
 
 ## 构建资源与下载
 
-PR 验证和发布流水线的[任务超时](https://help.gitee.com/gitee-go/pipeline/advantage-options)均为 120 分钟，包含下载、编译和测试。Gitee 默认使用 `CARGO_BUILD_JOBS=1`，以减少内存占用。资源允许时，建议选择至少 2 核、4 GB 内存的节点。
+PR 验证和发布流水线的 `build@gcc` 任务均默认申请 **2C4G**。两份 YAML 都在任务的 `strategy.resource` 下设置 `cpu: "2"` 和 `memory: "4"`。下次运行时，分别在两条流水线的容器日志开头核对 `cpu: 2, memory: 4Gi`。按核分计费的 2C4G 任务每分钟消耗 2 核分。[Gitee Go 资源设置与计费规则](https://help.gitee.com/enterprise/pipeline/billing/)
+
+两条流水线的[任务超时](https://help.gitee.com/gitee-go/pipeline/advantage-options)均为 120 分钟，包含下载、编译和测试。Gitee 默认使用 `CARGO_BUILD_JOBS=1` 降低峰值内存占用，此值仅控制 Cargo 编译并发数。准备环境时，`[gitee] Container quota` 会显示可读取的 cgroup 配额。任一配额低于申请值时，脚本会发出警告并继续构建。
 
 - Gitee 的 Ubuntu 节点和自建 Debian 节点使用 APT 时，只要中科大镜像探测成功，就优先使用该镜像。备用源清华和阿里云按实测速度排序，优先尝试探测成功的源。若所有探测均失败，则依次尝试中科大、清华、阿里云。
 - 节点通过 `apt-helper` 并行下载三个镜像上当前发行版的 `InRelease` 文件测速。缺少该工具时用 curl 请求 amd64 `Packages.xz` 索引的前 256 KiB。每个探测最多 10 秒。

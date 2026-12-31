@@ -698,6 +698,10 @@ fn request(args: Args) -> Result<Value> {
 }
 
 fn display(v: &Value) {
+    if v["mode"] == "set-default" {
+        println!("{}", manage::default_summary(&v["management"], i18n::cli()));
+        return;
+    }
     if let Some(text) = v["management"]["summary"].as_str() {
         println!("{text}");
         return;
@@ -976,6 +980,7 @@ pub fn command_line() -> ExitCode {
         Ok(v) => (0, v),
         Err(e) => {
             let recovery = match e.reason {
+                "instance.set-default" => "instances --json",
                 code if code.starts_with("ssh.") => "ssh-keys",
                 _ if e.code == 3 => "resume --yes",
                 _ if e.code == 2 => "--help",

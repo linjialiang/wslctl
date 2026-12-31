@@ -1102,5 +1102,12 @@
   "gui.stale-blockers": "请先处理以下实例，再重新确认彻底卸载 WSL。",
   "gui.stale-cleaned": "失效注册已清理，未创建备份。",
   "gui.stale-refresh-failed": "无法核实最新列表，请刷新后再操作。",
-  "instance.default-wait": "请先处理其他异常实例"
+  "instance.default-wait": "请先处理其他异常实例",
+  "help.set-default": "将指定实例设为当前账号的 WSL 默认实例",
+  "cli.default-unchanged": "已是默认实例",
+  "cli.default-plan": "将切换默认实例",
+  "cli.default-changed": "已切换默认实例",
+  "gui.default-instance-set": "已设为默认实例。",
+  "reports.verify-default-distribution": "核实默认发行版",
+  "instance.set-default": "无法确认默认实例是否已切换，请刷新实例列表或运行 wsl -l -v 核对默认项。"
 }

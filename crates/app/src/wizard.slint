@@ -40,7 +40,7 @@ component Label inherits Text {
 component Note inherits Text {
     font-size: 13px; color: Theme.muted; wrap: word-wrap; vertical-alignment: center;
 }
-export struct InstanceRow {name:string, description:string, location:string, checked:bool, allowed:bool, running:bool, autostart:bool, keys:bool, cleanup-id:string}
+export struct InstanceRow {name:string, description:string, location:string, checked:bool, allowed:bool, running:bool, is-default:bool, autostart:bool, keys:bool, cleanup-id:string}
 export struct ArchiveRow {title:string, path:string, valid:bool}
 export struct OptionRow {id:string,name:string,hint:string,status:string,checked:bool,installed:bool}
 export enum PlatformState { checking, missing, outdated, unavailable, restart, ready }
@@ -267,6 +267,7 @@ export component Wizard inherits Window {
     callback target-edited();
     function user-edited() { root.validate-user(root.user); root.git-name = ""; root.git-email = ""; root.reset-notice(); }
     in property <[InstanceRow]> rows;
+    in-out property <string> default-target;
     in property <[ArchiveRow]> archives;
     in property <string> snapshot;
     in property <string> instance-issues;
@@ -710,20 +711,30 @@ export component Wizard inherits Window {
                 if root.rows.length == 0: Note { x: 0; width: 532px; y: 50px; height: 120px; horizontal-alignment: center; text: root.snapshot == "" ? Ui.missing-list : Ui.no-instances; }
                 ListView { x: 0; y: 50px; height: 206px; width: 532px;
                     for row in root.rows: Rectangle {
-                        height: 66px; width: 516px; border-radius: 7px;
+                        height: root.page == 3 && (row.allowed || row.is-default) ? 96px : 66px; width: 516px; border-radius: 7px;
                         background: row.checked ? #e0f6ef : #f2f6f9;
                         CheckBox { x: 10px; y: 6px; width: 253px; height: 28px; text: row.name; checked: row.checked;
                             enabled: row.allowed && !root.busy && root.may-write; toggled => { row.checked = self.checked; root.selection-changed(); } }
                         Text { x: 266px; y: 11px; width: 238px; overflow: elide; horizontal-alignment: right; font-size: 12px; font-weight: 600;
                             text: root.message(row.description); color: row.allowed ? Theme.accent : #775044; }
-                        Text { x: 37px; y: 37px; width: root.page == 8 && row.cleanup-id != "" ? 303px : root.page == 3 && row.allowed ? (row.running ? 128px : 226px) : row.running && row.allowed ? 347px : 466px; height: 21px; text: row.location; color: #536879; overflow: elide; font-size: 12px; }
+                        Text { x: 37px; y: root.page == 3 ? 32px : 37px; width: root.page == 3 ? 466px : row.cleanup-id != "" ? 303px : row.running && row.allowed ? 347px : 466px;
+                            height: 21px; text: row.location; color: #536879; overflow: elide; font-size: 12px; }
                         if root.page == 8 && row.cleanup-id != "": Button { x: 346px; y: 32px; width: 160px; height: 30px;
                             text: Ui.cleanup-review; enabled: !root.locked && root.may-write && !root.pending-remove;
                             clicked => {root.review-stale(row.cleanup-id);} }
-                        if root.page == 3 && row.allowed: Button { x: row.running ? 172px : 270px; y: 32px; width: 101px; height: 30px; text: row.keys ? Ui.ssh-keys : Ui.need-wsl-two; enabled: row.keys && !root.locked && root.may-write; clicked => {root.ssh-open(row.name);} }
-                        if row.running && row.allowed: Button { x: root.page == 3 ? 280px : 408px; y: 32px; width: 94px; height: 30px;
+                        if root.page == 3 && row.is-default: Rectangle {
+                            x: 37px; y: 60px; width: 82px; height: 26px; background: #cef0e1; border-radius: 13px;
+                            Label { width: parent.width; height: parent.height; color: Theme.accent; font-size: 13px; horizontal-alignment: center; text: Ui.default-badge; }
+                        }
+                        if root.page == 3 && row.allowed && !row.is-default: Button {
+                            x: 37px; y: 58px; width: 124px; height: 30px; text: Ui.set-default;
+                            enabled: !root.locked && root.may-write && !root.pending-remove;
+                            clicked => { root.default-target = row.name; root.manage("set-default"); root.default-target = ""; }
+                        }
+                        if root.page == 3 && row.allowed: Button { x: row.running ? 172px : 272px; y: 58px; width: 101px; height: 30px; text: row.keys ? Ui.ssh-keys : Ui.need-wsl-two; enabled: row.keys && !root.locked && root.may-write; clicked => {root.ssh-open(row.name);} }
+                        if row.running && row.allowed: Button { x: root.page == 3 ? 280px : 408px; y: root.page == 3 ? 58px : 32px; width: 94px; height: 30px;
                             text: Ui.stop; enabled: !root.locked; clicked => {root.ask("stop",row.name);} }
-                        if root.page == 3 && row.allowed: Button { x: 382px; y: 32px; width: 124px; height: 30px;
+                        if root.page == 3 && row.allowed: Button { x: 382px; y: 58px; width: 124px; height: 30px;
                             text: root.startup-unavailable ? Ui.startup-unknown : row.autostart ? Ui.startup-off : Ui.startup-on; enabled: !root.startup-unavailable && !root.locked && root.may-write;
                             clicked => {root.startup(row.name,!row.autostart);} }
                     }

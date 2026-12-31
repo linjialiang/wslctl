@@ -15,6 +15,27 @@ fn invoke(args: &[&str], code: i32) -> Value {
 }
 
 #[test]
+fn setting_the_default_requires_one_target_and_explicit_noninteractive_consent() {
+    for options in [
+        &["--dry-run"][..],
+        &["--distro", "", "--dry-run"],
+        &["--distro", "A", "--distro", "B", "--dry-run"],
+        &["--distro", "A", "--all", "--dry-run"],
+        &["--distro", "A", "--yes", "--dry-run"],
+        &["--distro", "A"],
+    ] {
+        let mut args = vec!["set-default", "--json"];
+        args.extend_from_slice(options);
+        assert_eq!(invoke(&args, 2)["errorCode"], "cli.invalid");
+    }
+    #[cfg(not(windows))]
+    for flag in ["--dry-run", "--yes"] {
+        let args = ["set-default", "--distro", "Debian-work", flag, "--json"];
+        assert_eq!(invoke(&args, 1)["errorCode"], "windows.unsupported");
+    }
+}
+
+#[test]
 fn stopping_is_explicit_and_guest_inspection_requires_a_single_named_target() {
     let stop = invoke(&["stop", "--distro", "Debian-lab", "--json"], 2);
     assert_eq!(stop["errorCode"], "cli.invalid");
@@ -935,6 +956,12 @@ fn language_can_precede_or_follow_nested_subcommands_and_defaults_to_english() {
         help(&["--lang", "zh-CN", "network", "show", "--help"])
     );
     assert!(help(&["network", "show", "--help"]).contains("Show network settings"));
+    let default = help(&["set-default", "--help"]);
+    assert!(default.contains("Set the default WSL instance"));
+    for flag in ["--distro", "--dry-run", "--yes", "--json"] {
+        assert!(default.contains(flag), "{default}");
+    }
+    assert!(help(&["set-default", "--lang=zh-CN", "--help"]).contains("当前账号的 WSL 默认实例"));
     let cleanup = help(&["cleanup-stale", "--help"]);
     assert!(cleanup.contains("--registration-id") && cleanup.contains("registration GUID"));
     assert!(help(&["cleanup-stale", "--lang=zh-CN", "--help"]).contains("完整注册 GUID"));

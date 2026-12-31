@@ -5,6 +5,61 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 
+test("both Gitee GCC tasks request 2C4G in the step strategy", () => {
+  for (const mode of ["release", "validate"]) {
+    const workflow = readFileSync(".workflow/" + mode + ".yml", "utf8").replaceAll("\r\n", "\n");
+    const gcc = workflow.match(/^( *)- step: build@gcc\n((?:\1  .+\n)+)/m);
+    assert.ok(gcc, mode);
+    const body = gcc[2].trimEnd().split("\n").map(line => line.slice(gcc[1].length + 2));
+    assert.ok(body.includes("name: " + mode));
+    const index = body.indexOf("strategy:");
+    assert.ok(index >= 0, mode);
+    assert.deepEqual(body.slice(index + 1, index + 5), [
+      '  retry: "0"', "  resource:", '    cpu: "2"', '    memory: "4"',
+    ]);
+  }
+});
+
+function giteeLimits(t, files) {
+  const cwd = mkdtempSync(join(tmpdir(), "wslctl-limits-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  for (const dir of ["cpu", "cpu,cpuacct", "memory"]) mkdirSync(join(cwd, dir));
+  for (const [file, value] of Object.entries(files)) writeFileSync(join(cwd, file), value + "\n");
+  const result = spawnSync("bash", ["-euo", "pipefail", "-c", 'source "$1"; gitee_report_limits "$PWD"',
+    "test", resolve("scripts/ci/setup/gitee-tools.sh")], { cwd, encoding: "utf8", env: { PATH: "/usr/bin:/bin" } });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, "");
+  assert.doesNotMatch(result.stderr, /private-fixture/);
+  return result.stderr;
+}
+
+test("Gitee reports cgroup v2 limits and warns without failing for either undersized resource", (t) => {
+  const report = (cpu, memory) => giteeLimits(t, { "cpu.max": cpu, "memory.max": memory });
+  const exact = report("200000 100000", 4294967296);
+  assert.match(exact, /cpu: 2, memory: 4Gi/);
+  assert.doesNotMatch(exact, /WARNING/);
+  assert.match(report("75000 50000", 4294967296), /cpu: 1\.5, memory: 4Gi\n.*WARNING/);
+  assert.match(report("max 100000", 2147483648), /cpu: unlimited, memory: 2Gi\n.*WARNING/);
+  assert.match(report("200000 100000", "max"), /cpu: 2, memory: unlimited/);
+});
+
+test("Gitee detects legacy cgroup limits and tolerates missing or malformed counters", (t) => {
+  const legacy = (quota, bytes) => giteeLimits(t, {
+    "cpu/cpu.cfs_quota_us": quota, "cpu/cpu.cfs_period_us": 100000, "memory/memory.limit_in_bytes": bytes,
+  });
+  assert.match(legacy(100000, 2147483648), /cpu: 1, memory: 2Gi\n.*WARNING/);
+  const combined = giteeLimits(t, { "cpu,cpuacct/cpu.cfs_quota_us": 50000, "cpu,cpuacct/cpu.cfs_period_us": 100000 });
+  assert.match(combined, /cpu: 0\.5, memory: unknown\n.*WARNING/);
+  const unlimited = legacy(-1, "9223372036854771712");
+  assert.match(unlimited, /cpu: unlimited, memory: unlimited/);
+  assert.doesNotMatch(unlimited, /WARNING/);
+  for (const files of [{}, { "cpu.max": "100000 0", "memory.max": "private-fixture" }]) {
+    const unknown = giteeLimits(t, files);
+    assert.match(unknown, /cpu: unknown, memory: unknown/);
+    assert.doesNotMatch(unknown, /WARNING/);
+  }
+});
+
 test("Gitee Go imports only the release token and supplies a local repository default", () => {
   const release = readFileSync(".workflow/release.yml", "utf8");
   const validate = readFileSync(".workflow/validate.yml", "utf8");

@@ -220,6 +220,44 @@ fn intact(before: &[Instance], now: &[Instance]) -> Result<()> {
     }
     Ok(())
 }
+
+// Only the default flag may change. Callers re-read the inventory and check
+// this expectation before reporting success or continuing an uninstall.
+fn switch_default(host: &impl Backend, expected: &mut [Instance], target: &Instance) -> Result<()> {
+    stage("切换默认发行版");
+    host.command(&["--set-default", &target.name])?;
+    for item in expected {
+        item.default = item.id == target.id;
+    }
+    Ok(())
+}
+
+fn set_default(host: &impl Backend, all: &[Instance], name: &str, dry: bool) -> Result<Value> {
+    let target = find(all, name)?;
+    let previous = all.iter().find(|item| item.default).ok_or_else(denied)?;
+    let change = !target.default;
+    if change && !dry {
+        let mut expected = host.snapshot()?;
+        intact(all, &expected)?;
+        let uncertain = Failure::new(
+            "verify",
+            "instance.set-default",
+            "无法确认默认实例是否已切换，请刷新实例列表或运行 wsl -l -v 核对默认项。",
+        );
+        let after_attempt = |e: Failure| if e.code == 130 { e } else { uncertain };
+        switch_default(host, &mut expected, target).map_err(after_attempt)?;
+        stage("核实默认发行版");
+        let live = host.snapshot().map_err(after_attempt)?;
+        intact(&expected, &live).map_err(|_| uncertain)?;
+    }
+    Ok(json!({
+        "previousDefault": previous.name,
+        "newDefault": target.name,
+        "wouldChange": change,
+        "changed": change && !dry,
+    }))
+}
+
 fn stop(host: &impl Backend, item: &Instance) -> Result<()> {
     stage("检查并停止选中实例");
     let now = host.snapshot()?;
@@ -296,11 +334,7 @@ fn remove_one(
     }
     let mut expected = before.to_vec();
     if let Some(other) = new {
-        stage("切换默认发行版");
-        host.command(&["--set-default", &other.name])?;
-        for i in &mut expected {
-            i.default = i.id == other.id
-        }
+        switch_default(host, &mut expected, other)?;
     }
     let live = host.inventory()?;
     removal.check(&live, &expected, &item.id)?;
@@ -615,6 +649,7 @@ pub(crate) fn perform(
         }
     }
     match req {
+        Request::SetDefault { name } => set_default(host, all, &name, dry),
         Request::Stop { name } => {
             let item = find(all, &name)?;
             if !dry {

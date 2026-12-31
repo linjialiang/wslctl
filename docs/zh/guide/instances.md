@@ -12,10 +12,26 @@
 
 WSL DevKit 3.0.0-alpha.26 使用独立状态目录。其待办和密钥继续由原程序管理，普通旧实例视为外部实例。请保留 DevKit 的原盘保护记录，以便 wsl 管家识别已关联磁盘。归属或保护状态无法确认时，请先核对原盘。
 
-## 停止实例或设置登录自启
+## 设置默认实例
+
+直接运行 `wsl` 时，WSL 会打开当前 Windows 账号的默认实例。在「我的实例」中，绿色「默认」标记表示当前默认项。找到目标实例，点击「设为默认」，等待列表刷新。
+
+受管、外部、已恢复和已关联的实例通过身份核验后都可设为默认，运行中和已停止的实例均可选择。切换不会启动或停止实例，也不会更改登录自启设置。应用内部实例和身份异常的实例无法设为默认。
+
+在命令行中，先从实例列表复制完整名称。以 `Debian-work` 为例，先预览，确认目标后执行，再检查 `wsl -l -v` 中的星号是否移到目标实例。
 
 ~~~powershell
 .\wslctl-cli.exe instances --json
+.\wslctl-cli.exe set-default --distro Debian-work --dry-run
+.\wslctl-cli.exe set-default --distro Debian-work --yes
+wsl -l -v
+~~~
+
+重复选择当前默认实例不会写入变更。若切换失败或无法核实结果，请刷新列表并运行 `wsl -l -v` 核对实际默认项。
+
+## 停止实例或设置登录自启
+
+~~~powershell
 .\wslctl-cli.exe stop --distro Debian-work --dry-run
 .\wslctl-cli.exe autostart --distro Debian-work --enable --dry-run
 .\wslctl-cli.exe autostart --distro Debian-work --disable --dry-run

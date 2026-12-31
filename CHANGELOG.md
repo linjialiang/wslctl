@@ -1,11 +1,21 @@
 # Changelog
 
-## 0.1.0-rc.5 — Unreleased
+## 0.1.0-rc.6 — Unreleased
+
+- Select the default WSL distribution in [My instances](docs/guide/instances.md) or with `set-default --distro <name>`. The change preserves running sessions and sign-in settings.
+- Request 2 CPU cores and 4 GiB of memory for both Gitee builds. Warn when the container reports a lower quota.
+
+## 0.1.0-rc.6 — 尚未发布
+
+- 在[我的实例](docs/zh/guide/instances.md)中或通过 `set-default --distro <名称>` 切换默认 WSL 实例，保留现有会话和登录自启设置。
+- Gitee 发布与 PR 验证任务默认申请 2 核 CPU 和 4 GiB 内存。检测到容器配额不足时输出警告。
+
+## 0.1.0-rc.5 — English
 
 - Show why a registration blocks full WSL removal. Use Uninstall or the [`cleanup-stale` command](docs/guide/backup.md) to review and unregister a stopped instance whose installation folder was deleted.
 - Keep linked disks and inaccessible locations protected. After verifying removal, clear the instance's wslctl startup entry and archive any matching installation or restore record.
 
-## 0.1.0-rc.5 — 尚未发布
+## 0.1.0-rc.5 — 简体中文
 
 - 卸载管理列出阻止彻底卸载 WSL 的实例及原因。安装目录已删除且实例已停止时，可在界面或通过 [`cleanup-stale` 命令](docs/zh/guide/backup.md)逐个核对并清理失效注册。
 - 继续保护关联原盘和无法访问的目录。核实注销成功后，清理该实例的 wslctl 自启动项并归档匹配的安装或恢复回执。

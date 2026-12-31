@@ -388,6 +388,7 @@ pub(crate) fn execute(req: Request, dry: bool, mut bound: Option<Vec<Instance>>)
     let write = matches!(
         req,
         Request::Stop { .. }
+            | Request::SetDefault { .. }
             | Request::Backup { .. }
             | Request::Restore { .. }
             | Request::Purge { .. }

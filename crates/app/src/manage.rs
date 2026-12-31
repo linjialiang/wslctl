@@ -12,6 +12,13 @@ pub(super) struct Options {
 pub(super) enum Command {
     #[command(about = wslctl_windows::i18n::text("列出当前账号的 WSL 实例"))]
     Instances,
+    #[command(about = wslctl_windows::i18n::text("将指定实例设为当前账号的 WSL 默认实例"))]
+    SetDefault {
+        #[arg(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
+        distro: String,
+        #[command(flatten)]
+        options: Options,
+    },
     #[command(about = wslctl_windows::i18n::text("停止一个发行版，会中断该实例内的进程"))]
     Stop {
         #[arg(long)]
@@ -117,12 +124,34 @@ fn warn_removal(no_backup: bool, allow_external: bool) {
     }
 }
 
+pub(super) fn default_summary(data: &Value, lang: i18n::Language) -> String {
+    let target = &data["newDefault"];
+    if data["wouldChange"] == false {
+        return format!("{}  {target}", lang.render("已是默认实例"));
+    }
+    let label = if data["changed"] == true {
+        "已切换默认实例"
+    } else {
+        "将切换默认实例"
+    };
+    format!(
+        "{}  {} → {target}",
+        lang.render(label),
+        data["previousDefault"]
+    )
+}
+
 pub(super) fn execute(cmd: Command, machine: bool) -> Result<Value> {
     use Command::*;
     let interactive = !machine && io::stdin().is_terminal() && io::stderr().is_terminal();
     let (mode, req, options) = match cmd {
         Stop { distro, options } => ("stop", Request::Stop { name: distro }, Some(options)),
         Instances => ("instances", Request::Instances, None),
+        SetDefault { distro, options } => (
+            "set-default",
+            Request::SetDefault { name: distro },
+            Some(options),
+        ),
         Backups { root } => ("backups", Request::Backups { root }, None),
         VerifyBackup { source } => ("verify-backup", Request::Verify { source }, None),
         Backup {
@@ -261,6 +290,7 @@ pub(super) fn execute(cmd: Command, machine: bool) -> Result<Value> {
         }
     };
     let dry = options.as_ref().is_some_and(|o| o.dry_run);
+    let mut bound = None;
     if let Some(o) = options
         && !dry
         && !o.yes
@@ -269,6 +299,14 @@ pub(super) fn execute(cmd: Command, machine: bool) -> Result<Value> {
             return Err(bad("非交互操作需要 --yes"));
         }
         match &req {
+            Request::SetDefault { .. } => {
+                // Keep the verified registration and previous default bound across the prompt.
+                let mut current = management::execute(Request::Instances, false, None)?;
+                bound = Some(serde_json::from_value(current["instances"].take())
+                    .map_err(|_| bad("无法核实实例清单"))?);
+                let plan = management::execute(req.clone(), true, bound.clone())?;
+                eprintln!("{}", default_summary(&plan, i18n::cli()));
+            }
             Request::Stop { name } => eprintln!("{}", wslctl_windows::i18n::cli().render(&format!("将停止 {name} 的所有进程，请先保存工作。"))),
             Request::Restore { name, location, .. } => {
                 eprintln!("{}", wslctl_windows::i18n::cli().render(&format!("仅导入可信备份。将创建 {name} 到 {location}，首次启动前请隔离重复服务。")))
@@ -305,8 +343,37 @@ pub(super) fn execute(cmd: Command, machine: bool) -> Result<Value> {
         eprint!("{}", wslctl_windows::i18n::text("确认 [y/N] "));
         answer()?;
     }
-    let result = management::execute(req, dry, None)?;
+    let result = management::execute(req, dry, bound)?;
     Ok(
         json!({"mode":mode,"stage":if dry{"plan"}else{"management"},"dryRun":dry,"management":result}),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use i18n::Language::{Chinese, English};
+
+    #[test]
+    fn default_summary_distinguishes_preview_and_result_without_translating_names() {
+        let mut data = json!({
+            "previousDefault":"已完成", "newDefault":"默认", "wouldChange":true, "changed":false
+        });
+        assert_eq!(
+            default_summary(&data, English),
+            r#"Will change the default instance  "已完成" → "默认""#
+        );
+        data["changed"] = json!(true);
+        assert_eq!(
+            default_summary(&data, Chinese),
+            r#"已切换默认实例  "已完成" → "默认""#
+        );
+        data["previousDefault"] = json!("默认");
+        data["wouldChange"] = json!(false);
+        data["changed"] = json!(false);
+        assert_eq!(
+            default_summary(&data, English),
+            r#"Already the default instance  "默认""#
+        );
+    }
 }

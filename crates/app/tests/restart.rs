@@ -237,7 +237,7 @@ fn install_library_single_debian_offline_link_and_login_toggle() {
             }]
             .as_slice(),
         ));
-        click(&ui, 742., 300.);
+        click(&ui, 742., 326.);
         assert_eq!(
             rx.try_recv().unwrap(),
             ("Ubuntu-lab".to_string(), !autostart)
@@ -249,7 +249,7 @@ fn install_library_single_debian_offline_link_and_login_toggle() {
     let action_tx = key_tx.clone();
     ui.on_ssh_open(move |name| key_tx.send(name.to_string()).unwrap());
     ui.on_ssh_action(move |op| action_tx.send(op.to_string()).unwrap());
-    click(&ui, 550., 300.);
+    click(&ui, 550., 326.);
     assert_eq!(key_rx.try_recv().unwrap(), "Ubuntu-lab");
     ui.set_panel("keys".into());
     click(&ui, 685., 575.);
@@ -263,15 +263,15 @@ fn install_library_single_debian_offline_link_and_login_toggle() {
     click(&ui, 685., 575.);
     assert!(key_rx.try_recv().is_err());
     ui.set_panel("".into());
-    for (page, x) in [(3, 675.), (8, 801.)] {
+    for (page, x, y) in [(3, 675., 326.), (8, 801., 300.)] {
         ui.set_page(page);
-        click(&ui, x, 300.);
+        click(&ui, x, y);
         assert_eq!(ui.get_support_op(), "stop");
         assert!(rx.try_recv().is_err());
         click(&ui, 462., 417.);
         assert!(ui.get_support_op().is_empty());
         assert!(rx.try_recv().is_err());
-        click(&ui, x, 300.);
+        click(&ui, x, y);
         click(&ui, 615., 417.);
         assert_eq!(rx.try_recv().unwrap(), ("stop".into(), "Ubuntu-lab".into()));
     }
@@ -294,6 +294,57 @@ fn install_library_single_debian_offline_link_and_login_toggle() {
         rx.try_recv().unwrap(),
         ("removals".into(), "Debian-wslctl".into())
     );
+}
+
+#[test]
+fn default_button_targets_only_the_clicked_eligible_instance() {
+    let win = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    slint::platform::set_platform(Box::new(Headless(win.clone()))).unwrap();
+    let ui = Wizard::new().unwrap();
+    win.set_size(slint::PhysicalSize::new(960, 680));
+    ui.show().unwrap();
+    ui.set_page(3);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let weak = ui.as_weak();
+    ui.on_manage(move |op| {
+        assert_eq!(op, "set-default");
+        tx.send(weak.unwrap().get_default_target().to_string())
+            .unwrap();
+    });
+    let current = InstanceRow {
+        name: "Debian".into(),
+        allowed: true,
+        checked: true,
+        is_default: true,
+        ..Default::default()
+    };
+    for chinese in [false, true] {
+        ui.set_chinese(chinese);
+        for running in [false, true] {
+            let mut target = InstanceRow {
+                name: "Ubuntu-work".into(),
+                allowed: true,
+                running,
+                ..Default::default()
+            };
+            ui.set_rows(slint::ModelRc::from(
+                [current.clone(), target.clone()].as_slice(),
+            ));
+            click(&ui, 411., 326.);
+            assert!(rx.try_recv().is_err(), "the default badge is read-only");
+            ui.set_saved_token("pending".into());
+            click(&ui, 411., 422.);
+            assert!(rx.try_recv().is_err());
+            ui.set_saved_token("".into());
+            click(&ui, 411., 422.);
+            assert_eq!(rx.try_recv().unwrap(), "Ubuntu-work");
+            assert!(ui.get_default_target().is_empty());
+            target.allowed = false;
+            ui.set_rows(slint::ModelRc::from([current.clone(), target].as_slice()));
+            click(&ui, 411., 422.);
+            assert!(rx.try_recv().is_err());
+        }
+    }
 }
 #[test]
 fn online_debian_picker_requires_fresh_confirmation_and_preserves_pause_and_reports() {

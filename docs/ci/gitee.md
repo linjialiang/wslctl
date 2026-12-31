@@ -13,7 +13,9 @@ Use the Gitee repository's **Gitee Go** service and its managed `build@gcc` Linu
 
 ## Build resources and downloads
 
-Both PR validation and release jobs have a [120-minute task limit](https://help.gitee.com/gitee-go/pipeline/advantage-options), including downloads, compilation and tests. Gitee defaults to `CARGO_BUILD_JOBS=1` to reduce memory use. Choose at least 2 cores and 4 GB of RAM when available.
+Both PR validation and release request **2C4G** for their `build@gcc` task. In each YAML file, the task's `strategy.resource` sets `cpu: "2"` and `memory: "4"`. Check the container header for `cpu: 2, memory: 4Gi` on the next run of each pipeline. A billable 2C4G job uses two core-minutes per minute. [Gitee Go resource settings and billing](https://help.gitee.com/enterprise/pipeline/billing/)
+
+The [120-minute task limit](https://help.gitee.com/gitee-go/pipeline/advantage-options) includes downloads, compilation and tests. Gitee defaults to `CARGO_BUILD_JOBS=1` to reduce peak memory use. This controls Cargo parallelism only. During setup, `[gitee] Container quota` reports the visible cgroup limits and warns if either falls below the request. The build continues after a warning.
 
 - For APT, Gitee Ubuntu workers and self-managed Debian workers prefer USTC whenever its probe succeeds. The worker ranks Tsinghua and Aliyun by speed and tries responsive mirrors first. If all probes fail, the order is USTC, Tsinghua, then Aliyun.
 - The worker uses `apt-helper` to time parallel downloads of the current release's `InRelease` file from all three mirrors. If the helper is absent, curl requests the first 256 KiB of the amd64 `Packages.xz` index instead. Each probe has a 10-second limit.

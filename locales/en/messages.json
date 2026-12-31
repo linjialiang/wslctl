@@ -1102,5 +1102,12 @@
   "gui.stale-blockers": "Resolve the following instances before confirming WSL removal again.",
   "gui.stale-cleaned": "Stale registration removed without a backup.",
   "gui.stale-refresh-failed": "Could not verify the latest list. Refresh before continuing.",
-  "instance.default-wait": "Resolve other instances first"
+  "instance.default-wait": "Resolve other instances first",
+  "help.set-default": "Set the default WSL instance for the current account",
+  "cli.default-unchanged": "Already the default instance",
+  "cli.default-plan": "Will change the default instance",
+  "cli.default-changed": "Changed the default instance",
+  "gui.default-instance-set": "Set as the default instance.",
+  "reports.verify-default-distribution": "Verify the default distribution",
+  "instance.set-default": "Could not confirm the default instance change. Refresh the instance list or run wsl -l -v to check the default."
 }
