@@ -1,5 +1,6 @@
 use super::*;
 use wslctl_engine::Sources;
+use wslctl_windows::nat;
 use wslctl_windows::preferences::{self, Mode, Settings};
 
 #[derive(Default, clap::Args)]
@@ -26,20 +27,35 @@ impl SourceArgs {
         }
     }
 }
+#[derive(clap::Args)]
+pub(super) struct ModeConsent {
+    #[arg(long, conflicts_with = "yes", required_unless_present = "yes")]
+    dry_run: bool,
+    #[arg(long)]
+    yes: bool,
+}
+
 #[derive(Subcommand)]
 pub(super) enum Network {
     #[command(about = wslctl_windows::i18n::text("显示当前账号的网络设置摘要（隐藏地址）"))]
     Show,
     #[command(about = wslctl_windows::i18n::text("备份用户网络配置并切换到 NAT，需手动重启 WSL 后复检"))]
-    SetNat {
-        #[arg(long, conflicts_with = "yes", required_unless_present = "yes")]
-        dry_run: bool,
-        #[arg(long)]
-        yes: bool,
+    SetNat(ModeConsent),
+    #[command(about = i18n::text("切换 WSL 2 网络模式，影响当前账号的所有实例，需手动重启 WSL"))]
+    SetMode {
+        #[arg(long, value_parser = ["auto", "mirrored", "nat", "virtioproxy", "consomme", "none"], help=i18n::text("auto 优先选择镜像模式，不支持时使用 NAT。none 禁用网络"))]
+        mode: String,
+        #[command(flatten)]
+        consent: ModeConsent,
     },
-    #[command(about = wslctl_windows::i18n::text("启动指定实例并核验 WSL 2 网络模式"))]
+    #[command(about = i18n::text("启动指定实例，仅当配置和实际网络模式均为 NAT 时通过"))]
     VerifyNat {
-        #[arg(long)]
+        #[arg(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
+        distro: String,
+    },
+    #[command(about = i18n::text("启动指定实例并核验 WSL 2 网络模式"))]
+    VerifyMode {
+        #[arg(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
         distro: String,
     },
     #[command(about = wslctl_windows::i18n::text("仅设置工具代理。自定义地址仅接受不含凭据的 http://主机:端口"))]
@@ -61,25 +77,41 @@ pub(super) enum Network {
         distro: Option<String>,
     },
 }
+fn set_mode(stage: &str, mode: &str, consent: ModeConsent) -> Result<Value> {
+    let status = if consent.yes {
+        nat::switch_mode(mode)?
+    } else {
+        nat::detect()?
+    };
+    let target = status.target_mode(mode)?;
+    Ok(json!({
+        "mode": "network", "stage": stage,
+        "management": {
+            "networkMode": status, "requestedMode": mode, "targetMode": target,
+            "dryRun": consent.dry_run, "manualRestart": consent.yes && status.state != "verified"
+        }
+    }))
+}
+
+fn verification(status: nat::Status, nat_only: bool) -> Value {
+    let failed = if nat_only {
+        !status.is_nat()
+    } else {
+        status.restricted()
+    };
+    json!({
+        "mode":"network", "stage": if nat_only { "verify-nat" } else { "verify-mode" },
+        "management":{"networkMode":status,"failed":failed}
+    })
+}
+
 pub(super) fn execute(cmd: Network) -> Result<Value> {
     let s = match cmd {
         Network::Show => preferences::load()?,
-        Network::SetNat { yes, dry_run } => {
-            let status = if yes {
-                wslctl_windows::nat::switch()?
-            } else {
-                wslctl_windows::nat::detect()?
-            };
-            return Ok(
-                json!({"mode":"network","stage":"set-nat","management":{"networkMode":status,"dryRun":dry_run,"manualRestart":yes&&status.state!="verified"}}),
-            );
-        }
-        Network::VerifyNat { distro } => {
-            let status = wslctl_windows::nat::verify(&distro)?;
-            return Ok(
-                json!({"mode":"network","stage":"verify-nat","management":{"networkMode":status,"failed":status.restricted()}}),
-            );
-        }
+        Network::SetNat(consent) => return set_mode("set-nat", "nat", consent),
+        Network::SetMode { mode, consent } => return set_mode("set-mode", &mode, consent),
+        Network::VerifyNat { distro } => return Ok(verification(nat::verify_nat(&distro)?, true)),
+        Network::VerifyMode { distro } => return Ok(verification(nat::verify(&distro)?, false)),
         Network::Test { distro } => {
             let result =
                 wslctl_windows::mirrors::compare(&preferences::load()?, distro.as_deref())?;
@@ -123,6 +155,32 @@ pub(super) fn execute(cmd: Network) -> Result<Value> {
         }
     };
     Ok(
-        json!({"mode":"network","stage":"preferences","management":{"networkMode":wslctl_windows::nat::detect().ok(),"proxyMode":s.mode_name(),"separateWslProxy":!s.guest.is_empty(),"sources":s.sources}}),
+        json!({"mode":"network","stage":"preferences","management":{"networkMode":nat::detect().ok(),"proxyMode":s.mode_name(),"separateWslProxy":!s.guest.is_empty(),"sources":s.sources}}),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn old_verifier_requires_nat_but_general_verifier_accepts_fallback() {
+        let mut status = nat::Status {
+            actual: Some("virtioproxy".into()),
+            configured: "nat".into(),
+            recommended: "mirrored",
+            state: "fallback",
+            candidate: None,
+        };
+        assert_eq!(
+            verification(status.clone(), true)["management"]["failed"],
+            true
+        );
+        assert_eq!(
+            verification(status.clone(), false)["management"]["failed"],
+            false
+        );
+        status.actual = Some("nat".into());
+        status.state = "verified";
+        assert_eq!(verification(status, true)["management"]["failed"], false);
+    }
 }

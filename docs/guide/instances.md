@@ -2,17 +2,31 @@
 
 ## Check WSL 2 networking
 
-Use the network badge in the title bar to check the configured mode and the mode reported by WSL. Opening the wizard leaves stopped distributions alone. **Start and verify** explicitly starts the named distribution. After explicit verification, a stopped distribution can reuse the result until Windows restarts. A running distribution is checked again before changes. New systems can prepare WSL before the first guest check.
+Click the network button in the title bar to compare the configured, active and recommended modes. Opening the wizard preserves your settings and leaves stopped distributions alone. **Start and verify** starts the named distribution to check the active mode.
 
-When a different mode is detected, you can inspect instances, export diagnostics, change app preferences and back up data. Save open work first. **Switch to NAT** backs up an existing `%USERPROFILE%\.wslconfig` alongside it and sets `networkingMode=nat`. This affects all your WSL 2 distributions. Restart WSL or Windows manually and check again. A policy, unsupported WSL version or fallback to VirtioProxy can prevent NAT from taking effect.
+| Choice | Effect |
+| --- | --- |
+| Automatic (`auto`) | When applied, this selects Mirrored on supported systems running Windows 11 22H2 or later. Other systems use NAT |
+| Mirrored (`mirrored`) | Mirrors Windows network interfaces in WSL |
+| NAT (`nat`) | Uses WSL's default address translation |
+| VirtioProxy / Consomme (`virtioproxy` or `consomme`) | Two names for the same [WSL networking mode](https://learn.microsoft.com/en-us/windows/wsl/wsl-config) |
+| None (`none`) | Disconnects WSL from the network. Select this only for offline work |
+
+wslctl recognizes an existing Bridged configuration. This deprecated mode is unavailable for new selections.
+
+**The change affects every WSL 2 distribution under your Windows account.** Save your work, select a mode and apply it. wslctl backs up an existing `%USERPROFILE%\.wslconfig` in the same folder and updates `networkingMode`. Restart WSL or Windows manually, then check the active mode again.
+
+WSL can fall back to another mode. wslctl accepts recognized modes and displays what is actually running. Unknown modes still restrict changes, with viewing and backups available. If a download fails or the proxy is unreachable, check your [network and proxy settings](network.md). Connection failures never trigger a mode switch.
 
 ~~~powershell
 .\wslctl-cli.exe network show --json
-.\wslctl-cli.exe network set-nat --dry-run
-.\wslctl-cli.exe network set-nat --yes
+.\wslctl-cli.exe network set-mode --mode auto --dry-run
+.\wslctl-cli.exe network set-mode --mode auto --yes
 # After restarting WSL or Windows
-.\wslctl-cli.exe network verify-nat --distro Debian-work
+.\wslctl-cli.exe network verify-mode --distro Debian-work
 ~~~
+
+Replace `auto` with a mode from the table to select it directly. The original `network set-nat` and `network verify-nat` commands remain available for NAT-specific workflows.
 
 ## Inspect an instance
 

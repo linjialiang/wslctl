@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0-rc.8 — Unreleased / 尚未发布
+
+- Choose a [WSL 2 network mode](docs/guide/instances.md) and check the active mode. Auto prefers Mirrored on supported systems and selects NAT otherwise.
+- 支持切换 [WSL 2 网络模式](docs/zh/guide/instances.md)并查看实际生效的模式。自动推荐优先选择 Mirrored，不支持时选用 NAT。
+
 ## 0.1.0-rc.7 — Unreleased / 尚未发布
 
 - Check WSL 2 networking on startup and before changes. Keep viewing and backups available when NAT cannot be confirmed. Manage directories, proxies and mirror tests in Settings.

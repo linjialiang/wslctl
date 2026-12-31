@@ -956,6 +956,23 @@ fn language_can_precede_or_follow_nested_subcommands_and_defaults_to_english() {
         help(&["--lang", "zh-CN", "network", "show", "--help"])
     );
     assert!(help(&["network", "show", "--help"]).contains("Show network settings"));
+    let modes = help(&["network", "set-mode", "--help"]);
+    for key in [
+        "auto",
+        "mirrored",
+        "nat",
+        "virtioproxy",
+        "consomme",
+        "none",
+        "--dry-run",
+        "--yes",
+    ] {
+        assert!(modes.contains(key), "{modes}");
+    }
+    assert!(modes.contains("Switch the WSL 2 network mode"));
+    assert!(
+        help(&["network", "set-mode", "--help", "--lang=zh-CN"]).contains("切换 WSL 2 网络模式")
+    );
     let default = help(&["set-default", "--help"]);
     assert!(default.contains("Set the default WSL instance"));
     for flag in ["--distro", "--dry-run", "--yes", "--json"] {
@@ -1135,10 +1152,18 @@ fn accounts_require_explicit_id_and_protect_secrets_and_destructive_operations()
 }
 
 #[test]
-fn nat_switch_requires_explicit_consent_and_verification_requires_one_target() {
+fn network_mode_switch_requires_consent_and_verification_requires_one_target() {
     for options in [
         &["set-nat"][..],
         &["set-nat", "--yes", "--dry-run"],
+        &["set-mode", "--yes"],
+        &["set-mode", "--mode", "mirrored"],
+        &["set-mode", "--mode", "auto", "--dry-run", "--yes"],
+        &["set-mode", "--mode", "bridged", "--dry-run"],
+        &["set-mode", "--mode", "other", "--dry-run"],
+        &["verify-mode"],
+        &["verify-mode", "--distro", ""],
+        &["verify-mode", "--distro", "A", "--distro", "B"],
         &["verify-nat"],
         &["verify-nat", "--distro", "A", "--distro", "B"],
     ] {

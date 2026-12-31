@@ -31,7 +31,8 @@
 | `cleanup-stale` | 用 `--distro <名称> --dry-run` 预览单个目录已丢失的实例。[清理失效注册](../guide/backup.md#清理失效注册)需 `--registration-id`、`--confirm-name` 和 `--no-backup` |
 | `accounts` | [账号管理](../guide/ssh.md)。支持 `list`、`create`、`shell`、`default`、`password`、`disable-password`、`delete`、`ssh` |
 | `ssh-keys` | [管理登录密钥](../guide/ssh.md)。用 `--uid` 或 `--root` 指定账号，可选 `--apply`、`--rotate`、`--bind`、`--clear` |
-| `network set-nat`、`network verify-nat` | [切换并核验 WSL 2 NAT](../guide/instances.md) |
+| `network set-mode`、`network verify-mode` | 用 `--mode` [选择 WSL 2 网络模式](../guide/instances.md)，用 `--dry-run` 预览或 `--yes` 应用。核验实际模式时指定 `--distro <名称>` |
+| `network set-nat`、`network verify-nat` | 保留原有命令，分别用于切换到 NAT 和专门核验 NAT |
 | `network show`、`network set`、`network test` | [检查或设置代理与镜像](../guide/network.md)。`set --mode system\|direct\|manual --yes` 保存连接方式。系统或手动模式可另加 `--wsl-address`，手动模式还需 `--address`。带 `--distro` 的测试会启动指定受管 Debian 实例 |
 | `diagnostics` | 生成[导出诊断](diagnostics.md)。`--snapshot` 只读取本地事件和待办信息 |
 

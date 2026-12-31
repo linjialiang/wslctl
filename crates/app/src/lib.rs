@@ -216,7 +216,7 @@ enum Action {
     SshKeys(keys::Options),
     #[command(subcommand, about=i18n::text("管理指定 WSL 2 实例的账号和 SSH 服务。检查会启动实例，变更需 --yes"))]
     Accounts(accounts::Command),
-    #[command(about = wslctl_windows::i18n::text("独立代理、下载源配置与测速"))]
+    #[command(about = wslctl_windows::i18n::text("WSL 2 网络模式、代理、下载源配置与测速"))]
     #[command(subcommand)]
     Network(network::Network),
     #[command(about = wslctl_windows::i18n::text("修复与续装"))]
@@ -955,6 +955,16 @@ pub fn command_line() -> ExitCode {
             v["error"] = json!("已中断，请检查各实例备份结果");
             (130, v)
         }
+        Ok(mut v) if v["mode"] == "network" && v["management"]["failed"] == true => {
+            let error = if v["stage"] == "verify-nat" {
+                wslctl_windows::nat::NOT_NAT
+            } else {
+                wslctl_windows::nat::BLOCKED
+            };
+            v["errorCode"] = json!(error.reason);
+            v["error"] = json!(error.message);
+            (error.code, v)
+        }
         Ok(mut v) if v["management"]["failed"] == true => {
             v["errorCode"] = json!("backup.partial");
             v["error"] = json!("部分或全部实例备份失败，请检查逐项结果");
@@ -990,6 +1000,9 @@ pub fn command_line() -> ExitCode {
         Err(e) => {
             let recovery = match e.reason {
                 "instance.set-default" => "instances --json",
+                "network.mode-required"
+                | "network.nat-required"
+                | "network.mirrored-unavailable" => "network show --json",
                 code if code.starts_with("ssh.") => "ssh-keys",
                 code if code.starts_with("accounts.") => "accounts list",
                 _ if e.code == 3 => "resume --yes",

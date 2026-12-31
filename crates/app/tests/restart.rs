@@ -15,6 +15,8 @@ mod catalog;
 mod cleanup;
 #[path = "../src/gui/distribution.rs"]
 mod distribution;
+#[path = "../src/gui/nat.rs"]
+mod nat;
 #[path = "../src/gui/paths.rs"]
 mod paths;
 #[path = "../src/gui/preferences.rs"]
@@ -1408,9 +1410,9 @@ fn restricted_mode_retains_backup_but_prevents_install_and_mutations() {
     win.set_size(slint::PhysicalSize::new(960, 680));
     ui.show().unwrap();
     ui.set_nat_locked(true);
-    ui.set_nat_state("unsupported".into());
-    ui.set_nat_configured("mirrored".into());
-    ui.set_nat_actual("mirrored".into());
+    ui.set_nat_state("unknown".into());
+    ui.set_nat_configured("default".into());
+    ui.set_nat_actual("unknown".into());
     ui.set_page(3);
     ui.set_rows(slint::ModelRc::from(
         [InstanceRow {
@@ -1446,17 +1448,107 @@ fn restricted_mode_retains_backup_but_prevents_install_and_mutations() {
     assert!(rx.try_recv().is_err());
     click(&ui, 70., 201.);
     assert_eq!(rx.try_recv().unwrap(), "archives");
+}
+
+#[test]
+fn network_dialog_applies_only_explicit_choices_and_keeps_known_modes_usable() {
+    use wslctl_windows::nat::Status;
+    let win = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    slint::platform::set_platform(Box::new(Headless(win.clone()))).unwrap();
+    let ui = Wizard::new().unwrap();
+    win.set_size(slint::PhysicalSize::new(960, 680));
+    ui.show().unwrap();
+    ui.set_page(3);
+    nat::connect(&ui);
+    let (tx, rx) = std::sync::mpsc::channel();
+    ui.on_manage(move |op| tx.send(op.to_string()).unwrap());
+    for (actual, state) in [
+        ("mirrored", "verified"),
+        ("nat", "fallback"),
+        ("none", "verified"),
+        ("bridged", "verified"),
+        ("virtioproxy", "fallback"),
+        ("consomme", "verified"),
+        ("nat", "restart"),
+    ] {
+        let configured = if state == "verified" {
+            actual
+        } else {
+            "mirrored"
+        };
+        nat::display(
+            &ui,
+            Ok(Status {
+                configured: configured.into(),
+                actual: Some(actual.into()),
+                recommended: "mirrored",
+                state,
+                candidate: Some("Work".into()),
+            }),
+            true,
+        );
+        assert!(!ui.get_nat_locked());
+        assert!(ui.get_panel().is_empty());
+        click(&ui, 70., 167.);
+        assert_eq!(rx.try_recv().unwrap(), "install");
+    }
+    click(&ui, 709., 22.);
+    assert_eq!(ui.get_panel(), "nat");
     let (cmd, ops) = std::sync::mpsc::channel();
     ui.on_nat_action(move |op| cmd.send(op.to_string()).unwrap());
-    ui.set_panel("nat".into());
-    click(&ui, 650., 458.);
-    assert_eq!(ops.try_recv().unwrap(), "switch");
-    ui.set_nat_state("stopped".into());
-    ui.set_nat_actual("".into());
-    ui.set_nat_configured("default".into());
-    ui.set_nat_candidate("Work".into());
-    click(&ui, 650., 458.);
-    assert_eq!(ops.try_recv().unwrap(), "verify");
+    assert_eq!(ui.get_nat_selection(), 0);
+    for (i, mode) in ["auto", "mirrored", "nat", "virtioproxy", "none"]
+        .iter()
+        .enumerate()
+    {
+        ui.set_nat_selection(i as i32);
+        select_language(&ui, i % 2 == 0);
+        assert_eq!(ui.get_nat_selection(), i as i32);
+        assert!(ops.try_recv().is_err());
+        click(&ui, 675., 537.);
+        assert_eq!(ops.try_recv().unwrap(), format!("apply:{mode}"));
+    }
+    ui.set_nat_selection(1);
+    ui.set_nat_recommended("nat".into());
+    click(&ui, 675., 537.);
+    assert!(
+        ops.try_recv().is_err(),
+        "unsupported Mirrored must not be applied"
+    );
+    click(&ui, 570., 537.);
+    assert_eq!(ops.try_recv().unwrap(), "refresh");
     click(&ui, 40., 175.);
+    assert_eq!(ops.try_recv().unwrap(), "close");
+}
+
+#[test]
+fn network_dialog_at_minimum_size_keeps_verify_and_apply_separate() {
+    let win = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    slint::platform::set_platform(Box::new(Headless(win.clone()))).unwrap();
+    let ui = Wizard::new().unwrap();
+    win.set_size(slint::PhysicalSize::new(500, 340));
+    ui.show().unwrap();
+    let (cmd, ops) = std::sync::mpsc::channel();
+    ui.on_nat_action(move |op| cmd.send(op.to_string()).unwrap());
+    nat::display(
+        &ui,
+        Ok(wslctl_windows::nat::Status {
+            configured: "default".into(),
+            actual: None,
+            recommended: "nat",
+            state: "stopped",
+            candidate: Some("Work".into()),
+        }),
+        true,
+    );
+    assert_eq!(ui.get_panel(), "nat");
+    assert!(ui.get_nat_locked());
+    click(&ui, 410., 260.);
+    assert_eq!(ops.try_recv().unwrap(), "apply:auto");
+    click(&ui, 289., 260.);
+    assert_eq!(ops.try_recv().unwrap(), "verify");
+    click(&ui, 168., 260.);
+    assert_eq!(ops.try_recv().unwrap(), "refresh");
+    click(&ui, 56., 260.);
     assert_eq!(ops.try_recv().unwrap(), "close");
 }

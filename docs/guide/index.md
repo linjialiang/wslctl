@@ -2,7 +2,7 @@
 
 ## Find a task
 
-- **Preflight checks** checks virtualization, disk space and WSL prerequisites. Check the [NAT indicator](instances.md) before making changes.
+- Use **Preflight checks** to review virtualization, disk space and WSL prerequisites. Check the [WSL 2 network mode](instances.md) in the title bar before making changes.
 - **Export diagnostics** saves a local snapshot or diagnostic archive to help investigate failures. Review it before sharing.
 - **Repair & resume** inspects pending setup and offers the appropriate recovery action.
 - **Settings** lets you browse for the installation root and backup folder. Paste a path in the address bar to jump to a hidden folder. Defaults are `%LOCALAPPDATA%\wslctl\instances` and `%LOCALAPPDATA%\wslctl\backups`. **Restore defaults** changes the draft. **Save** applies the folders and network settings to subsequent work.

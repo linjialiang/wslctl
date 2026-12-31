@@ -1189,12 +1189,16 @@ fn execute_bound(
     )
 }
 
-pub(crate) fn diagnostic_host() -> Value {
-    let build = RegKey::predef(HKEY_LOCAL_MACHINE)
+pub(crate) fn windows_build() -> Option<u32> {
+    RegKey::predef(HKEY_LOCAL_MACHINE)
         .open_subkey(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion")
         .ok()
         .and_then(|k| k.get_value::<String, _>("CurrentBuildNumber").ok())
-        .and_then(|b| b.parse::<u32>().ok());
+        .and_then(|b| b.parse::<u32>().ok())
+}
+
+pub(crate) fn diagnostic_host() -> Value {
+    let build = windows_build();
     let (x64, virt) = native::platform();
     let wsl = if let Ok(Runtime::Installed([a, b, c])) = runtime() {
         Some(format!("{a}.{b}.{c}"))
@@ -1364,12 +1368,7 @@ pub(crate) fn network_mode(id: &str) -> Result<String> {
         8,
     )?;
     let mode = out.text.trim().to_ascii_lowercase();
-    if out.code == 0
-        && matches!(
-            mode.as_str(),
-            "nat" | "mirrored" | "bridged" | "none" | "virtioproxy" | "consomme"
-        )
-    {
+    if out.code == 0 && crate::nat::canonical(&mode).is_some() {
         Ok(mode)
     } else {
         Err(crate::nat::BLOCKED)

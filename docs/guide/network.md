@@ -20,7 +20,7 @@ wslctl checks the paths again when you save. If the proxy or source settings fai
 ## Test the connection
 
 1. Choose a mode and click **Test** next to it. A green check means Windows could retrieve the Microsoft distribution catalog. A red cross indicates a connection or validation failure.
-2. Enter a registered WSL 2 instance name and click **Run test** on the **WSL test** row. This starts that instance, confirms NAT mode and tests the connection using the instance’s `curl`.
+2. Enter a registered WSL 2 instance name and click **Run test** on the **WSL test** row. This starts that instance, checks its network mode and tests the connection using the instance’s `curl`.
 3. If the two results differ, check the proxy listener and firewall. You can specify a separate proxy for WSL while keeping Windows settings intact.
 
 | Mode | Behavior |
@@ -30,6 +30,8 @@ wslctl checks the paths again when you save. If the proxy or source settings fai
 | Manual HTTP | Enter `http://host:port`. Only unauthenticated HTTP proxies are supported. Leave credentials out of the address |
 
 In [WSL NAT mode](instances.md), Linux loopback refers to the instance itself. When the WSL field is blank, wslctl maps a Windows loopback proxy to the verified host gateway and keeps the port. A service bound only to Windows loopback may be unreachable there. Supply a separate WSL address if your system uses a per-URL proxy script. wslctl leaves firewall rules alone and stops on proxy failure.
+
+Changing network mode preserves the proxy settings. If the gateway check fails in [Mirrored mode](https://learn.microsoft.com/en-us/windows/wsl/networking#mirrored-mode-networking), try entering the Windows proxy's IPv4 loopback address and actual port in **WSL proxy**, for example `http://127.0.0.1:1080`. Run the WSL test again. None disables WSL networking.
 
 ## Check download sources
 

@@ -399,7 +399,7 @@ fn finish(ui: &Wizard, out: Result<Outcome>, auto: bool) {
     }
     distribution::clear(ui);
     runtime::clear(ui);
-    if matches!(&out, Err(e) if e.reason == "network.nat-required") {
+    if matches!(&out, Err(e) if e.reason == "network.mode-required") {
         ui.invoke_nat_action("blocked".into());
     }
     ui.set_online_failure(matches!(&out, Err(e) if e.reason.starts_with("windows.wsl-online-")));

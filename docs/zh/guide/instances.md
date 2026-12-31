@@ -2,17 +2,31 @@
 
 ## 检查 WSL 2 网络模式
 
-从标题栏的网络按钮查看配置模式和实际运行模式。启动向导不会主动唤醒已停止的实例。选择「启动并验证」会启动提示中的实例。手动验证通过后，已停止实例在本次 Windows 启动期间可沿用结果。运行中的实例在变更前会重新检测。全新系统可先准备 WSL 平台。
+点击标题栏的网络按钮，查看配置模式、实际模式和推荐模式。打开向导会保留现有配置，不会主动唤醒已停止的实例。选择「启动并验证」会启动提示中的实例并核验实际模式。
 
-非 NAT 模式下可查看实例、导出诊断、修改应用偏好及备份数据。先保存工作，再选择「切换到 NAT」。程序会在原文件旁备份已有的 `%USERPROFILE%\.wslconfig`，并写入 `networkingMode=nat`。变更影响当前账号的所有 WSL 2 实例。请手动重启 WSL 或 Windows 后重新检测。若仍受限，请检查系统策略、WSL 版本和实际网络模式是否回退到了 VirtioProxy。
+| 选项 | 作用 |
+| --- | --- |
+| 自动推荐（`auto`） | 点击应用时，在支持镜像模式的 Windows 11 22H2 及以上系统优先选择 Mirrored，否则选用 NAT |
+| Mirrored（`mirrored`） | 将 Windows 网络接口镜像到 WSL |
+| NAT（`nat`） | 使用 WSL 默认的网络地址转换 |
+| VirtioProxy / Consomme（`virtioproxy` 或 `consomme`） | 同一种 [WSL 网络模式](https://learn.microsoft.com/zh-cn/windows/wsl/wsl-config)的新旧名称 |
+| None（`none`） | 断开 WSL 网络，仅适用于离线操作 |
+
+Bridged 桥接模式已弃用，仍可识别已有配置，向导和 CLI 均不提供切换到该模式的选项。
+
+**切换会影响当前 Windows 账号下的所有 WSL 2 实例。** 请先保存工作，选择模式后应用。wsl 管家会在原目录备份已有的 `%USERPROFILE%\.wslconfig` 并更新 `networkingMode`。请手动重启 WSL 或 Windows，然后重新检测。
+
+WSL 可能回退到其他模式。wsl 管家显示实际生效的模式，已识别的模式均可使用。未知模式仍会限制变更，保留查看和备份功能。若下载失败或代理不可用，请自行检查[网络与代理设置](network.md)。连接失败不会触发自动切换。
 
 ~~~powershell
 .\wslctl-cli.exe network show --json
-.\wslctl-cli.exe network set-nat --dry-run
-.\wslctl-cli.exe network set-nat --yes
+.\wslctl-cli.exe network set-mode --mode auto --dry-run
+.\wslctl-cli.exe network set-mode --mode auto --yes
 # 手动重启 WSL 或 Windows 后
-.\wslctl-cli.exe network verify-nat --distro Debian-work
+.\wslctl-cli.exe network verify-mode --distro Debian-work
 ~~~
+
+将 `auto` 换成表中的模式参数即可指定模式。原有的 `network set-nat` 和 `network verify-nat` 命令仍可用于切换和核验 NAT。
 
 ## 查看实例
 

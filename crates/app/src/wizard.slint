@@ -1,4 +1,4 @@
-import { NatDialog } from "nat-dialog.slint";
+import { NatDialog, NetworkModes } from "nat-dialog.slint";
 import { AccountPanel, AccountRow } from "accounts.slint";
 export { AccountRow }
 import { Ui } from "labels.slint";
@@ -105,6 +105,9 @@ export component Wizard inherits Window {
     in property <string> nat-state;
     in property <string> nat-actual;
     in property <string> nat-configured;
+    in property <string> nat-recommended;
+    in-out property <int> nat-selection;
+    changed panel => { if root.panel == "nat" { root.nat-selection = 0; } }
     in property <string> nat-candidate;
     in property <string> nat-error;
     callback nat-action(string);
@@ -454,7 +457,9 @@ export component Wizard inherits Window {
         x: root.width - 310px; y: 6px; width: 128px; height: 32px;
         enabled: !root.locked;
         text: root.nat-busy ? Ui.checking : root.nat-locked ? Ui.nat-restricted :
-            root.nat-state == "verified" ? "✓  NAT" : Ui.nat-verify;
+            root.nat-actual != "" && root.nat-actual != "unknown" ?
+                (root.nat-state == "restart" ? "↻  " : "✓  ") + NetworkModes.label(root.nat-actual) :
+            Ui.nat-verify;
         clicked => {root.nat-action("open");}
     }
     surface := ScrollView {
@@ -1375,6 +1380,7 @@ export component Wizard inherits Window {
     if root.panel == "nat": NatDialog {
         configured: root.nat-configured; actual: root.nat-actual; state: root.nat-state; error: root.message(root.nat-error);
         candidate: root.nat-candidate; busy: root.nat-busy;
+        recommended: root.nat-recommended; selection <=> root.nat-selection;
         action(act) => {root.nat-action(act);}
     }
     // Language is available during progress and modal confirmations too.

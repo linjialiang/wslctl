@@ -23,7 +23,7 @@ Use Windows 10/11 x64 (build 19041 or later) with hardware virtualization, Inter
 
 1. Open `wslctl.exe`. Choose **English** or **简体中文** from the language menu in the upper right. The wizard remembers your choice for your Windows account.
 2. Select **Preflight checks** in the sidebar. Prepare the WSL platform if required, then select a distribution, an unused name and a local folder.
-3. Check **Settings** for storage folders, proxy and download sources. The application checks [WSL 2 NAT](docs/guide/instances.md) before setup.
+3. Check **Settings** for storage folders, proxy and download sources. Use the network button in the title bar to review or change [WSL 2 networking](docs/guide/instances.md).
 4. For managed Debian, review the Linux account, package source and selected tools before confirming. Keep the program in place through any restart.
 5. Choose your [accounts and SSH access](docs/guide/ssh.md). SSH defaults to port 22. Choose an available port per instance. Save the one-time credentials before acknowledging. An exported CSV contains plaintext passwords.
 

@@ -31,7 +31,8 @@ Run `wslctl-cli.exe [--lang en|zh-CN] <command> [options]` from a Windows termin
 | `cleanup-stale` | Preview one missing folder with `--distro <name> --dry-run`. [Cleaning up a stale registration](../guide/backup.md#clean-up-a-stale-registration) requires `--registration-id`, `--confirm-name` and `--no-backup` |
 | `accounts` | [Manage accounts](../guide/ssh.md) with `list`, `create`, `shell`, `default`, `password`, `disable-password`, `delete` and `ssh` |
 | `ssh-keys` | [Manage keys](../guide/ssh.md) with `--uid` or `--root` and one of `--apply`, `--rotate`, `--bind` or `--clear` |
-| `network set-nat`, `network verify-nat` | [Switch and check WSL 2 NAT](../guide/instances.md) |
+| `network set-mode`, `network verify-mode` | [Select a WSL 2 network mode](../guide/instances.md) with `--mode` and either `--dry-run` or `--yes`. Verify the active mode with `--distro <name>` |
+| `network set-nat`, `network verify-nat` | Compatibility commands. Set NAT or check specifically for NAT |
 | `network show`, `network set`, `network test` | [Inspect or configure proxies and mirrors](../guide/network.md). Use `set --mode system\|direct\|manual --yes` and optional `--wsl-address` for System or Manual. Manual requires `--address`. Testing with `--distro` starts a managed Debian instance |
 | `diagnostics` | Write a [diagnostic report](diagnostics.md). `--snapshot` reads only saved events and local task data |
 

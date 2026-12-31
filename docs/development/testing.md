@@ -1,6 +1,8 @@
 # Testing and acceptance
 
-Exercise NAT, mirrored, fallback and stopped distributions. Check that restricted actions fail at both entry points and that backups still work. Verify folder selection, live proxy resolution, per-source throughput and stale responses. Test account replacement, disabled login shells, port collisions, root public-key access, key rotation, one-time CSV export and recovery after interruption. Verify that the firewall, third-party SSH entries and other instances are preserved.
+Check both the wizard and CLI with Mirrored, NAT, VirtioProxy and Consomme, None, existing Bridged configurations, WSL fallback and stopped distributions. Confirm that recognized modes allow normal operations and unknown modes still protect writes while allowing backups. Test the automatic choice on both sides of the Windows 11 22H2 threshold. Verify that preview, startup, download timeouts and proxy failures leave the configuration unchanged. Test the original NAT commands and preservation of unrelated `.wslconfig` settings.
+
+Verify folder selection, live proxy resolution, per-source throughput and stale responses. Test account replacement, disabled login shells, port collisions, root public-key access, key rotation, one-time CSV export and recovery after interruption. Verify that the firewall, third-party SSH entries and other instances are preserved.
 
 Run automated checks in isolation. Only an authorized, recoverable Windows test machine can supply hardware results. The user's successful Windows 11 LTSC install was WSL DevKit. Record wslctl acceptance independently.
 
