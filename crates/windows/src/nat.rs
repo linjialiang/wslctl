@@ -12,15 +12,13 @@ pub struct Status {
     pub state: &'static str,
     #[serde(skip)]
     pub candidate: Option<String>,
+    #[serde(skip)]
+    pub candidate_id: Option<String>,
 }
 impl Status {
-    pub fn restricted(&self) -> bool {
-        // An older mode can still be active until the VM restarts.
-        match self.state {
-            "verified" | "fallback" | "bootstrap" | "idle" => false,
-            "restart" => self.actual.as_deref().and_then(canonical).is_none(),
-            _ => true,
-        }
+    /// The explicit CLI verifier needs a live reading. Operations never depend on it.
+    pub fn has_runtime_mode(&self) -> bool {
+        self.actual.as_deref().and_then(canonical).is_some()
     }
     pub fn target_mode(&self, choice: &str) -> Result<&'static str> {
         resolve(choice, self.recommended)
@@ -45,32 +43,65 @@ pub(crate) fn canonical(mode: &str) -> Option<&'static str> {
 }
 
 #[cfg(any(windows, test))]
-fn recommendation(build: Option<u32>) -> &'static str {
-    if build.is_some_and(|b| b >= 22621) {
-        "mirrored"
-    } else {
-        "nat"
+const RECOMMENDED: &str = "mirrored";
+
+/// Ignore warning lines, even ones that mention a mode by name. WSL can
+/// prepend a UTF-16 diagnostic to a guest's UTF-8 stdout on startup.
+#[cfg(any(windows, test))]
+pub(crate) fn decode_mode(bytes: &[u8]) -> String {
+    let bytes = bytes.strip_prefix(&[0xff, 0xfe]).unwrap_or(bytes);
+    String::from_utf8_lossy(bytes).replace('\0', "")
+}
+
+#[cfg(any(windows, test))]
+pub(crate) fn runtime_mode(code: i32, text: &str) -> Option<String> {
+    if code != 0 {
+        return None;
     }
+    let mut result = None;
+    for line in text.lines() {
+        let name = line
+            .trim()
+            .trim_start_matches('\u{feff}')
+            .trim()
+            .to_ascii_lowercase();
+        let Some(mode) = canonical(&name) else {
+            continue;
+        };
+        if result
+            .as_deref()
+            .and_then(canonical)
+            .is_some_and(|seen| seen != mode)
+        {
+            return None;
+        }
+        result = Some(name);
+    }
+    result
+}
+
+/// Rechecking a running guest does not restart the shared WSL VM. Only a
+/// kernel boot after the configuration change proves a pending mismatch is
+/// an actual fallback, even when individual distributions were restarted.
+#[cfg(any(windows, test))]
+fn restarted_since(stat: &str, changed: u64) -> bool {
+    stat.lines()
+        .find_map(|line| line.strip_prefix("btime "))
+        .and_then(|time| time.trim().parse::<u64>().ok())
+        .is_some_and(|boot| boot > changed)
 }
 
 fn resolve(choice: &str, recommended: &str) -> Result<&'static str> {
-    match canonical(if choice == "auto" {
+    canonical(if choice == "auto" {
         recommended
     } else {
         choice
-    }) {
-        Some("mirrored") if recommended != "mirrored" => Err(Failure::new(
-            "network",
-            "network.mirrored-unavailable",
-            "镜像模式需要 Windows 11 22H2 或更高版本，请选择自动推荐或 NAT。",
-        )),
-        Some(mode @ ("nat" | "mirrored" | "virtioproxy" | "none")) => Ok(mode),
-        _ => Err(Failure::new(
-            "network",
-            "network.mode-invalid",
-            "请选择可切换的 WSL 2 网络模式。",
-        )),
-    }
+    })
+    .ok_or(Failure::new(
+        "network",
+        "network.mode-invalid",
+        "请选择可切换的 WSL 2 网络模式。",
+    ))
 }
 pub const NOT_NAT: Failure = Failure::new(
     "network",
@@ -144,6 +175,7 @@ fn status(
         recommended,
         state,
         candidate,
+        candidate_id: None,
     }
 }
 
@@ -258,6 +290,52 @@ fn parse(raw: &[u8], target: Option<&str>) -> Result<(String, Vec<u8>)> {
     Ok((configured, encoded))
 }
 
+// A passive check must not create application state on a fresh installation.
+// Once a lock file exists, skip a conflicting probe rather than racing a stop.
+#[cfg(any(windows, test))]
+fn read_probe_lock(file: &std::path::Path) -> Result<Option<std::fs::File>> {
+    match wslctl_storage::Store::read_lock(file) {
+        Ok(guard) => Ok(Some(guard)),
+        Err(wslctl_storage::Error::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(crate::recovery::storage(e)),
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn probe_lock() -> Result<Option<std::fs::File>> {
+    let file = crate::native::local()?.join("state-v3").join("task.lock");
+    crate::host::path_check(&file)?;
+    read_probe_lock(&file)
+}
+
+#[cfg(any(windows, test))]
+fn probe_target<'a>(
+    targets: &'a [crate::management::Instance],
+    requested: Option<(&str, Option<&str>)>,
+) -> Result<Option<&'a crate::management::Instance>> {
+    let eligible = |i: &crate::management::Instance| {
+        i.version == 2
+            && i.backup()
+            && i.kind != crate::management::Kind::Linked
+            && crate::deployment::debian::registration_id(&i.id)
+    };
+    if let Some((name, expected_id)) = requested {
+        let mut matches = targets.iter().filter(|i| i.name == name);
+        let target = matches.next().ok_or(BLOCKED)?;
+        if matches.next().is_some()
+            || !eligible(target)
+            || expected_id.is_some_and(|id| !target.id.eq_ignore_ascii_case(id))
+        {
+            return Err(BLOCKED);
+        }
+        return Ok(Some(target));
+    }
+    Ok(targets
+        .iter()
+        .find(|i| eligible(i) && i.running)
+        .or_else(|| targets.iter().find(|i| eligible(i))))
+}
+
 #[cfg(windows)]
 mod windows {
     use super::*;
@@ -285,7 +363,7 @@ mod windows {
             Err(e) if e.kind() == io::ErrorKind::NotFound => (),
             Err(_) => return None,
         }
-        // A pre-upgrade NAT check can never authorize another mode.
+        // Legacy verification stamps only describe NAT.
         if matches!(configured, "nat" | "default") {
             for (name, mark) in [
                 ("NatRestartBoot", Mark::Pending),
@@ -326,17 +404,23 @@ mod windows {
             .map_err(|_| CONFIG)?;
         Ok(Some(bytes))
     }
-    pub(super) fn configured() -> Result<String> {
+    fn configured() -> Result<String> {
         let file = native::profile()?.join(".wslconfig");
         Ok(parse(&read(&file)?.unwrap_or_default(), None)?.0)
     }
-    fn inspect(allow_start: Option<&str>) -> Result<Status> {
-        let config = configured()?;
-        let compatible = config != "unknown";
-        let recommended = recommendation(host::windows_build());
-        if allow_start.is_some() && !compatible {
-            return Err(BLOCKED);
+    fn write_lock() -> Result<wslctl_storage::Store> {
+        let state = native::local()?.join("state-v3");
+        host::path_check(&state.join("task.lock"))?;
+        wslctl_storage::Store::lock(&state).map_err(crate::recovery::storage)
+    }
+    // Callers already hold a shared or exclusive task guard. Do not reacquire
+    // it while reading back the state after a configuration change.
+    fn inspect(allow_start: Option<(&str, Option<&str>)>, nat_only: bool) -> Result<Status> {
+        let config = configured().unwrap_or_else(|_| "unknown".into());
+        if nat_only && !matches!(config.as_str(), "nat" | "default") {
+            return Err(NOT_NAT);
         }
+        let recommended = RECOMMENDED;
         // A checkpoint deliberately blocks all wsl.exe calls until the platform
         // update finishes. Only platform preparation may cross that barrier.
         if let Err(e) = host::wizard::platform::gate() {
@@ -347,30 +431,27 @@ mod windows {
                 return Err(e);
             }
             let mut result = status(config, None, None, None, recommended);
-            if compatible {
-                result.state = "platform";
-            }
+            result.state = "platform";
             return Ok(result);
         }
         let stamp = mark(&config);
-        let targets = host::manager::network_targets()?;
-        let eligible = |i: &crate::management::Instance| {
-            i.version == 2 && i.backup() && i.kind != crate::management::Kind::Linked
+        let targets = match host::manager::network_targets() {
+            Ok(items) => items,
+            Err(e) if allow_start.is_some() || e.code == 130 => return Err(e),
+            // A failed inventory must not hide a readable .wslconfig or
+            // misreport a completed preference change as a failed write.
+            Err(_) => {
+                return Ok(status(
+                    config,
+                    Some("unknown".into()),
+                    None,
+                    stamp,
+                    recommended,
+                ));
+            }
         };
-        let candidate = targets
-            .iter()
-            .find(|i| eligible(i) && i.running)
-            .or_else(|| targets.iter().find(|i| eligible(i)));
-        let target = if let Some(name) = allow_start {
-            Some(
-                targets
-                    .iter()
-                    .find(|i| i.name == name && eligible(i))
-                    .ok_or(BLOCKED)?,
-            )
-        } else {
-            candidate.filter(|i| i.running)
-        };
+        let candidate = probe_target(&targets, allow_start)?;
+        let target = candidate.filter(|i| i.running || allow_start.is_some());
         let actual = if let Some(i) = target {
             Some(host::network_mode(&i.id).unwrap_or_else(|_| "unknown".into()))
         } else if targets.iter().any(|i| i.version == 2 && i.running) {
@@ -385,45 +466,61 @@ mod windows {
             stamp,
             recommended,
         );
-        if target.is_none() && result.state == "unknown" && candidate.is_some() {
+        result.candidate_id = candidate.map(|i| i.id.clone());
+        if result.state == "restart"
+            && let Some(item) = target
+            && let Ok(changed) = native::profile()?
+                .join(".wslconfig")
+                .symlink_metadata()
+                .and_then(|m| m.modified())
+            && let Ok(since_epoch) = changed.duration_since(std::time::UNIX_EPOCH)
+            && host::guest_kernel_stat(&item.id)
+                .is_ok_and(|stat| restarted_since(&stat, since_epoch.as_secs()))
+        {
+            result.state = "fallback";
+        }
+        if target.is_none()
+            && matches!(result.state, "unknown" | "unsupported")
+            && candidate.is_some()
+        {
             result.state = "stopped";
         }
         Ok(result)
     }
     pub fn detect() -> Result<Status> {
-        inspect(None)
+        let _guard = probe_lock()?;
+        inspect(None, false)
     }
-    fn confirmed(mut result: Status) -> Result<Status> {
-        // An explicit probe confirms what WSL actually runs. A policy or a
-        // fallback may leave it different from the user's chosen setting.
-        if result.state == "restart" && result.actual.is_some() {
-            result.state = "fallback";
-        }
+    fn confirmed(result: Status) -> Result<Status> {
         if matches!(result.state, "verified" | "fallback") {
             record(&result.configured, Mark::Verified)?;
         }
         Ok(result)
     }
     pub fn verify(name: &str) -> Result<Status> {
-        confirmed(inspect(Some(name))?)
+        let _guard = write_lock()?;
+        confirmed(inspect(Some((name, None)), false)?)
+    }
+    /// The UI authorized the displayed registration, not a replacement with the same name.
+    pub fn verify_candidate(name: &str, id: &str) -> Result<Status> {
+        let _guard = write_lock()?;
+        confirmed(inspect(Some((name, Some(id))), false)?)
+    }
+    /// Preserve the legacy refusal to start a non-NAT configuration.
+    pub fn verify_nat(name: &str) -> Result<Status> {
+        let _guard = write_lock()?;
+        confirmed(inspect(Some((name, None)), true)?)
     }
     /// User-initiated recheck. A passive status query never modifies preferences.
     pub fn recheck() -> Result<Status> {
-        confirmed(detect()?)
-    }
-    pub fn require_running(id: &str) -> Result<()> {
-        if configured()? == "unknown" {
-            return Err(BLOCKED);
-        }
-        host::network_mode(id).map(drop)
+        let _guard = write_lock()?;
+        confirmed(inspect(None, false)?)
     }
     pub fn switch_mode(choice: &str) -> Result<Status> {
-        let target = resolve(choice, recommendation(host::windows_build()))?;
+        let target = resolve(choice, RECOMMENDED)?;
         let root = native::profile()?;
         let file = root.join(".wslconfig");
-        let state = native::local()?.join("state-v3");
-        host::path_check(&state.join("task.lock"))?;
-        let _lock = wslctl_storage::Store::lock(&state).map_err(|_| CONFIG)?;
+        let _guard = write_lock()?;
         let previous = read(&file)?;
         let (_, bytes) = parse(previous.as_deref().unwrap_or_default(), Some(target))?;
         if previous.as_ref() != Some(&bytes) {
@@ -453,7 +550,7 @@ mod windows {
             }
             record(target, Mark::Pending)?;
         }
-        let result = detect()?;
+        let result = inspect(None, false)?;
         if result.state == "verified" {
             record(&result.configured, Mark::Verified)?;
         }
@@ -478,42 +575,63 @@ pub fn verify(_: &str) -> Result<Status> {
 pub fn switch_mode(_: &str) -> Result<Status> {
     Err(BLOCKED)
 }
-/// Preserve the legacy command's refusal to start a non-NAT configuration.
-pub fn verify_nat(name: &str) -> Result<Status> {
-    #[cfg(windows)]
-    if !matches!(windows::configured()?.as_str(), "nat" | "default") {
-        return Err(NOT_NAT);
-    }
-    verify(name)
+#[cfg(not(windows))]
+pub fn verify_candidate(_: &str, _: &str) -> Result<Status> {
+    Err(BLOCKED)
+}
+#[cfg(not(windows))]
+pub fn verify_nat(_: &str) -> Result<Status> {
+    Err(BLOCKED)
 }
 pub fn switch() -> Result<Status> {
     switch_mode("nat")
 }
-#[cfg(windows)]
-pub(crate) fn require_setup() -> Result<()> {
-    guard(Some("platform"))
-}
-
-#[cfg(windows)]
-pub(crate) fn require_start() -> Result<()> {
-    guard(Some("stopped"))
-}
-
-pub fn require() -> Result<()> {
-    guard(None)
-}
-fn guard(exception: Option<&str>) -> Result<()> {
-    let current = detect().map_err(|_| BLOCKED)?;
-    if current.restricted() && Some(current.state) != exception {
-        Err(BLOCKED)
-    } else {
-        Ok(())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn passive_probes_never_create_state_or_run_during_an_exclusive_task() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("task.lock");
+        assert!(read_probe_lock(&file).unwrap().is_none());
+        assert!(!file.exists());
+        let writer = wslctl_storage::Store::lock(root.path()).unwrap();
+        assert!(matches!(read_probe_lock(&file), Err(e) if e.reason == "state.locked"));
+        drop(writer);
+        let reader = read_probe_lock(&file).unwrap().unwrap();
+        assert!(read_probe_lock(&file).unwrap().is_some());
+        assert!(matches!(
+            wslctl_storage::Store::lock(root.path()),
+            Err(wslctl_storage::Error::Busy)
+        ));
+        drop(reader);
+    }
+    #[test]
+    fn explicit_start_rejects_replacement_registration_even_with_the_same_name() {
+        use crate::management::{Instance, Kind};
+        let id = "{01234567-89ab-cdef-0123-456789abcdef}";
+        let mut targets = [Instance {
+            id: id.into(),
+            name: "Work".into(),
+            running: false,
+            kind: Kind::External,
+            location: r"D:\Work".into(),
+            version: 2,
+            default: true,
+        }];
+        let request = Some(("Work", Some(id)));
+        assert_eq!(probe_target(&targets, request).unwrap().unwrap().id, id);
+        targets[0].id = "{01234567-89ab-cdef-0123-456789abcdea}".into();
+        assert!(probe_target(&targets, request).is_err());
+        assert!(
+            probe_target(&targets, Some(("Work", None)))
+                .unwrap()
+                .is_some()
+        );
+        targets[0].kind = Kind::Linked;
+        assert!(probe_target(&targets, Some(("Work", None))).is_err());
+        assert!(probe_target(&targets, None).unwrap().is_none());
+    }
     fn to_nat(raw: &[u8]) -> Result<(String, Vec<u8>)> {
         parse(raw, Some("nat"))
     }
@@ -566,24 +684,63 @@ mod tests {
     }
 
     #[test]
-    fn auto_chooses_only_compatible_modes_and_rejects_unknown_input() {
-        for build in [None, Some(19045), Some(22000), Some(22620)] {
-            let recommended = recommendation(build);
-            assert_eq!(resolve("auto", recommended).unwrap(), "nat");
-            assert_eq!(
-                resolve("mirrored", recommended).unwrap_err().reason,
-                "network.mirrored-unavailable"
-            );
+    fn every_explicit_mode_is_available_and_auto_prefers_mirrored() {
+        assert_eq!(resolve("auto", RECOMMENDED).unwrap(), "mirrored");
+        for choice in ["mirrored", "nat", "bridged", "virtioproxy", "none"] {
+            assert_eq!(resolve(choice, "nat").unwrap(), choice);
         }
-        for build in [22621, 26100] {
-            assert_eq!(
-                resolve("auto", recommendation(Some(build))).unwrap(),
-                "mirrored"
-            );
+        assert_eq!(resolve("consomme", RECOMMENDED).unwrap(), "virtioproxy");
+        for choice in ["default", "unknown", "nat\nfoo=bar", ""] {
+            assert!(resolve(choice, RECOMMENDED).is_err());
         }
-        for choice in ["bridged", "default", "unknown", "nat\nfoo=bar", ""] {
-            assert!(resolve(choice, "mirrored").is_err());
+    }
+
+    #[test]
+    fn probe_parses_complete_mode_lines_only() {
+        let mut bytes = vec![0xff, 0xfe];
+        bytes.extend(
+            "wsl: NAT 未生效\r\n"
+                .encode_utf16()
+                .flat_map(u16::to_le_bytes),
+        );
+        bytes.extend(b"Mirrored\n");
+        assert_eq!(
+            runtime_mode(0, &decode_mode(&bytes)).as_deref(),
+            Some("mirrored")
+        );
+        assert_eq!(
+            runtime_mode(0, &decode_mode(b"\xff\xfeN\0A\0T\0")).as_deref(),
+            Some("nat")
+        );
+        assert_eq!(
+            runtime_mode(
+                0,
+                "WSL: mirrored failed, switching to NAT.\r\n \u{feff}NaT \r\n"
+            )
+            .as_deref(),
+            Some("nat")
+        );
+        assert_eq!(
+            runtime_mode(0, "consomme\nVirtioProxy").as_deref(),
+            Some("virtioproxy")
+        );
+        for bad in [
+            "",
+            "WSL: mirrored failed, switching to NAT.",
+            "mirrored\nnat",
+            "unsupported",
+        ] {
+            assert_eq!(runtime_mode(0, bad), None);
         }
+        assert_eq!(runtime_mode(1, "nat"), None);
+    }
+
+    #[test]
+    fn only_a_later_kernel_boot_establishes_fallback_after_a_change() {
+        for stat in ["", "btime nonsense", "btime 99", "btime 100"] {
+            assert!(!restarted_since(stat, 100));
+        }
+        assert!(restarted_since("cpu 838 93\nbtime 101\nprocesses 78", 100));
     }
 
     #[test]
@@ -620,7 +777,7 @@ mod tests {
         )
     }
     #[test]
-    fn known_modes_allow_writes_including_runtime_fallbacks() {
+    fn verifier_distinguishes_runtime_readings_and_fallbacks() {
         for mode in [
             "mirrored",
             "nat",
@@ -631,12 +788,13 @@ mod tests {
         ] {
             let result = active(mode, mode, None);
             assert_eq!(result.state, "verified");
-            assert!(!result.restricted());
+            assert!(result.has_runtime_mode());
             assert_eq!(result.is_nat(), mode == "nat");
             let mut stale = active(mode, "unknown", None);
-            assert!(stale.restricted());
+            assert!(!stale.has_runtime_mode());
             stale = active("unknown", mode, None);
-            assert!(stale.restricted());
+            assert!(stale.has_runtime_mode());
+            assert_eq!(stale.state, "unsupported");
         }
         for (config, actual) in [
             ("mirrored", "nat"),
@@ -646,14 +804,14 @@ mod tests {
             let fallback = active(config, actual, None);
             assert_eq!(fallback.state, "fallback");
             assert_eq!(fallback.actual.as_deref(), Some(actual));
-            assert!(!fallback.restricted());
+            assert!(fallback.has_runtime_mode());
             assert!(!fallback.is_nat());
         }
         assert!(active("default", "nat", None).is_nat());
         assert_eq!(active("virtioproxy", "consomme", None).state, "verified");
         let waiting = active("mirrored", "nat", Some(Mark::Pending));
         assert_eq!(waiting.state, "restart");
-        assert!(!waiting.restricted());
+        assert!(waiting.has_runtime_mode());
     }
 
     #[test]
@@ -667,18 +825,17 @@ mod tests {
         assert_eq!(stamp.current("mirrored", 100), None);
         assert_eq!(stamp.current("nat", 200), None);
         let stopped = |mark| status("mirrored".into(), None, Some("A".into()), mark, "mirrored");
-        assert!(stopped(None).restricted());
-        assert!(stopped(Some(Mark::Pending)).restricted());
-        assert!(!stopped(Some(Mark::Verified)).restricted());
+        assert!(!stopped(None).has_runtime_mode());
+        assert!(!stopped(Some(Mark::Pending)).has_runtime_mode());
+        assert!(!stopped(Some(Mark::Verified)).has_runtime_mode());
         let new = status("default".into(), None, None, None, "mirrored");
         assert_eq!(new.state, "bootstrap");
-        assert!(!new.restricted());
+        assert!(!new.has_runtime_mode());
         assert_eq!(new.target_mode("auto").unwrap(), "mirrored");
-        assert!(
-            serde_json::to_value(stopped(None))
-                .unwrap()
-                .get("candidate")
-                .is_none()
-        );
+        let mut private = stopped(None);
+        private.candidate_id = Some("registration".into());
+        let json = serde_json::to_value(private).unwrap();
+        assert!(json.get("candidate").is_none());
+        assert!(json.get("candidateId").is_none());
     }
 }

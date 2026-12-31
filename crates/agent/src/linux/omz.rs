@@ -50,31 +50,40 @@ fn network(msg: &str) -> bool {
     .iter()
     .any(|s| msg.contains(s))
 }
+/// Apply the same settings to clone and any lazy fetch during sparse checkout.
+/// The global configuration of both root and the daily user stays untouched.
+fn git_command(proxy: Option<&str>) -> Result<Command> {
+    require(proxy.is_none_or(wslctl_engine::valid_proxy))?;
+    Ok(command(
+        "root",
+        &[
+            "GIT_CONFIG_NOSYSTEM=1",
+            "GIT_CONFIG_GLOBAL=/dev/null",
+            "git",
+            "-c",
+            &format!("http.proxy={}", proxy.unwrap_or("")),
+            "-c",
+            "credential.helper=",
+            "-c",
+            "http.lowSpeedLimit=1",
+            "-c",
+            "http.lowSpeedTime=100",
+        ],
+    ))
+}
 fn fetch(root: &Path, proxy: Option<&str>) -> Result<Option<String>> {
     detail("omz-github");
     let dir = root.to_str().unwrap();
+    let read = |args: &[&str]| -> Result<String> {
+        let out = git_command(proxy)?.args(["-C", dir]).args(args).output()?;
+        require(out.status.success())?;
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    };
     let git = |args: &[&str]| -> Result<bool> {
-        // A validated, credential-free endpoint applies only to this Git
-        // process. Never persist the proxy or inherit Git's auth helpers.
-        let out = command(
-            "root",
-            &[
-                "GIT_CONFIG_NOSYSTEM=1",
-                "GIT_CONFIG_GLOBAL=/dev/null",
-                "git",
-                "-c",
-                &format!("http.proxy={}", proxy.unwrap_or("")),
-                "-c",
-                "credential.helper=",
-                "-c",
-                "http.lowSpeedLimit=1",
-                "-c",
-                "http.lowSpeedTime=100",
-            ],
-        )
-        .args(&args[1..])
-        .stderr(Stdio::piped())
-        .output()?;
+        let out = git_command(proxy)?
+            .args(args)
+            .stderr(Stdio::piped())
+            .output()?;
         if out.status.success() {
             return Ok(true);
         }
@@ -82,7 +91,6 @@ fn fetch(root: &Path, proxy: Option<&str>) -> Result<Option<String>> {
         Ok(false)
     };
     if !git(&[
-        "git",
         "clone",
         "--depth=1",
         "--single-branch",
@@ -94,9 +102,8 @@ fn fetch(root: &Path, proxy: Option<&str>) -> Result<Option<String>> {
     ])? {
         return Ok(None);
     }
-    require(run(&["git", "-C", dir, "remote", "get-url", "origin"])? == URL)?;
+    require(read(&["remote", "get-url", "origin"])? == URL)?;
     if !git(&[
-        "git",
         "-C",
         dir,
         "sparse-checkout",
@@ -116,10 +123,10 @@ fn fetch(root: &Path, proxy: Option<&str>) -> Result<Option<String>> {
     ])? {
         return Ok(None);
     }
-    if !git(&["git", "-C", dir, "checkout", "--detach", "HEAD"])? {
+    if !git(&["-C", dir, "checkout", "--detach", "HEAD"])? {
         return Ok(None);
     }
-    let rev = run(&["git", "-C", dir, "rev-parse", "HEAD"])?;
+    let rev = read(&["rev-parse", "HEAD"])?;
     require(valid_rev(&rev))?;
     // No repository hooks, remotes or writable metadata in the shared installation.
     fs::remove_dir_all(root.join(".git"))?;
@@ -251,6 +258,34 @@ mod tests {
             assert!(dir.path().join(name).is_file())
         }
     }
+    #[test]
+    fn git_uses_the_selected_route_and_ignores_user_configuration() {
+        let _guard = crate::TEST_FORK_BARRIER.write().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        for proxy in [
+            None,
+            Some("http://host:1080"),
+            Some("https://host:1080"),
+            Some("socks4://host:1080"),
+            Some("socks5://host:1080"),
+        ] {
+            let mut cmd = git_command(proxy).unwrap();
+            let value = cmd
+                .current_dir(dir.path())
+                .args(["config", "--get", "http.proxy"])
+                .output()
+                .unwrap();
+            assert!(value.status.success());
+            assert_eq!(
+                value.stdout,
+                format!("{}\n", proxy.unwrap_or("")).as_bytes()
+            );
+            assert!(cmd.get_args().any(|v| v == "GIT_CONFIG_GLOBAL=/dev/null"));
+        }
+        assert!(git_command(Some("ssh://host:80")).is_err());
+        assert_eq!(dir.path().read_dir().unwrap().count(), 0);
+    }
+
     #[test]
     fn transport_only() {
         assert!(network("Could not resolve host: github.com"));

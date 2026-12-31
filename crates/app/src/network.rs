@@ -43,7 +43,7 @@ pub(super) enum Network {
     SetNat(ModeConsent),
     #[command(about = i18n::text("切换 WSL 2 网络模式，影响当前账号的所有实例，需手动重启 WSL"))]
     SetMode {
-        #[arg(long, value_parser = ["auto", "mirrored", "nat", "virtioproxy", "consomme", "none"], help=i18n::text("auto 优先选择镜像模式，不支持时使用 NAT。none 禁用网络"))]
+        #[arg(long, value_parser = ["auto", "mirrored", "nat", "virtioproxy", "consomme", "none", "bridged"], help=i18n::text("auto 首选 Mirrored，实际模式以 WSL 生效结果为准。none 禁用网络"))]
         mode: String,
         #[command(flatten)]
         consent: ModeConsent,
@@ -58,7 +58,7 @@ pub(super) enum Network {
         #[arg(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
         distro: String,
     },
-    #[command(about = wslctl_windows::i18n::text("仅设置工具代理。自定义地址仅接受不含凭据的 http://主机:端口"))]
+    #[command(about = wslctl_windows::i18n::text("设置 wslctl 代理。地址支持 http、https、socks4、socks5，格式为 协议://主机:端口，不含账号密码"))]
     Set {
         #[arg(long,value_parser=["system","direct","manual"])]
         mode: String,
@@ -71,7 +71,7 @@ pub(super) enum Network {
         #[arg(long)]
         yes: bool,
     },
-    #[command(about = wslctl_windows::i18n::text("对比官方、npmmirror 和腾讯云。指定实例将启动已登记的 Debian"))]
+    #[command(about = wslctl_windows::i18n::text("对比官方、npmmirror 和腾讯云。可指定运行中的实例，默认使用本机"))]
     Test {
         #[arg(long)]
         distro: Option<String>,
@@ -97,7 +97,7 @@ fn verification(status: nat::Status, nat_only: bool) -> Value {
     let failed = if nat_only {
         !status.is_nat()
     } else {
-        status.restricted()
+        !status.has_runtime_mode()
     };
     json!({
         "mode":"network", "stage": if nat_only { "verify-nat" } else { "verify-mode" },
@@ -170,6 +170,7 @@ mod tests {
             recommended: "mirrored",
             state: "fallback",
             candidate: None,
+            candidate_id: None,
         };
         assert_eq!(
             verification(status.clone(), true)["management"]["failed"],
@@ -179,6 +180,24 @@ mod tests {
             verification(status.clone(), false)["management"]["failed"],
             false
         );
+        status.configured = "unknown".into();
+        status.state = "unsupported";
+        assert_eq!(
+            verification(status.clone(), false)["management"]["failed"],
+            false
+        );
+        assert_eq!(
+            verification(status.clone(), true)["management"]["failed"],
+            true
+        );
+        status.configured = "nat".into();
+        for mode in [None, Some("unknown".to_string())] {
+            status.actual = mode;
+            assert_eq!(
+                verification(status.clone(), false)["management"]["failed"],
+                true
+            );
+        }
         status.actual = Some("nat".into());
         status.state = "verified";
         assert_eq!(verification(status, true)["management"]["failed"], false);

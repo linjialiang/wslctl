@@ -234,6 +234,8 @@ impl Transfer<'_> {
                     "=https",
                     "--proxy",
                     proxy,
+                    "--noproxy",
+                    "",
                     "--connect-timeout",
                     "15",
                     "--max-time",

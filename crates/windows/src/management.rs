@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 #[derive(Debug, Clone)]
 pub enum Request {
+    /// Only the running targets in the confirmed, bound snapshot.
+    RestartInstances,
     Stop {
         name: String,
     },
@@ -113,6 +115,14 @@ impl IssueReason {
     }
 }
 impl Instance {
+    #[cfg(any(test, all(windows, target_arch = "x86_64")))]
+    pub fn restartable(&self) -> bool {
+        self.running
+            && self.version == 2
+            && matches!(self.kind, Kind::Managed | Kind::Restored | Kind::External)
+            && !inspection::protected_item(self)
+            && crate::deployment::debian::registration_id(&self.id)
+    }
     pub fn backup(&self) -> bool {
         matches!(
             self.kind,
@@ -125,6 +135,7 @@ pub fn execute(req: Request, dry: bool, bound: Option<Vec<Instance>>) -> Result<
     {
         let op = match req {
             Request::Stop { .. } => "stop",
+            Request::RestartInstances => "restart-instances",
             Request::SetDefault { .. } => "set-default",
             Request::Backup { .. } => "backup",
             Request::Restore { .. } => "restore",

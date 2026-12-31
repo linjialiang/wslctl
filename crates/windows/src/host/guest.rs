@@ -215,6 +215,20 @@ impl Guest<'_> {
                 progress::send(Event::AptFailure(info.clone()));
             }
             crate::diagnostics::software_issue(issue);
+            if issue.reason == "docker-socks4" {
+                return Err(error(
+                    "network",
+                    "network.docker-socks4",
+                    "Docker 拉取镜像不支持 SOCKS V4。请切换 WSL 代理或预先导入已核验的镜像。",
+                ));
+            }
+            if issue.reason == "daemon-route" {
+                return Err(error(
+                    "network",
+                    "network.docker-proxy",
+                    "Docker 守护进程的代理与当前 WSL 连接设置不一致，已停止拉取镜像。请核对 Docker 代理和绕过列表。",
+                ));
+            }
             if issue.reason == "integrity" {
                 let code = match issue.id.as_str() {
                     "fnm" => "base.fnm.integrity",
@@ -321,6 +335,7 @@ impl Guest<'_> {
                     "base.apt.missing",
                     "当前软件源没有所需软件包的候选版本，请检查仓库同步状态或切换软件源。",
                 ),
+                AptIssue::Proxy => return Err(crate::preferences::APT_PROXY),
                 AptIssue::SourceConflict => (
                     "base.apt.conflict",
                     "现有软件源含冲突或无法安全修改，请检查 sources.list 和 sources.list.d，保留原配置。",
@@ -526,7 +541,7 @@ pub(super) fn base(
 ) -> Result<Value> {
     available()?;
     if mode != "check" {
-        crate::nat::require_running(task.registration.as_deref().ok_or_else(invalid)?)?;
+        Guest(task).identity()?;
     }
     crate::diagnostics::apt_source(task.software.apt_source);
     if mode == "resume"

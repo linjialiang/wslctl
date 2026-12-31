@@ -33,7 +33,7 @@
 | `ssh-keys` | [管理登录密钥](../guide/ssh.md)。用 `--uid` 或 `--root` 指定账号，可选 `--apply`、`--rotate`、`--bind`、`--clear` |
 | `network set-mode`、`network verify-mode` | 用 `--mode` [选择 WSL 2 网络模式](../guide/instances.md)，用 `--dry-run` 预览或 `--yes` 应用。核验实际模式时指定 `--distro <名称>` |
 | `network set-nat`、`network verify-nat` | 保留原有命令，分别用于切换到 NAT 和专门核验 NAT |
-| `network show`、`network set`、`network test` | [检查或设置代理与镜像](../guide/network.md)。`set --mode system\|direct\|manual --yes` 保存连接方式。系统或手动模式可另加 `--wsl-address`，手动模式还需 `--address`。带 `--distro` 的测试会启动指定受管 Debian 实例 |
+| `network show`、`network set`、`network test` | [检查或设置代理与镜像](../guide/network.md)。`set --mode system\|direct\|manual --yes` 保存连接方式。系统或手动模式可另加 `--wsl-address`，手动模式还需 `--address`。测试默认使用本机，`--distro` 只接受已运行且身份可核验的普通实例 |
 | `diagnostics` | 生成[导出诊断](diagnostics.md)。`--snapshot` 只读取本地事件和待办信息 |
 
 `set-default --distro Debian-work --yes --json` 在 `management` 中返回原默认实例名 `previousDefault` 和目标实例名 `newDefault`。`wouldChange` 表示两者是否不同，`changed` 表示本次是否已完成并核实切换。预览时 `changed` 始终为 `false`。

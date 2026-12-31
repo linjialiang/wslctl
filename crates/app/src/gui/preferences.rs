@@ -6,13 +6,19 @@ use slint::ComponentHandle;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
-    sync::mpsc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread,
     time::Duration,
 };
 use wslctl_engine::{MIRRORS, Sources};
 use wslctl_windows::{
-    Result, mirrors,
+    Result,
+    management::Instance,
+    mirrors,
     preferences::{self as prefs, Mode, Settings},
 };
 
@@ -30,6 +36,55 @@ fn system_display(ui: &Wizard, route: Result<prefs::Routing>) {
     ui.set_system_endpoint(address.into());
 }
 
+const SCHEMES: [&str; 4] = ["http", "https", "socks4", "socks5"];
+
+fn fields(url: &str, optional: bool) -> (i32, &str, &str) {
+    let Some((scheme, address)) = url.split_once("://") else {
+        return (0, "", "");
+    };
+    let Some((host, port)) = address.rsplit_once(':') else {
+        return (0, "", "");
+    };
+    let Some(index) = SCHEMES.iter().position(|&s| s == scheme) else {
+        return (0, "", "");
+    };
+    (index as i32 + i32::from(optional), host, port)
+}
+
+fn endpoint(index: i32, host: &str, port: &str, optional: bool) -> Result<String> {
+    let (host, port) = (host.trim(), port.trim());
+    if optional && index == 0 && host.is_empty() && port.is_empty() {
+        return Ok(String::new());
+    }
+    let i = usize::try_from(index).map_err(|_| prefs::INVALID)?;
+    let scheme = i
+        .checked_sub(usize::from(optional))
+        .and_then(|i| SCHEMES.get(i))
+        .ok_or(prefs::INVALID)?;
+    if !port.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(prefs::INVALID);
+    }
+    let url = if host.parse::<std::net::Ipv6Addr>().is_ok() {
+        format!("{scheme}://[{host}]:{port}")
+    } else {
+        format!("{scheme}://{host}:{port}")
+    };
+    wslctl_engine::valid_proxy(&url)
+        .then_some(url)
+        .ok_or(prefs::INVALID)
+}
+
+fn show_proxies(ui: &Wizard, windows: &str, guest: &str) {
+    let (protocol, host, port) = fields(windows, false);
+    ui.set_endpoint_protocol(protocol);
+    ui.set_endpoint(host.into());
+    ui.set_endpoint_port(port.into());
+    let (protocol, host, port) = fields(guest, true);
+    ui.set_guest_protocol(protocol);
+    ui.set_guest_proxy(host.into());
+    ui.set_guest_port(port.into());
+}
+
 fn show(ui: &Wizard, s: Settings) {
     system_display(ui, prefs::system_preview(false));
     ui.set_connection(match s.mode {
@@ -38,8 +93,7 @@ fn show(ui: &Wizard, s: Settings) {
         Mode::System => 0,
     });
     ui.set_apt_choice(i32::from(s.apt_official));
-    ui.set_endpoint(s.windows.into());
-    ui.set_guest_proxy(s.guest.into());
+    show_proxies(ui, &s.windows, &s.guest);
     ui.set_fnm_choice(i32::from(s.sources.fnm.as_deref() == Some("builtin")));
     choices(ui, &s.sources);
 }
@@ -62,12 +116,22 @@ fn read(ui: &Wizard) -> Result<Settings> {
     let s = Settings {
         mode,
         windows: if mode == Mode::Manual {
-            ui.get_endpoint().trim().to_owned()
+            endpoint(
+                ui.get_endpoint_protocol(),
+                &ui.get_endpoint(),
+                &ui.get_endpoint_port(),
+                false,
+            )?
         } else {
             String::new()
         },
         guest: if mode != Mode::Direct {
-            ui.get_guest_proxy().trim().to_owned()
+            endpoint(
+                ui.get_guest_protocol(),
+                &ui.get_guest_proxy(),
+                &ui.get_guest_port(),
+                true,
+            )?
         } else {
             String::new()
         },
@@ -95,11 +159,15 @@ struct MirrorTest {
     timer: slint::Timer,
     generation: Cell<u64>,
     recommendation: RefCell<Sources>,
-    results: RefCell<[slint::SharedString; 7]>,
+    results: RefCell<[slint::SharedString; PROBES.len()]>,
+    targets: RefCell<Vec<Instance>>,
+    #[cfg(windows)]
+    inventory: slint::Timer,
     active: Cell<Option<usize>>,
+    cancelled: RefCell<Arc<AtomicBool>>,
 }
 
-const PROBES: [&str; 7] = ["host", "guest", "apt", "fnm", "node", "pnpm", "docker"];
+const PROBES: [&str; 5] = ["apt", "fnm", "node", "pnpm", "docker"];
 
 impl MirrorTest {
     fn update(&self, ui: &Wizard, index: Option<usize>, value: &str) {
@@ -111,29 +179,114 @@ impl MirrorTest {
         ui.set_readings(slint::ModelRc::new(slint::VecModel::from(results.to_vec())));
     }
 
+    fn target(&self, ui: &Wizard) -> Result<Option<Instance>> {
+        match ui.get_test_target() {
+            0 => Ok(None),
+            n if n > 0 => self
+                .targets
+                .borrow()
+                .get((n - 1) as usize)
+                .filter(|i| mirrors::selectable(i))
+                .cloned()
+                .map(Some)
+                .ok_or(mirrors::TARGET_CHANGED),
+            _ => Err(mirrors::TARGET_CHANGED),
+        }
+    }
+
+    fn populate(&self, ui: &Wizard, items: Vec<Instance>) {
+        let current = self.target(ui);
+        let index = match &current {
+            Ok(None) => 0,
+            Ok(Some(old)) => items
+                .iter()
+                .position(|i| mirrors::same_target(i, old))
+                .map_or(-1, |index| index as i32 + 1),
+            Err(_) => -1,
+        };
+        if index < 0 && current.is_ok() {
+            self.invalidate(ui);
+            self.update(ui, None, "");
+            let message = mirrors::TARGET_CHANGED.message;
+            ui.set_network_message(message.into());
+            ui.set_comparison(message.into());
+        }
+        let names = std::iter::once(slint::SharedString::default())
+            .chain(items.iter().map(|i| i.name.as_str().into()))
+            .collect::<Vec<_>>();
+        ui.set_test_names(slint::ModelRc::new(slint::VecModel::from(names)));
+        ui.set_test_selectable(items.iter().take_while(|i| mirrors::selectable(i)).count() as i32);
+        ui.set_test_running(items.iter().take_while(|i| i.running).count() as i32);
+        ui.set_test_target(index);
+        self.targets.replace(items);
+    }
+
+    #[cfg(windows)]
+    fn refresh(self: &Rc<Self>, ui: &Wizard) {
+        if self.inventory.running() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = tx.send(mirrors::targets());
+        });
+        let weak = ui.as_weak();
+        let test = Rc::downgrade(self);
+        self.inventory.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(80),
+            move || {
+                let (Some(test), Some(ui)) = (test.upgrade(), weak.upgrade()) else {
+                    return;
+                };
+                let result = match rx.try_recv() {
+                    Ok(value) => value,
+                    Err(mpsc::TryRecvError::Empty) => return,
+                    Err(mpsc::TryRecvError::Disconnected) => Err(mirrors::TARGET_CHANGED),
+                };
+                test.inventory.stop();
+                if !matches!(ui.get_workspace_view().as_str(), "prefs" | "scores") {
+                    return;
+                }
+                match result {
+                    Ok(items) => test.populate(&ui, items),
+                    Err(e) => {
+                        test.populate(&ui, Vec::new());
+                        if ui.get_workspace_view() == "scores" {
+                            ui.set_comparison(e.message.into());
+                        } else {
+                            ui.set_network_message(e.message.into());
+                        }
+                    }
+                }
+            },
+        );
+    }
+
+    #[cfg(not(windows))]
+    fn refresh(&self, _: &Wizard) {}
+
     fn probe(self: &Rc<Self>, ui: &Wizard, index: usize) {
         self.invalidate(ui);
-        let settings = match read(ui) {
-            Ok(s) => s,
+        let (settings, target) = match read(ui).and_then(|s| Ok((s, self.target(ui)?))) {
+            Ok(request) => request,
             Err(e) => {
-                self.update(ui, Some(index), "✕");
+                self.update(ui, Some(index), "failed");
                 ui.set_network_message(e.message.into());
                 return;
             }
         };
         let action = format!("{}-test", PROBES[index]);
-        let distro = ui.get_test_instance().trim().to_owned();
         self.active.set(Some(index));
         self.update(ui, Some(index), "…");
         ui.set_network_message("".into());
         ui.set_testing(true);
         let token = self.generation.get();
+        let cancelled = self.cancelled.borrow().clone();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
-            let result = mirrors::sample(&settings, &action, &distro);
-            let preview =
-                (settings.mode == Mode::System && index == 0).then(|| prefs::system_preview(true));
-            let _ = tx.send((result, preview));
+            let result = mirrors::sample(&settings, &action, target.as_ref(), &cancelled);
+            let _ = tx.send(result);
         });
         let weak = ui.as_weak();
         let test = Rc::downgrade(self);
@@ -151,30 +304,26 @@ impl MirrorTest {
                     test.invalidate(&ui);
                     return;
                 }
-                let (result, preview) = match rx.try_recv() {
+                let result = match rx.try_recv() {
                     Ok(value) => value,
                     Err(mpsc::TryRecvError::Empty) => return,
-                    Err(mpsc::TryRecvError::Disconnected) => (Err(mirrors::UNAVAILABLE), None),
+                    Err(mpsc::TryRecvError::Disconnected) => Err(mirrors::UNAVAILABLE),
                 };
                 test.active.set(None);
                 test.timer.stop();
                 ui.set_testing(false);
-                if let Some(route) = preview {
-                    system_display(&ui, route)
-                }
                 if let Err(e) = result {
-                    let message = if index == 1 && e.reason == mirrors::UNAVAILABLE.reason {
-                        "WSL 测试失败，请核对实例名、curl、代理监听和防火墙。可另填 WSL 代理地址。"
-                    } else {
-                        e.message
-                    };
-                    ui.set_network_message(message.into());
+                    ui.set_network_message(e.message.into());
+                    if e.reason == mirrors::TARGET_CHANGED.reason {
+                        test.refresh(&ui);
+                    }
                 }
-                test.update(&ui, Some(index), result.as_deref().unwrap_or("✕"));
+                test.update(&ui, Some(index), result.as_deref().unwrap_or("failed"));
             },
         );
     }
     fn invalidate(&self, ui: &Wizard) {
+        self.cancelled.take().store(true, Ordering::Relaxed);
         self.timer.stop();
         if let Some(index) = self.active.take() {
             self.update(ui, Some(index), "");
@@ -186,13 +335,14 @@ impl MirrorTest {
         ui.set_comparison("".into());
     }
 
-    fn start(self: &Rc<Self>, ui: &Wizard, settings: Settings, distro: Option<String>) {
+    fn start(self: &Rc<Self>, ui: &Wizard, settings: Settings, target: Option<Instance>) {
         self.invalidate(ui);
         ui.set_testing(true);
         let token = self.generation.get();
+        let cancelled = self.cancelled.borrow().clone();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
-            let _ = tx.send(mirrors::compare(&settings, distro.as_deref()));
+            let _ = tx.send(mirrors::compare_at(&settings, target.as_ref(), &cancelled));
         });
         let weak = ui.as_weak();
         let test = Rc::downgrade(self);
@@ -225,7 +375,12 @@ impl MirrorTest {
                         test.recommendation.replace(sources);
                         ui.set_comparison(comparison.summary().into());
                     }
-                    Err(e) => ui.set_comparison(e.message.into()),
+                    Err(e) => {
+                        ui.set_comparison(e.message.into());
+                        if e.reason == mirrors::TARGET_CHANGED.reason {
+                            test.refresh(&ui);
+                        }
+                    }
                 }
             },
         );
@@ -234,11 +389,7 @@ impl MirrorTest {
 
 fn open(ui: &Wizard) {
     ui.set_network_message("".into());
-    ui.set_test_instance(if ui.get_configuring() || matches!(ui.get_page(), 1 | 2) {
-        ui.get_distro()
-    } else {
-        "".into()
-    });
+    ui.set_test_target(0);
     match prefs::load() {
         Ok(s) => show(ui, s),
         Err(e) => {
@@ -279,13 +430,15 @@ pub(super) fn connect(ui: &Wizard) {
         let view = ui.get_workspace_view();
         let close = || {
             test.invalidate(&ui);
-            test.update(&ui,None,"");
+            test.update(&ui, None, "");
             ui.set_system_endpoint("".into());
             ui.set_workspace_view("".into());
             ui.set_network_message("".into());
-            ui.set_endpoint("".into());
-            ui.set_guest_proxy("".into());
-            ui.set_test_instance("".into());
+            show_proxies(&ui, "", "");
+            #[cfg(windows)]
+            test.inventory.stop();
+            ui.set_test_target(0);
+            test.populate(&ui, Vec::new());
         };
         if action == "close" {
             close();
@@ -297,23 +450,41 @@ pub(super) fn connect(ui: &Wizard) {
         // Keep page, setup and the installer's pending response channel intact.
         match (view.as_str(), action.as_str()) {
             ("" | "about", "open") => {
-                test.update(&ui,None,"");
+                test.update(&ui, None, "");
                 open(&ui);
+                test.refresh(&ui);
             }
-            ("prefs","route-changed")=>{
+            ("prefs" | "scores", "refresh-targets") => test.refresh(&ui),
+            ("prefs" | "scores", "target-edited") => {
                 test.invalidate(&ui);
-                test.update(&ui,None,"");
-                if ui.get_connection()==0{system_display(&ui,prefs::system_preview(false));}
+                test.update(&ui, None, "");
+                ui.set_network_message("".into());
             }
-            ("prefs",op) if op.ends_with("-changed")=>{
-                if let Some(index)=PROBES.iter().position(|id|Some(*id)==op.strip_suffix("-changed")){
-                    if test.active.get()==Some(index){test.invalidate(&ui);}
-                    test.update(&ui,Some(index),"");
+            ("prefs", "route-changed") => {
+                ui.set_network_message("".into());
+                test.invalidate(&ui);
+                test.update(&ui, None, "");
+                if ui.get_connection() == 0 {
+                    system_display(&ui, prefs::system_preview(false));
                 }
             }
-            ("prefs",op) if !ui.get_testing() && op.ends_with("-test")=>{
-                if let Some(index)=PROBES.iter().position(|id|Some(*id)==op.strip_suffix("-test")){
-                    test.probe(&ui,index);
+            ("prefs", op) if op.ends_with("-changed") => {
+                if let Some(index) = PROBES
+                    .iter()
+                    .position(|id| Some(*id) == op.strip_suffix("-changed"))
+                {
+                    if test.active.get() == Some(index) {
+                        test.invalidate(&ui);
+                    }
+                    test.update(&ui, Some(index), "");
+                }
+            }
+            ("prefs", op) if !ui.get_testing() && op.ends_with("-test") => {
+                if let Some(index) = PROBES
+                    .iter()
+                    .position(|id| Some(*id) == op.strip_suffix("-test"))
+                {
+                    test.probe(&ui, index);
                 }
             }
             (_, "about") if !ui.get_software_question() => {
@@ -322,8 +493,9 @@ pub(super) fn connect(ui: &Wizard) {
             }
             ("prefs", "reset") => {
                 test.invalidate(&ui);
-                test.update(&ui,None,"");
-                super::paths::show(&ui,true);
+                test.update(&ui, None, "");
+                ui.set_test_target(0);
+                super::paths::show(&ui, true);
                 show(&ui, Settings::default());
                 ui.set_network_message("点击保存后生效。".into());
             }
@@ -335,11 +507,13 @@ pub(super) fn connect(ui: &Wizard) {
                 Ok(_) => {
                     test.invalidate(&ui);
                     ui.set_workspace_view("scores".into());
-                    ui.set_comparison("点击 Windows 预检，或填写受管实例名进行 Debian 实测。检测不会安装软件。".into());
+                    ui.set_comparison(
+                        "选择测试对象后开始检测。检测不会启动实例或安装软件。".into(),
+                    );
                 }
                 Err(e) => ui.set_network_message(e.message.into()),
             },
-            ("scores", "target-edited") => test.invalidate(&ui),
+
             ("scores", "back" | "open") => {
                 test.invalidate(&ui);
                 ui.set_workspace_view("prefs".into());
@@ -352,11 +526,9 @@ pub(super) fn connect(ui: &Wizard) {
                 ui.set_network_message("已填入推荐来源。请确认后点击保存。".into());
                 ui.set_workspace_view("prefs".into());
             }
-            ("scores", "windows" | "guest") if !ui.get_testing() => {
-                let distro = (action == "guest").then(|| ui.get_test_instance().trim().to_owned());
-                if distro.as_deref() == Some("") { return; }
-                match read(&ui) {
-                    Ok(s) => test.start(&ui, s, distro),
+            ("scores", "compare") if !ui.get_testing() => {
+                match read(&ui).and_then(|s| Ok((s, test.target(&ui)?))) {
+                    Ok((s, target)) => test.start(&ui, s, target),
                     Err(e) => ui.set_comparison(e.message.into()),
                 }
             }
@@ -437,4 +609,83 @@ pub(super) fn choose(
             Err(_) => return Err(paused),
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn three_part_proxy_round_trips_and_only_a_blank_override_inherits() {
+    for (i, scheme) in SCHEMES.iter().enumerate() {
+        for optional in [true, false] {
+            let index = i as i32 + i32::from(optional);
+            for address in ["127.0.0.1", "proxy.example", "[::1]"] {
+                let url = endpoint(index, address, "1080", optional).unwrap();
+                assert_eq!(url, format!("{scheme}://{address}:1080"));
+                assert_eq!(fields(&url, optional), (index, address, "1080"));
+            }
+        }
+    }
+    assert_eq!(
+        endpoint(3, "::1", "443", false).unwrap(),
+        "socks5://[::1]:443"
+    );
+    assert!(endpoint(0, "", "", true).unwrap().is_empty());
+    assert!(endpoint(0, "", "", false).is_err());
+    for (protocol, host, port) in [
+        (1, "", ""),
+        (0, "a", "3128"),
+        (3, "host", ""),
+        (2, "", "80"),
+        (4, "[::1]", "65536"),
+        (1, "user@host", "80"),
+        (5, "host", "80"),
+        (2, "https://host", "80"),
+    ] {
+        assert!(endpoint(protocol, host, port, true).is_err());
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn stale_test_target_never_becomes_a_windows_probe() {
+    use super::{Headless, MinimalSoftwareWindow, RepaintBufferType};
+    use slint::Model;
+    use wslctl_windows::management::Kind;
+    let win = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    slint::platform::set_platform(Box::new(Headless(win))).unwrap();
+    let ui = Wizard::new().unwrap();
+    let probe = MirrorTest::default();
+    let running = Instance {
+        name: "Ubuntu".into(),
+        id: "work".into(),
+        kind: Kind::External,
+        version: 2,
+        running: true,
+        location: r"D:\Ubuntu".into(),
+        default: false,
+    };
+    let other = Instance {
+        name: "Debian".into(),
+        id: "other".into(),
+        ..running.clone()
+    };
+    probe.populate(&ui, vec![running.clone()]);
+    ui.set_test_target(1);
+    probe.populate(&ui, vec![other.clone(), running.clone()]);
+    assert_eq!(ui.get_test_target(), 2);
+    assert_eq!(probe.target(&ui).unwrap(), Some(running.clone()));
+    let cancelled = probe.cancelled.borrow().clone();
+    probe.update(&ui, Some(0), "23 KiB/s");
+    ui.set_recommended_source(true);
+    let stopped = Instance {
+        running: false,
+        ..running
+    };
+    probe.populate(&ui, vec![other, stopped]);
+    assert_eq!(ui.get_test_target(), -1);
+    assert!(probe.target(&ui).is_err());
+    assert!(!ui.get_recommended_source());
+    assert!(ui.get_readings().iter().all(|r| r.is_empty()));
+    assert!(cancelled.load(Ordering::Relaxed));
+    ui.set_test_target(0);
+    assert!(probe.target(&ui).unwrap().is_none());
 }

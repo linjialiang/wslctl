@@ -33,7 +33,7 @@ Run `wslctl-cli.exe [--lang en|zh-CN] <command> [options]` from a Windows termin
 | `ssh-keys` | [Manage keys](../guide/ssh.md) with `--uid` or `--root` and one of `--apply`, `--rotate`, `--bind` or `--clear` |
 | `network set-mode`, `network verify-mode` | [Select a WSL 2 network mode](../guide/instances.md) with `--mode` and either `--dry-run` or `--yes`. Verify the active mode with `--distro <name>` |
 | `network set-nat`, `network verify-nat` | Compatibility commands. Set NAT or check specifically for NAT |
-| `network show`, `network set`, `network test` | [Inspect or configure proxies and mirrors](../guide/network.md). Use `set --mode system\|direct\|manual --yes` and optional `--wsl-address` for System or Manual. Manual requires `--address`. Testing with `--distro` starts a managed Debian instance |
+| `network show`, `network set`, `network test` | [Inspect or configure proxies and mirrors](../guide/network.md). Use `set --mode system\|direct\|manual --yes` and optional `--wsl-address` for System or Manual. Manual requires `--address`. Tests run on this PC by default. Use `--distro` to select an eligible running instance |
 | `diagnostics` | Write a [diagnostic report](diagnostics.md). `--snapshot` reads only saved events and local task data |
 
 `set-default --distro Debian-work --yes --json` returns the original and target instance names as `previousDefault` and `newDefault` under `management`. The `wouldChange` flag indicates whether the names differ. The `changed` flag indicates whether this run applied and verified a change. It is always `false` in a preview.

@@ -31,8 +31,7 @@ export component NatDialog inherits Rectangle {
     callback action(string);
     private property <bool> compact: root.height < 465px;
     private property <bool> wake: (root.state == "stopped" || root.state == "idle" || (root.state == "restart" && root.actual == "")) && root.candidate != "";
-    private property <string> mode: ["auto", "mirrored", "nat", "virtioproxy", "none"][root.selection];
-    private property <bool> unsupported: root.mode == "mirrored" && root.recommended != "mirrored";
+    private property <string> mode: ["auto", "mirrored", "nat", "virtioproxy", "none", "bridged"][root.selection];
     background: #26354a88;
     init => { dismiss.focus(); }
     FocusScope {
@@ -78,16 +77,15 @@ export component NatDialog inherits Rectangle {
                     Hint { x: 0; y: chooser.y; width: 100px; height: 38px; color: Theme.ink; font-weight: 600; text: Ui.nat-choose; }
                     chooser := LocalizedCombo {
                         x: 104px; y: status.y + status.height + (root.compact ? 4px : 14px); width: parent.width - 104px; height: 38px;
-                        english: [En.nat-auto, En.nat-mirrored, En.nat-nat, En.nat-proxy, En.nat-none];
-                        chinese: [Zh.nat-auto, Zh.nat-mirrored, Zh.nat-nat, Zh.nat-proxy, Zh.nat-none];
+                        english: [En.nat-auto, En.nat-mirrored, En.nat-nat, En.nat-proxy, En.nat-none, En.nat-bridged];
+                        chinese: [Zh.nat-auto, Zh.nat-mirrored, Zh.nat-nat, Zh.nat-proxy, Zh.nat-none, Zh.nat-bridged];
                         current-index <=> root.selection;
-                        enabled: !root.busy && root.recommended != "";
+                        enabled: !root.busy;
                     }
                     description := Hint {
                         x: 0; y: chooser.y + chooser.height + 7px; width: parent.width; height: max(22px,self.preferred-height);
-                        color: root.unsupported || root.mode == "none" ? Theme.danger : Theme.muted;
-                        text: root.unsupported ? Ui.nat-unavailable :
-                            [Ui.nat-auto-hint, Ui.nat-mirrored-hint, Ui.nat-nat-hint, Ui.nat-proxy-hint, Ui.nat-none-hint][root.selection];
+                        color: root.mode == "bridged" || root.mode == "none" ? Theme.danger : Theme.muted;
+                        text: [Ui.nat-auto-hint, Ui.nat-mirrored-hint, Ui.nat-nat-hint, Ui.nat-proxy-hint, Ui.nat-none-hint, Ui.nat-bridged-hint][root.selection];
                     }
                     changes := Hint {
                         x: 0; y: description.y + description.height + 12px; width: parent.width;
@@ -107,7 +105,7 @@ export component NatDialog inherits Rectangle {
                 Button { width: 102px; text: Ui.check-again; enabled: !root.busy; clicked => {root.action("refresh");} }
                 if root.wake: Button { width: 120px; text: Ui.nat-start; enabled: !root.busy; clicked => {root.action("verify");} }
                 Button { width: 112px; text: Ui.nat-switch; primary: root.mode != "none"; destructive: root.mode == "none";
-                    enabled: !root.busy && !root.unsupported && root.recommended != "" && root.mode != "";
+                    enabled: !root.busy && root.mode != "";
                     clicked => {root.action("apply:" + root.mode);} }
             }
         }

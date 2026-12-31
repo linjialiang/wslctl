@@ -29,8 +29,16 @@ pub const APT_ARGS: &[&str] = &[
 
 /// Never inherit an APT proxy detector or a conflicting route for a managed host.
 /// The flags apply to just this invocation, including recovery and native SSH setup.
-pub fn apt_proxy_args(proxy: Option<&str>) -> Vec<String> {
-    let route = proxy.unwrap_or("DIRECT");
+pub fn apt_proxy_args(proxy: Option<&str>) -> Result<Vec<String>, AptIssue> {
+    // APT accepts SOCKS5 only with proxy-side DNS (socks5h). SOCKS4 is
+    // unsupported and must never be treated as DIRECT or as an HTTP proxy.
+    let route = match proxy {
+        None => "DIRECT".to_owned(),
+        Some(url) if !wslctl_engine::valid_proxy(url) || url.starts_with("socks4://") => {
+            return Err(AptIssue::Proxy);
+        }
+        Some(url) => url.replacen("socks5://", "socks5h://", 1),
+    };
     let mut args = Vec::new();
     for scheme in ["http", "https"] {
         for option in ["Proxy-Auto-Detect", "ProxyAutoDetect"] {
@@ -48,7 +56,7 @@ pub fn apt_proxy_args(proxy: Option<&str>) -> Vec<String> {
             ]);
         }
     }
-    args
+    Ok(args)
 }
 
 /// apt-config lists key names only. Do not accept unscoped host exceptions
@@ -76,6 +84,27 @@ pub fn apt_routes_supported(keys: &str) -> bool {
 }
 
 #[test]
+fn apt_proxy_protocol_is_explicit_and_cannot_fall_back_to_direct() {
+    for (endpoint, expected) in [
+        (None, "DIRECT"),
+        (Some("http://host:80"), "http://host:80"),
+        (Some("https://host:443"), "https://host:443"),
+        (Some("socks5://host:1080"), "socks5h://host:1080"),
+    ] {
+        let args = apt_proxy_args(endpoint).unwrap();
+        let routes: Vec<_> = args
+            .iter()
+            .filter(|s| s.contains("::Proxy=") || s.contains("::Proxy::"))
+            .collect();
+        assert_eq!(routes.len(), 8);
+        assert!(routes.iter().all(|s| s.ends_with(&format!("={expected}"))));
+    }
+    for unsupported in ["socks4://host:1080", "invalid", "http://user@host:123"] {
+        assert_eq!(apt_proxy_args(Some(unsupported)), Err(AptIssue::Proxy));
+    }
+}
+
+#[test]
 fn specific_apt_host_cannot_override_route() {
     assert!(apt_routes_supported(
         "Acquire::HTTP::Proxy::deb.debian.org\nAcquire::https::Proxy"
@@ -83,7 +112,7 @@ fn specific_apt_host_cannot_override_route() {
     assert!(!apt_routes_supported(
         "Acquire::https::Proxy::example.invalid"
     ));
-    let flags = apt_proxy_args(Some("http://proxy:1080"));
+    let flags = apt_proxy_args(Some("http://proxy:1080")).unwrap();
     assert!(
         flags
             .iter()

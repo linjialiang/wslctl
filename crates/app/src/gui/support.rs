@@ -120,27 +120,38 @@ fn stop(ui: &Wizard, name: String) {
     {
         return;
     }
+    let refresh = ui.get_page() == 3;
     manager::begin(ui, "stop");
     let weak = ui.as_weak();
     thread::spawn(move || {
         let result = management::execute(Request::Stop { name: name.clone() }, false, Some(all));
+        let fresh = refresh.then(|| management::execute(Request::Instances, false, None));
         let _ = weak.upgrade_in_event_loop(move |ui| {
             manager::end(&ui);
+            if let Some(fresh) = fresh {
+                if !manager::refresh_sessions(&ui, fresh) {
+                    return;
+                }
+            } else {
+                ui.invoke_nat_action("detect".into());
+            }
             match result {
                 Ok(_) => {
-                    let rows = ui
-                        .get_rows()
-                        .iter()
-                        .map(|mut row| {
-                            if row.name.as_str() == name {
-                                row.running = false;
-                                row.description =
-                                    row.description.replace("运行中", "已停止").into();
-                            }
-                            row
-                        })
-                        .collect::<Vec<_>>();
-                    ui.set_rows(slint::ModelRc::from(rows.as_slice()));
+                    if !refresh {
+                        let rows = ui
+                            .get_rows()
+                            .iter()
+                            .map(|mut row| {
+                                if row.name.as_str() == name {
+                                    row.running = false;
+                                    row.description =
+                                        row.description.replace("运行中", "已停止").into();
+                                }
+                                row
+                            })
+                            .collect::<Vec<_>>();
+                        ui.set_rows(slint::ModelRc::from(rows.as_slice()));
+                    }
                     ui.set_problem(false);
                     ui.set_report(
                         format!("已确认 {name} 停止。其他实例及登录启动设置保留。").into(),

@@ -176,6 +176,7 @@ pub(crate) trait Backend {
     fn directory(&self, dir: &Path, all: &[Instance], space: u64) -> Result<()>;
     fn estimate(&self, item: &Instance) -> Result<u64>;
     fn command(&self, args: &[&str]) -> Result<()>;
+    fn start_session(&self, item: &Instance) -> Result<()>;
     fn restored(&self, item: &Instance, digest: &str) -> Result<()>;
     fn clear_startup(&self, _item: &Instance) -> Result<()> {
         Ok(())
@@ -258,11 +259,48 @@ fn set_default(host: &impl Backend, all: &[Instance], name: &str, dry: bool) -> 
     }))
 }
 
-fn stop(host: &impl Backend, item: &Instance) -> Result<()> {
+pub(crate) fn management_timeout(args: &[&str]) -> u64 {
+    // Only termination is bounded. Never interrupt exports or imports mid-write.
+    if matches!(args, ["--terminate", _]) {
+        90
+    } else {
+        0
+    }
+}
+
+// Keep the session alive only after a successful identity and running-state
+// check. A failed snapshot must also release the child created by this attempt.
+pub(crate) fn confirm_session<C>(
+    host: &impl Backend,
+    item: &Instance,
+    child: &mut C,
+    mut alive: impl FnMut(&mut C) -> Result<bool>,
+    cleanup: impl FnOnce(&mut C),
+) -> Result<()> {
+    let result = (|| {
+        for _ in 0..20 {
+            #[cfg(not(test))]
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            if !alive(child)? {
+                break;
+            }
+            let current = host.snapshot()?;
+            ensure_current(item, &current, false)?;
+            if identity(&current, &item.name)?.running {
+                return Ok(());
+            }
+        }
+        Err(crate::library::policy::STARTUP)
+    })();
+    result.inspect_err(|_| cleanup(child))
+}
+
+fn stop(host: &impl Backend, item: &Instance) -> Result<bool> {
     stage("检查并停止选中实例");
     let now = host.snapshot()?;
     ensure_current(item, &now, false)?;
-    if identity(&now, &item.name)?.running {
+    let was_running = identity(&now, &item.name)?.running;
+    if was_running {
         host.command(&["--terminate", &item.name])?
     }
     stage("确认目标实例已停止");
@@ -281,7 +319,7 @@ fn stop(host: &impl Backend, item: &Instance) -> Result<()> {
                     "实例停止后又被启动，请先退出相关终端、编辑器和后台服务。",
                 ));
             }
-            return Ok(());
+            return Ok(was_running);
         }
         stopped = !running;
     }
@@ -291,6 +329,77 @@ fn stop(host: &impl Backend, item: &Instance) -> Result<()> {
         "未确认实例已停止，请关闭使用它的应用后刷新列表。",
     ))
 }
+
+fn restart_one(host: &impl Backend, bound: &[Instance], item: &Instance) -> Result<()> {
+    // Do not restart a guest stopped by someone else during confirmation.
+    intact(bound, &host.snapshot()?)?;
+    if !stop(host, item)? {
+        return Err(denied());
+    }
+    let stopped = host.snapshot()?;
+    ensure_current(item, &stopped, true)?;
+    // Use the original registration's GUID, never a default distribution.
+    host.start_session(find(&stopped, &item.name)?)?;
+    let live = host.snapshot()?;
+    intact(bound, &live)?;
+    if !find(&live, &item.name)?.running {
+        return Err(crate::library::policy::STARTUP);
+    }
+    Ok(())
+}
+
+fn restart_instances(host: &impl Backend, bound: &[Instance], dry: bool) -> Result<Value> {
+    validate_snapshot(bound)?;
+    let selected = bound.iter().filter(|i| i.restartable()).collect::<Vec<_>>();
+    if selected.is_empty() {
+        return Err(denied());
+    }
+    // Review every confirmed target before the first termination. A later
+    // target may have stopped while the user was reviewing the dialog.
+    let current = host.snapshot()?;
+    intact(bound, &current)?;
+    for item in &selected {
+        if !find(&current, &item.name)?.running {
+            return Err(Failure::new(
+                "verify",
+                "instance.changed",
+                "实例已更改，请刷新列表。",
+            ));
+        }
+    }
+    if dry {
+        return Ok(json!({"targets": selected}));
+    }
+
+    targets(&selected);
+    let mut results = Vec::new();
+    let mut failed = false;
+    let mut interrupted = false;
+    for (index, item) in selected.iter().enumerate() {
+        if failed {
+            item_status(index, "未执行");
+            results.push(json!({"name": item.name, "skipped": true}));
+            continue;
+        }
+        work(index, selected.len(), Some(index), "重启运行中的实例");
+        match restart_one(host, bound, item) {
+            Ok(()) => {
+                item_status(index, "已重启");
+                results.push(json!({"name": item.name, "restarted": true}));
+            }
+            Err(e) => {
+                item_status(index, "重启失败");
+                failed = true;
+                interrupted = e.code == 130;
+                results.push(json!({"name": item.name, "error": e.message, "errorCode": e.reason}));
+            }
+        }
+    }
+    Ok(
+        json!({"operation":"restart-instances", "failed":failed, "interrupted":interrupted, "results":results}),
+    )
+}
+
 enum Removal<'a> {
     Ordinary(Option<&'a Saved>),
     Stale(Kind),
@@ -639,8 +748,8 @@ pub(crate) fn perform(
     if !matches!(req, Request::Instances) {
         validate_snapshot(all)?;
     }
-    if let Some(old) = bound {
-        others(&old, all, "")?;
+    if let Some(old) = bound.as_deref() {
+        others(old, all, "")?;
         if old.len() != all.len()
             || old.iter().find(|x| x.default).map(|i| &i.id)
                 != all.iter().find(|x| x.default).map(|i| &i.id)
@@ -649,6 +758,9 @@ pub(crate) fn perform(
         }
     }
     match req {
+        Request::RestartInstances => {
+            restart_instances(host, bound.as_deref().ok_or_else(denied)?, dry)
+        }
         Request::SetDefault { name } => set_default(host, all, &name, dry),
         Request::Stop { name } => {
             let item = find(all, &name)?;

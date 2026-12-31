@@ -20,6 +20,8 @@ export global Theme {
 
 export component ActionButton inherits Rectangle {
     in property <string> text;
+    in property <bool> show-icon;
+    in property <image> status-icon;
     in property <bool> enabled: true;
     in property <bool> primary;
     in property <bool> destructive;
@@ -42,8 +44,14 @@ export component ActionButton inherits Rectangle {
         x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px;
         border-width: 2px; border-radius: Theme.radius + 3px; border-color: root.tone;
     }
-    Text {
-        x: 4px; width: parent.width - 8px; height: parent.height;
+    if root.show-icon: Image {
+        source: root.status-icon; width: 16px; height: 16px;
+        x: caption.x - 22px; y: (parent.height - self.height) / 2;
+    }
+    caption := Text {
+        x: (parent.width - self.width + (root.show-icon ? 22px : 0px)) / 2;
+        width: root.show-icon ? min(self.preferred-width, parent.width - 30px) : parent.width - 8px;
+        height: parent.height;
         text: root.text; font-size: 14px; font-weight: root.solid ? 600 : 500;
         horizontal-alignment: center; vertical-alignment: center;
         color: !root.enabled ? #758593 : root.solid ? white : Theme.ink;

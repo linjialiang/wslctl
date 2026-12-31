@@ -1,5 +1,7 @@
 # Getting started
 
+Resize or maximize the window to expand the workspace. Press **F11** to toggle full screen. **Esc** first dismisses the active menu or cancelable dialog. Press it again to leave full screen.
+
 ## Find a task
 
 - Use **Preflight checks** to review virtualization, disk space and WSL prerequisites. Check the [WSL 2 network mode](instances.md) in the title bar before making changes.

@@ -16,8 +16,9 @@ tempfile.workspace = true
 thiserror.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "socks"] }
 tokio = { version = "1", features = ["rt", "time", "net"] }
 
 [dev-dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "socks"] }
 tokio = { version = "1", features = ["rt", "time"] }

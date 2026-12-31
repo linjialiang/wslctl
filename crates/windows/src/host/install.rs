@@ -312,14 +312,8 @@ pub(super) fn catalog(
 ) -> Result<std::collections::BTreeMap<String, (String, String)>> {
     let url = crate::preferences::MANIFEST;
     default_manifest()?;
-    let raw = https::metadata(
-        settings.proxy_for(url)?.as_deref(),
-        url,
-        downloaded,
-        attempt,
-        native::stopped,
-    )
-    .map_err(|e| download_err("wslCatalog", e))?;
+    let raw = https::metadata(settings, url, downloaded, attempt, native::stopped)
+        .map_err(|e| download_err("wslCatalog", e))?;
     distributions::parse(&raw)
 }
 
@@ -335,15 +329,9 @@ pub(super) fn register(task: &Task, source: &str) -> Result<Output> {
     let (url, digest) = catalog(&settings)?
         .remove(source)
         .ok_or(debian::UNAVAILABLE)?;
-    let file = https::distribution(
-        settings.proxy_for(&url)?.as_deref(),
-        &url,
-        downloaded,
-        attempt,
-        native::stopped,
-    )
-    .map_err(|e| download_err("wslDistribution", e))?
-    .into_temp_path();
+    let file = https::distribution(&settings, &url, downloaded, attempt, native::stopped)
+        .map_err(|e| download_err("wslDistribution", e))?
+        .into_temp_path();
     path_check(&file)?;
     let mut guard = File::options()
         .read(true)

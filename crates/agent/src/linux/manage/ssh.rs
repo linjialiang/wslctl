@@ -28,7 +28,7 @@ fn install(proxy: Option<&str>) -> Result<()> {
             crate::linux::apt::check_routes()?;
             let mut cmd = command("root", &["apt-get"]);
             cmd.args(wslctl_protocol::APT_ARGS)
-                .args(wslctl_protocol::apt_proxy_args(proxy));
+                .args(wslctl_protocol::apt_proxy_args(proxy).map_err(io::Error::other)?);
             require(cmd.args(job).stdout(Stdio::null()).status()?.success())?;
         }
         return Ok(());
@@ -38,6 +38,7 @@ fn install(proxy: Option<&str>) -> Result<()> {
             "dnf",
             "-y",
             &format!("--setopt=proxy={}", proxy.unwrap_or("")),
+            &format!("--setopt=*.proxy={}", proxy.unwrap_or("")),
             "install",
             "openssh-server",
             "iproute",

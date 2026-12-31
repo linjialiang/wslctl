@@ -61,11 +61,14 @@ impl Sources {
         }
     }
 }
-/// Restrict to an unauthenticated HTTP endpoint, even when supplied by the OS.
+/// All proxy consumers share the same credential-free endpoint grammar.
+/// Reject ambiguous IPv4 spellings (for example, an octal loopback address)
+/// that URL parsers and native commands might interpret differently.
 pub fn valid_proxy(value: &str) -> bool {
     let Some((host, port)) = value
-        .strip_prefix("http://")
-        .and_then(|v| v.rsplit_once(':'))
+        .split_once("://")
+        .filter(|(scheme, _)| matches!(*scheme, "http" | "https" | "socks4" | "socks5"))
+        .and_then(|(_, v)| v.rsplit_once(':'))
     else {
         return false;
     };
@@ -77,7 +80,14 @@ pub fn valid_proxy(value: &str) -> bool {
             .strip_prefix('[')
             .and_then(|s| s.strip_suffix(']'))
             .is_some_and(|ip| ip.parse::<std::net::Ipv6Addr>().is_ok())
-            || host.split('.').all(|s| {
+            || host.parse::<std::net::Ipv4Addr>().is_ok()
+            || !host.rsplit('.').next().is_some_and(|label| {
+                label.bytes().all(|b| b.is_ascii_digit())
+                    || label
+                        .strip_prefix("0x")
+                        .or_else(|| label.strip_prefix("0X"))
+                        .is_some_and(|v| v.bytes().all(|b| b.is_ascii_hexdigit()))
+            }) && host.split('.').all(|s| {
                 !s.is_empty()
                     && s.len() <= 63
                     && !s.starts_with('-')
@@ -92,11 +102,21 @@ fn proxy_and_sources_are_closed_sets() {
         "http://127.0.0.1:7890",
         "http://[::1]:3128",
         "http://desk:80",
+        "https://office-proxy.example:443",
+        "socks4://127.0.0.1:1080",
+        "socks5://[::1]:1080",
     ] {
         assert!(valid_proxy(url));
     }
     for url in [
         "socks://x:12",
+        "socks4://127.1:1080",
+        "https://256.1.1.1:1200",
+        "http://0177.00.00.1:1080",
+        "http://0x7F000001:1080",
+        "socks5://user@host:80",
+        "https://host:",
+        "socks4://host:1/path",
         "http://x:1/a",
         "http://u:p@x:1",
         "http://x:0",

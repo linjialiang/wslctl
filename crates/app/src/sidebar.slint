@@ -66,7 +66,6 @@ component SidebarAction inherits Rectangle {
 export component Sidebar inherits Rectangle {
     in property <int> active-tab;
     in property <bool> locked;
-    in property <bool> restricted;
     in property <bool> administrator;
     in property <bool> can-elevate;
     in property <bool> resuming;
@@ -107,7 +106,7 @@ export component Sidebar inherits Rectangle {
         x: 12px; y: item.top; width: parent.width - 24px;
         icon: item.icon; label: item.label;
         active: item.route == root.active-tab;
-        enabled: !root.locked && (!root.restricted || (item.route != 1 && item.route != 3));
+        enabled: !root.locked;
         activated => { root.navigate(item.route); }
     }
     if !root.administrator: SidebarAction {

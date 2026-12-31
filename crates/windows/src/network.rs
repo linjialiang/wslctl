@@ -65,16 +65,7 @@ fn run(choice: Option<(Option<AptSource>, Selection, bool)>) -> crate::Result<Va
         context.as_ref(),
         runtime,
         crate::host::online_distributions,
-        |url, kind| {
-            download::https::probe(
-                settings
-                    .proxy_for(url)
-                    .map_err(|_| download::Error::Metadata)?
-                    .as_deref(),
-                url,
-                kind,
-            )
-        },
+        |url, kind| download::https::probe(&settings, url, kind),
     ))
 }
 

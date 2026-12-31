@@ -3,10 +3,16 @@ use crate::{Failure, Result};
 use serde::{Deserialize, Serialize};
 use wslctl_engine::{Sources, valid_proxy};
 
+#[cfg(windows)]
+pub(crate) const APT_PROXY: Failure = Failure::new(
+    "network",
+    "network.apt-proxy",
+    "APT 不支持 SOCKS V4 代理。请为 WSL 选择 HTTP、HTTPS 或 SOCKS V5 代理。",
+);
 pub const INVALID: Failure = Failure::new(
     "network",
     "network.preferences",
-    "请检查代理设置，仅支持无账号密码的 http://主机:端口 和内置下载源",
+    "请完整填写代理协议、主机或 IP 和端口（1–65535）。支持 HTTP、HTTPS、SOCKS V4 和 SOCKS V5，不支持账号密码。",
 );
 #[derive(Clone, Default, Copy, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -81,12 +87,26 @@ impl Settings {
 
     #[cfg(windows)]
     pub(crate) fn for_guest(&self, guid: &str) -> Result<Option<String>> {
+        self.guest_route(
+            || crate::host::network_mode(guid),
+            || crate::host::guest_gateway(guid),
+        )
+    }
+
+    #[cfg(any(windows, test))]
+    fn guest_route(
+        &self,
+        mode: impl FnOnce() -> Result<String>,
+        gateway: impl FnOnce() -> Result<std::net::Ipv4Addr>,
+    ) -> Result<Option<String>> {
         let endpoint = self.endpoint(true)?;
+        // An explicit WSL endpoint is already in the guest's address space.
+        // Only NAT has a host gateway that we can safely substitute for localhost.
         if self.guest.is_empty()
-            && let Some(port) = endpoint.as_deref().and_then(loopback_port)
+            && let Some((protocol, port)) = endpoint.as_deref().and_then(loopback)
+            && mode().is_ok_and(|current| current == "nat")
         {
-            let ip = crate::host::guest_gateway(guid)?;
-            return Ok(Some(format!("http://{ip}:{port}")));
+            return Ok(Some(format!("{protocol}://{}:{port}", gateway()?)));
         }
         Ok(endpoint)
     }
@@ -98,6 +118,14 @@ impl Settings {
         }
     }
 }
+#[cfg(windows)]
+impl wslctl_download::https::Route for Settings {
+    fn proxy(&self, url: &str) -> std::result::Result<Option<String>, wslctl_download::Transfer> {
+        self.proxy_for(url)
+            .map_err(|_| wslctl_download::Transfer::new(wslctl_download::Cause::Proxy))
+    }
+}
+
 #[cfg(windows)]
 const KEY: &str = r"Software\wslctl";
 #[cfg(windows)]
@@ -136,10 +164,19 @@ pub fn load() -> Result<Settings> {
 pub fn save(prefs: &Settings) -> Result<()> {
     prefs.validate()?;
     let raw = serde_json::to_string(prefs).map_err(|_| INVALID)?;
-    key()
-        .create_subkey(KEY)
-        .and_then(|(k, _)| k.set_value("NetworkV1", &raw))
-        .map_err(|_| INVALID)
+    if raw.len() > 4096 {
+        return Err(INVALID);
+    }
+    let (settings, _) = key().create_subkey(KEY).map_err(|_| INVALID)?;
+    settings.set_value("NetworkV1", &raw).map_err(|_| INVALID)?;
+    if settings
+        .get_value::<String, _>("NetworkV1")
+        .map_err(|_| INVALID)?
+        != raw
+    {
+        return Err(INVALID);
+    }
+    Ok(())
 }
 pub(crate) const MANIFEST: &str =
     "https://raw.githubusercontent.com/microsoft/WSL/master/distributions/DistributionInfo.json";
@@ -171,15 +208,65 @@ pub(crate) fn static_proxy(raw: &str) -> Result<Option<String>> {
     valid_proxy(&url).then_some(Some(url)).ok_or(INVALID)
 }
 
+/// Windows exceptions support semicolon-separated host globs and <local>.
+/// NO_PROXY additionally matches an entire domain suffix at a label boundary.
 #[cfg(any(windows, test))]
-fn loopback_port(endpoint: &str) -> Option<&str> {
-    let (host, port) = endpoint.strip_prefix("http://")?.rsplit_once(':')?;
+pub(crate) fn bypasses(url: &str, list: &str, environment: bool) -> bool {
+    let Some((scheme, target)) = url.split_once("://") else {
+        return false;
+    };
+    let authority = target.split(['/', '?', '#']).next().unwrap_or_default();
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((host, port)) if !authority.ends_with(']') => (host, port),
+        _ => (authority, if scheme == "https" { "443" } else { "80" }),
+    };
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    list.split([';', ',', ' ', '\t'])
+        .filter(|v| !v.is_empty())
+        .any(|item| {
+            let pattern = item.to_ascii_lowercase();
+            let mut rule = pattern.as_str();
+            if let Some((protocol, value)) = rule.split_once("://") {
+                if protocol != scheme {
+                    return false;
+                }
+                rule = value;
+            }
+            if let Some((name, required)) = rule.rsplit_once(':')
+                && !rule.ends_with(']')
+                && (name.ends_with(']') || !name.contains(':'))
+            {
+                if port != required {
+                    return false;
+                }
+                rule = name;
+            }
+            if rule == "<local>" {
+                return !host.contains(['.', ':']);
+            }
+            if rule.contains('*') {
+                let glob = regex::escape(rule).replace(r"\*", ".*");
+                return regex::Regex::new(&format!("^{glob}$")).is_ok_and(|re| re.is_match(&host));
+            }
+            if environment {
+                let domain = rule.trim_start_matches('.');
+                return host == domain
+                    || host.strip_suffix(domain).is_some_and(|s| s.ends_with('.'));
+            }
+            host == rule
+        })
+}
+
+#[cfg(any(windows, test))]
+fn loopback(endpoint: &str) -> Option<(&str, &str)> {
+    let (protocol, address) = endpoint.split_once("://")?;
+    let (host, port) = address.rsplit_once(':')?;
     (host.trim_end_matches('.').eq_ignore_ascii_case("localhost")
         || host == "[::1]"
         || host
             .parse::<std::net::Ipv4Addr>()
             .is_ok_and(|ip| ip.is_loopback() || ip.is_unspecified()))
-    .then_some(port)
+    .then_some((protocol, port))
 }
 
 #[cfg(any(windows, test))]
@@ -223,6 +310,13 @@ fn system(url: Option<&str>) -> Result<Routing> {
             if let Ok(v) = std::env::var(key)
                 && !v.trim().is_empty()
             {
+                if let Some(url) = url
+                    && ["NO_PROXY", "no_proxy"]
+                        .iter()
+                        .any(|key| std::env::var(key).is_ok_and(|v| bypasses(url, &v, true)))
+                {
+                    return Ok(Routing::Script(None));
+                }
                 return static_proxy(&v)?.map(Routing::Environment).ok_or(INVALID);
             }
         }
@@ -301,13 +395,76 @@ fn gateway_only_accepts_a_unique_private_default_route() {
     ] {
         assert!(gateway(bad).is_err());
     }
-    assert_eq!(loopback_port("http://127.0.0.1:1080"), Some("1080"));
-    assert_eq!(loopback_port("http://[::1]:1081"), Some("1081"));
-    assert_eq!(loopback_port("http://172.30.0.1:7890"), None);
+    assert_eq!(loopback("http://127.0.0.1:1080"), Some(("http", "1080")));
+    assert_eq!(loopback("socks4://[::1]:1081"), Some(("socks4", "1081")));
+    assert_eq!(loopback("http://172.30.0.1:7890"), None);
     assert_eq!(
         static_proxy("HTTP=127.0.0.1:1080").unwrap().as_deref(),
         Some("http://127.0.0.1:1080")
     );
     let settings: Settings = serde_json::from_str(r#"{"mode":"system"}"#).unwrap();
     assert!(!settings.apt_official);
+}
+
+#[test]
+fn inherited_route_is_mode_aware_and_explicit_override_never_probes() {
+    for scheme in ["http", "https", "socks4", "socks5"] {
+        let mut s = Settings {
+            mode: Mode::Manual,
+            windows: format!("{scheme}://127.0.0.1:1080"),
+            ..Default::default()
+        };
+        for mode in ["mirrored", "none", "virtioproxy", "bridged"] {
+            let endpoint = s.guest_route(|| Ok(mode.into()), || panic!()).unwrap();
+            assert_eq!(endpoint.as_ref(), Some(&s.windows));
+        }
+        assert_eq!(
+            s.guest_route(|| Err(crate::nat::BLOCKED), || panic!())
+                .unwrap()
+                .as_ref(),
+            Some(&s.windows)
+        );
+        let nat = s
+            .guest_route(|| Ok("nat".into()), || Ok([172, 20, 0, 1].into()))
+            .unwrap();
+        assert_eq!(nat, Some(format!("{scheme}://172.20.0.1:1080")));
+        assert!(
+            s.guest_route(|| Ok("nat".into()), || Err(NEED_GUEST))
+                .is_err()
+        );
+        s.guest = format!("{scheme}://localhost:2080");
+        assert_eq!(
+            s.guest_route(|| panic!(), || panic!()).unwrap().as_ref(),
+            Some(&s.guest)
+        );
+        s.mode = Mode::Direct;
+        assert_eq!(s.guest_route(|| panic!(), || panic!()).unwrap(), None);
+    }
+}
+
+#[test]
+fn honor_windows_exceptions_and_no_proxy_only_at_the_requested_destination() {
+    let rules = "*.example.net;example.org:443;[::1];<local>";
+    for url in [
+        "https://A.example.net/a",
+        "https://example.org/",
+        "https://[::1]:4567/",
+        "https://intranet",
+    ] {
+        assert!(bypasses(url, rules, false));
+    }
+    for url in [
+        "https://example.net",
+        "https://example.org:8080",
+        "https://external.org/a.example.net",
+        "https://unrelated.org",
+    ] {
+        assert!(!bypasses(url, rules, false));
+    }
+    assert!(bypasses(
+        "https://cdn.example.com/a",
+        ".example.com,localhost",
+        true
+    ));
+    assert!(!bypasses("https://otherexample.com/", "example.com", true));
 }

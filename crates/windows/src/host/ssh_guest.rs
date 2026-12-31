@@ -205,7 +205,9 @@ impl Guest<'_> {
         action: &str,
         success: &str,
     ) -> Result<()> {
-        crate::nat::require_running(self.guid)?;
+        if !debian::registration_id(self.guid) {
+            return Err(invalid());
+        }
         guest::available()?;
         let dir = self.read(&["mktemp", "-d", "/tmp/.wslctl-ssh.XXXXXXXXXXXX"])?;
         let dir = dir.trim_end();

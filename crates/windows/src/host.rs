@@ -331,6 +331,10 @@ fn run_input(program: &str, args: &[&str], seconds: u64, input: &[u8]) -> Result
         if program == "wsl.exe" && args == ["--list", "--online"] && bytes.len() >= 1024 * 1024 {
             return Err(debian::INVALID);
         }
+        if program == "wsl.exe" && args.last() == Some(&"--networking-mode") {
+            // The mode is ASCII. Preserve guest bytes after UTF-16 WSL diagnostics.
+            return Ok(crate::nat::decode_mode(&bytes));
+        }
         Ok(decode(&bytes))
     };
     Ok(Output {
@@ -468,7 +472,7 @@ impl Windows<'_> {
         native::checkpoint()?;
         let url = self.catalog.windows.sources.get(key).ok_or(STATE)?;
         https::metadata(
-            crate::preferences::load()?.proxy_for(url)?.as_deref(),
+            &crate::preferences::load()?,
             url,
             downloaded,
             attempt,
@@ -580,11 +584,13 @@ impl Host for Windows<'_> {
             } else {
                 "DISM 启用 Linux 子系统"
             }));
-            let r = run(
-                "dism.exe",
-                &["/Online", "/Enable-Feature", &opt, "/All", "/NoRestart"],
-                0,
-            )?;
+            // Windows Update cannot apply a per-process route. Use only the local
+            // component store when the requested route cannot be delegated.
+            let mut args = vec!["/Online", "/Enable-Feature", &opt, "/All", "/NoRestart"];
+            if crate::preferences::load()?.controlled().unwrap_or(true) {
+                args.push("/LimitAccess");
+            }
+            let r = run("dism.exe", &args, 0)?;
             match r.code {
                 3010 => restart = true,
                 0 => match feature(name)?.as_str() {
@@ -785,12 +791,8 @@ fn execute_bound(
         report["targetEmpty"] = json!(empty(Path::new(&t.location)).is_ok());
         return Ok(report);
     }
-    if mode == "resume" {
-        crate::nat::require_setup()?;
-    } else {
-        crate::nat::require()?;
-    }
     if matches!(mode, "check" | "configure" | "update") {
+        wizard::platform::gate()?;
         let target = target.ok_or(STATE)?;
         // check can start the guest. Never race a backup or unregister.
         let _reader = if mode == "check" {
@@ -1208,52 +1210,24 @@ pub(crate) fn diagnostic_host() -> Value {
     json!({"build":build,"x64":x64,"virtualization":virt,"administrator":native::admin(),"runtime":wsl})
 }
 
-/// Explicit opt-in to start an already registered Debian for a read-only comparison.
-pub(super) fn probe_target(name: &str) -> Result<Task> {
-    wizard::platform::gate()?;
-    let dir = native::local()?.join("state-v3");
-    let pending = wizard::checked_task(&dir, &native::sid()?)?;
-    let t = match pending.filter(|t| t.target.distro == name) {
-        Some(t) if t.phase == Phase::Verify => t,
-        Some(_) => return Err(invalid()),
-        None => wizard::settings(name)?.0,
-    };
-    if t.base_user.is_none() || t.registration.as_deref() != Some(identity(&t.target)?.as_str()) {
-        return Err(invalid());
-    }
-    Ok(t)
-}
-pub(super) fn probe_file(
-    t: &Task,
-    proxy: Option<&str>,
-    url: &str,
-    archive: bool,
-) -> Option<Vec<u8>> {
-    if t.registration.as_ref() != identity(&t.target).ok().as_ref() {
-        return None;
-    }
-    guest_sample(
-        t.registration.as_deref()?,
-        Some(t.base_user.as_deref()?),
-        proxy,
-        url,
-        archive,
-    )
-}
-
+/// The caller has just checked this running registration. Use the default
+/// guest user, a clean environment and no persistent proxy configuration.
 pub(crate) fn guest_sample(
     guid: &str,
-    user: Option<&str>,
     proxy: Option<&str>,
     url: &str,
     archive: bool,
+    token: Option<&str>,
 ) -> Option<Vec<u8>> {
+    use std::io::Write;
+    if !debian::registration_id(guid)
+        || token.is_some() && !url.starts_with("https://registry-1.docker.io/v2/gitea/gitea/")
+    {
+        return None;
+    }
     let mut cmd = Command::new(native::system().ok()?.join("wsl.exe"));
     cmd.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW)
         .args(["--distribution-id", guid]);
-    if let Some(user) = user {
-        cmd.args(["--user", user]);
-    }
     cmd.args([
         "--cd",
         "/",
@@ -1281,13 +1255,27 @@ pub(crate) fn guest_sample(
     if archive {
         cmd.args(["--range", "0-524287"]);
     }
+    if url.contains("/v2/gitea/gitea/manifests/") {
+        cmd.args(["--header", "Accept: application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json"]);
+    }
+    if token.is_some() {
+        cmd.args(["--header", "@-"]).stdin(Stdio::piped());
+    } else {
+        cmd.stdin(Stdio::null());
+    }
     let mut p = cmd
         .args(["--", url])
-        .stdin(Stdio::null())
         .stderr(Stdio::null())
         .stdout(Stdio::piped())
         .spawn()
         .ok()?;
+    if let Some(bearer) = token {
+        let mut input = p.stdin.take()?;
+        let header = format!("Authorization: Bearer {bearer}\n");
+        thread::spawn(move || {
+            let _ = input.write_all(header.as_bytes());
+        });
+    }
     let out = p.stdout.take()?;
     let limit = if archive { 512 * 1024 } else { 8 << 20 };
     let reader = thread::spawn(move || {
@@ -1367,9 +1355,30 @@ pub(crate) fn network_mode(id: &str) -> Result<String> {
         ],
         8,
     )?;
-    let mode = out.text.trim().to_ascii_lowercase();
-    if out.code == 0 && crate::nat::canonical(&mode).is_some() {
-        Ok(mode)
+    crate::nat::runtime_mode(out.code, &out.text).ok_or(crate::nat::BLOCKED)
+}
+
+pub(crate) fn guest_kernel_stat(id: &str) -> Result<String> {
+    if !debian::registration_id(id) {
+        return Err(invalid());
+    }
+    let out = run(
+        "wsl.exe",
+        &[
+            "--distribution-id",
+            id,
+            "--user",
+            "root",
+            "--cd",
+            "/",
+            "--exec",
+            "/bin/cat",
+            "/proc/stat",
+        ],
+        8,
+    )?;
+    if out.code == 0 {
+        Ok(out.text)
     } else {
         Err(crate::nat::BLOCKED)
     }

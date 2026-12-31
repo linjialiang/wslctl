@@ -4,7 +4,10 @@ import { Zh } from "../../../locales/zh-CN/gui.slint";
 // Keep display language independent of inputs and command identifiers.
 export global Ui {
     in-out property <bool> chinese;
-    out property <string> nat-restricted: chinese ? Zh.nat-restricted : En.nat-restricted;
+    out property <string> nat-bridged: chinese ? Zh.nat-bridged : En.nat-bridged;
+    out property <string> nat-bridged-hint: chinese ? Zh.nat-bridged-hint : En.nat-bridged-hint;
+    out property <string> restart-instances: chinese ? Zh.restart-instances : En.restart-instances;
+    out property <string> restart-instances-warning: chinese ? Zh.restart-instances-warning : En.restart-instances-warning;
     out property <string> nat-verify: chinese ? Zh.nat-verify : En.nat-verify;
     out property <string> nat-default: chinese ? Zh.nat-default : En.nat-default;
     out property <string> nat-platform: chinese ? Zh.nat-platform : En.nat-platform;
@@ -31,7 +34,6 @@ export global Ui {
     out property <string> nat-none: chinese ? Zh.nat-none : En.nat-none;
     out property <string> nat-auto-hint: chinese ? Zh.nat-auto-hint : En.nat-auto-hint;
     out property <string> nat-mirrored-hint: chinese ? Zh.nat-mirrored-hint : En.nat-mirrored-hint;
-    out property <string> nat-unavailable: chinese ? Zh.nat-unavailable : En.nat-unavailable;
     out property <string> nat-nat-hint: chinese ? Zh.nat-nat-hint : En.nat-nat-hint;
     out property <string> nat-proxy-hint: chinese ? Zh.nat-proxy-hint : En.nat-proxy-hint;
     out property <string> nat-none-hint: chinese ? Zh.nat-none-hint : En.nat-none-hint;
@@ -556,20 +558,22 @@ export global Ui {
     out property <string> net-dynamic: chinese ? Zh.net-dynamic : En.net-dynamic;
     out property <string> net-none: chinese ? Zh.net-none : En.net-none;
     out property <string> net-address: chinese ? Zh.net-address : En.net-address;
-    out property <string> net-test: chinese ? Zh.net-test : En.net-test;
     out property <string> net-direct: chinese ? Zh.net-direct : En.net-direct;
-    out property <string> net-wsl-test: chinese ? Zh.net-wsl-test : En.net-wsl-test;
-    out property <string> net-distro: chinese ? Zh.net-distro : En.net-distro;
     out property <string> net-start: chinese ? Zh.net-start : En.net-start;
+    out property <string> net-port: chinese ? Zh.net-port : En.net-port;
+    out property <string> net-follow: chinese ? Zh.net-follow : En.net-follow;
+    out property <string> net-target: chinese ? Zh.net-target : En.net-target;
+    out property <string> net-pick: chinese ? Zh.net-pick : En.net-pick;
+    out property <string> net-host: chinese ? Zh.net-host : En.net-host;
+    out property <string> net-unavailable: chinese ? Zh.net-unavailable : En.net-unavailable;
+    out property <string> net-failed: chinese ? Zh.net-failed : En.net-failed;
     out property <string> net-speed: chinese ? Zh.net-speed : En.net-speed;
-    out property <string> net-speed-target: chinese ? Zh.net-speed-target : En.net-speed-target;
     out property <string> net-local: chinese ? Zh.net-local : En.net-local;
     out property <string> network-title: chinese ? Zh.network-title : En.network-title;
     out property <string> about-info: chinese ? Zh.about-info : En.about-info;
     out property <string> credits: chinese ? Zh.credits : En.credits;
     out property <string> acknowledgments: chinese ? Zh.acknowledgments : En.acknowledgments;
     out property <string> about-licenses: chinese ? Zh.about-licenses : En.about-licenses;
-    out property <string> proxy-scope: chinese ? Zh.proxy-scope : En.proxy-scope;
     out property <string> connection: chinese ? Zh.connection : En.connection;
     out property <string> system: chinese ? Zh.system : En.system;
     out property <string> direct: chinese ? Zh.direct : En.direct;
@@ -584,9 +588,6 @@ export global Ui {
     out property <string> test-speed: chinese ? Zh.test-speed : En.test-speed;
     out property <string> save: chinese ? Zh.save : En.save;
     out property <string> scores-info: chinese ? Zh.scores-info : En.scores-info;
-    out property <string> probe-windows: chinese ? Zh.probe-windows : En.probe-windows;
-    out property <string> managed-name: chinese ? Zh.managed-name : En.managed-name;
-    out property <string> probe-guest: chinese ? Zh.probe-guest : En.probe-guest;
     out property <string> testing-mirrors: chinese ? Zh.testing-mirrors : En.testing-mirrors;
     out property <string> back-settings: chinese ? Zh.back-settings : En.back-settings;
     out property <string> use-recommendation: chinese ? Zh.use-recommendation : En.use-recommendation;

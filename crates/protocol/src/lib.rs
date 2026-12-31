@@ -467,6 +467,7 @@ fn fallback_is_narrow() {
 #[serde(rename_all = "kebab-case")]
 pub enum AptIssue {
     Network,
+    Proxy,
     Mirror,
     Integrity,
     Suite,

@@ -17,27 +17,28 @@ Click **Browse** next to a folder and select a directory on a fixed local drive.
 
 wslctl checks the paths again when you save. If the proxy or source settings fail to save, it attempts to restore your previous folder settings. To restore the default folders and network settings, click **Reset**, review the draft and save it.
 
-## Test the connection
-
-1. Choose a mode and click **Test** next to it. A green check means Windows could retrieve the Microsoft distribution catalog. A red cross indicates a connection or validation failure.
-2. Enter a registered WSL 2 instance name and click **Run test** on the **WSL test** row. This starts that instance, checks its network mode and tests the connection using the instance’s `curl`.
-3. If the two results differ, check the proxy listener and firewall. You can specify a separate proxy for WSL while keeping Windows settings intact.
+## Connection mode
 
 | Mode | Behavior |
 | --- | --- |
-| System | Displays the current Windows user’s static proxy. Resolves PAC and automatic discovery for each target URL. If Windows has no proxy, checks `HTTPS_PROXY`, `ALL_PROXY` and `HTTP_PROXY` in order. ENV marks an environment setting |
-| Direct | Hides both addresses and ignores previous proxy values and inherited proxy variables |
-| Manual HTTP | Enter `http://host:port`. Only unauthenticated HTTP proxies are supported. Leave credentials out of the address |
+| System | Uses the current Windows account's proxy settings, resolving automatic configuration per destination. Proxy environment variables are checked if Windows has no proxy |
+| Direct | Hides proxy fields and ignores proxy environment variables for downloads |
+| Custom proxy | Choose HTTP, HTTPS, SOCKS V4 or SOCKS V5, then enter a hostname or IP address and a port from 1 to 65535. Credentials are unsupported |
 
-In [WSL NAT mode](instances.md), Linux loopback refers to the instance itself. When the WSL field is blank, wslctl maps a Windows loopback proxy to the verified host gateway and keeps the port. A service bound only to Windows loopback may be unreachable there. Supply a separate WSL address if your system uses a per-URL proxy script. wslctl leaves firewall rules alone and stops on proxy failure.
+Leave **WSL proxy** empty to inherit the connection mode. For an override, fill in all three fields. Windows PAC rules can vary by URL. When a guest tool requires a single endpoint, enter a reachable WSL proxy. Saving validates the fields and reads back the stored settings. Use a speed test to check connectivity.
 
-Changing network mode preserves the proxy settings. If the gateway check fails in [Mirrored mode](https://learn.microsoft.com/en-us/windows/wsl/networking#mirrored-mode-networking), try entering the Windows proxy's IPv4 loopback address and actual port in **WSL proxy**, for example `http://127.0.0.1:1080`. Run the WSL test again. None disables WSL networking.
+For an inherited Windows loopback proxy, wslctl uses the [active networking mode](instances.md). Mirrored can use `127.0.0.1`. Under NAT, wslctl checks the host gateway. If the mode is unknown, it keeps the original proxy address. If the proxy listens only on loopback or the address fails certificate validation, specify a reachable guest endpoint. A proxy failure never triggers a direct retry or a firewall change.
+
+**The proxy applies only to wslctl tasks.** Configure your own terminal and SSH sessions separately. Windows and WSL automatic proxy settings may still apply. Debian APT sources and Docker registry mirrors selected during installation remain in the instance.
+
+[APT supports HTTP, HTTPS and SOCKS V5](https://manpages.debian.org/trixie/apt/apt-transport-http.1.en.html). APT and Docker image pulls cannot use SOCKS V4. Choose a different WSL proxy for these operations.
 
 ## Check download sources
 
-Click **Speed test** beside a source to download a bounded sample from Windows. A green rate measures that transfer. A red cross means wslctl could not obtain a valid sample. Bundled fnm requires no download. The Docker Hub test uses a pinned image manifest and layer. An authentication challenge cannot count as a successful transfer. Installation still performs full integrity checks.
-
-Choose **Compare mirrors** to compare Node.js and pnpm mirrors and check fnm availability. Run the preflight in Windows or specify a managed Debian instance for a guest test. Check version, archive and digest results before applying the recommendation.
+1. Choose a **Test target** under **Download sources** or **Compare mirrors**. The default is this PC. You can also choose a running distribution. Stopped instances are disabled at the bottom. Protected or unverifiable targets are unavailable.
+2. Edit the settings draft and click **Speed test**. The selected target makes the requests. A guest test uses its own `curl`. It cannot start a stopped instance, install tools or switch the request to Windows. Testing leaves saved settings unchanged.
+3. Green numbers show measured transfer rates. Failures appear in red. Bundled fnm needs no download. A Docker Hub test covers authentication, the manifest and a layer sample. Installation still verifies the full download.
+4. **Compare mirrors** checks Node.js, pnpm and fnm. Review the recommendation and save your settings to apply it.
 
 ~~~powershell
 .\wslctl-cli.exe network show --json
@@ -46,11 +47,11 @@ Choose **Compare mirrors** to compare Node.js and pnpm mirrors and check fnm ava
 .\wslctl-cli.exe network test --distro Debian-work --json
 ~~~
 
-The last command starts a managed instance. The settings summary hides proxy addresses. Review any `unverified` results before proceeding.
+The last command requires Debian-work to be running. The settings summary hides proxy addresses. Review any `unverified` results before proceeding.
 
 ## Which requests use the proxy?
 
-wslctl applies your choice to downloads, installations, dependencies, retries, updates and APT repairs. Windows trust services and programs you run independently use their own settings. Health checks for local services connect locally.
+wslctl applies your choice to downloads, installations, dependencies, retries, updates (including Oh My Zsh) and APT repairs. Windows trust services and programs you run independently use their own settings. Health checks for local services connect locally.
 
 With a proxy or explicit Direct mode, runtime updates use the official x64 MSI. Distribution setup downloads x64 files with a SHA-256 digest from the Microsoft catalog and registers them locally. Store-only distributions lacking verifiable files are excluded. See [WSL platform](platform.md).
 

@@ -63,7 +63,6 @@ pub(super) fn prepare(task: &Task) -> Result<String> {
 }
 
 pub fn gitea_initial_password(distro: &str, registration: Option<&str>) -> Result<String> {
-    crate::nat::require()?;
     let dir = native::local()?.join("state-v3");
     path_check(&dir.join("task.lock"))?;
     let _lock = Store::lock(&dir).map_err(storage)?;

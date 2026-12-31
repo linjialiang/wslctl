@@ -6,17 +6,16 @@ Click the network button in the title bar to compare the configured, active and 
 
 | Choice | Effect |
 | --- | --- |
-| Automatic (`auto`) | When applied, this selects Mirrored on supported systems running Windows 11 22H2 or later. Other systems use NAT |
+| Automatic (`auto`) | Prefers Mirrored on both Windows 10 and Windows 11. WSL determines the active mode |
 | Mirrored (`mirrored`) | Mirrors Windows network interfaces in WSL |
 | NAT (`nat`) | Uses WSL's default address translation |
 | VirtioProxy / Consomme (`virtioproxy` or `consomme`) | Two names for the same [WSL networking mode](https://learn.microsoft.com/en-us/windows/wsl/wsl-config) |
-| None (`none`) | Disconnects WSL from the network. Select this only for offline work |
-
-wslctl recognizes an existing Bridged configuration. This deprecated mode is unavailable for new selections.
+| None (`none`) | Disconnects WSL from the network. Steps requiring connectivity may fail |
+| Bridged (`bridged`) | Uses the configured virtual switch. WSL has deprecated this option |
 
 **The change affects every WSL 2 distribution under your Windows account.** Save your work, select a mode and apply it. wslctl backs up an existing `%USERPROFILE%\.wslconfig` in the same folder and updates `networkingMode`. Restart WSL or Windows manually, then check the active mode again.
 
-WSL can fall back to another mode. wslctl accepts recognized modes and displays what is actually running. Unknown modes still restrict changes, with viewing and backups available. If a download fails or the proxy is unreachable, check your [network and proxy settings](network.md). Connection failures never trigger a mode switch.
+Installation, updates, backup and removal remain available under all modes, even during detection, when all instances have stopped or when the active mode is unknown. If WSL falls back, the toolbar shows the active mode and the dialog keeps the configured preference. A new setting can remain pending until the virtual machine restarts. For connection failures, check [network and proxy settings](network.md).
 
 ~~~powershell
 .\wslctl-cli.exe network show --json
@@ -30,7 +29,11 @@ Replace `auto` with a mode from the table to select it directly. The original `n
 
 ## Inspect an instance
 
-Use **My instances** to start or stop an instance. Open **Manage** to inspect details, manage accounts, toggle sign-in startup and back up an instance. A name can be reused by Windows after removal. wslctl also checks the registration ID, version, account and location before changing an instance.
+In **My instances**, select **Manage** on the relevant row to start or stop the instance, inspect its details, manage accounts, change sign-in startup or back up the instance. Windows can reuse a name after removal. wslctl verifies the registration ID, version, account and location before applying changes.
+
+**Restart instances** appears to the left of **Refresh**. Save your work and review the list before confirming. Each listed instance stops and starts in turn, interrupting its processes and sessions. Stopped, linked, protected and unidentified instances are skipped. If no eligible instance is running, the button is disabled. Review the individual results if a step fails.
+
+The default distribution and sign-in startup settings are preserved. This action leaves the WSL 2 virtual machine in place, so changes to `.wslconfig` may still be pending.
 
 | Status | Available workflow |
 | --- | --- |

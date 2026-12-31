@@ -399,8 +399,8 @@ fn finish(ui: &Wizard, out: Result<Outcome>, auto: bool) {
     }
     distribution::clear(ui);
     runtime::clear(ui);
-    if matches!(&out, Err(e) if e.reason == "network.mode-required") {
-        ui.invoke_nat_action("blocked".into());
+    if matches!(&out, Ok(Outcome::Done(_))) {
+        ui.invoke_nat_action("detect".into());
     }
     ui.set_online_failure(matches!(&out, Err(e) if e.reason.starts_with("windows.wsl-online-")));
     ui.invoke_poll();
@@ -801,17 +801,11 @@ fn initial(flag: Option<&str>, arg: Option<String>) -> Result<(Option<Job>, Opti
     }
 }
 fn start_route(ui: &Wizard, flag: Option<&str>, arg: Option<String>) -> bool {
-    if !ui.get_nat_locked()
-        && matches!(flag, None | Some("--wizard-manager"))
-        && wizard::purge_waiting()
-    {
+    if matches!(flag, None | Some("--wizard-manager")) && wizard::purge_waiting() {
         restart::show(ui, restart::PURGE, false);
     }
 
-    if ui.get_nat_locked() {
-        ui.set_page(3);
-        ui.invoke_manage("refresh".into());
-    } else if matches!(flag, Some("--wizard-platform" | "--wizard-update")) {
+    if matches!(flag, Some("--wizard-platform" | "--wizard-update")) {
         // Only a bound platform token may request UAC on the next boot.
         if flag == Some("--wizard-update") && !ui.get_administrator() {
             return false;
@@ -1269,17 +1263,11 @@ pub fn open(flag: Option<&str>, arg: Option<String>) -> ExitCode {
     library::connect(&ui);
     manager::connect(&ui, selected.clone());
     nat::connect(&ui);
-    ui.set_nat_busy(true);
-    ui.set_nat_locked(true);
     ui.set_nat_state("checking".into());
-    ui.set_page(3);
+    ui.set_page(0);
     let weak = ui.as_weak();
     ui.on_start(move || {
         let Some(ui) = weak.upgrade() else { return };
-        if ui.get_nat_locked() {
-            ui.set_panel("nat".into());
-            return;
-        }
         if ui.get_restart_modal()
             || ui.get_discard_modal()
             || ui.get_restarting()
@@ -1407,24 +1395,15 @@ pub fn open(flag: Option<&str>, arg: Option<String>) -> ExitCode {
     if ui.show().is_err() {
         return ExitCode::FAILURE;
     }
-    let flag = flag.map(str::to_owned);
-    let failed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let failure = failed.clone();
-    let weak = ui.as_weak();
-    thread::spawn(move || {
-        let status = wslctl_windows::nat::detect();
-        let _ = weak.upgrade_in_event_loop(move |ui| {
-            nat::display(&ui, status, true);
-            if !ui.get_nat_locked() {
-                ui.set_page(0);
-            }
-            if !start_route(&ui, flag.as_deref(), arg) {
-                failure.store(true, std::sync::atomic::Ordering::Relaxed);
-                let _ = ui.hide();
-            }
-        });
-    });
-    if slint::run_event_loop().is_err() || failed.load(std::sync::atomic::Ordering::Relaxed) {
+    if !start_route(&ui, flag, arg) {
+        let _ = ui.hide();
+        return ExitCode::FAILURE;
+    }
+    // A refresh already schedules the passive check after reading the list.
+    if ui.get_page() != 3 || !ui.get_busy() {
+        ui.invoke_nat_action("detect".into());
+    }
+    if slint::run_event_loop().is_err() {
         ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS

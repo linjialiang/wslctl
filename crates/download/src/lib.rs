@@ -180,23 +180,16 @@ async fn interruptible<T>(
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 pub mod https {
     use super::transfer::from_network;
     use super::*;
     use std::time::Duration;
     use tempfile::NamedTempFile;
-    fn client(seconds: u64, proxy: Option<&str>) -> Result<reqwest::ClientBuilder> {
-        let mut builder = reqwest::Client::builder().no_proxy();
-        if let Some(url) = proxy {
-            builder = builder.proxy(reqwest::Proxy::https(url).map_err(from_network)?);
-        }
-        Ok(builder
-            .https_only(true)
-            .connect_timeout(Duration::from_secs(15))
-            .read_timeout(Duration::from_secs(seconds))
-            .user_agent(concat!("wslctl/", env!("CARGO_PKG_VERSION"))))
-    }
+    mod route;
+    pub use route::Route;
+    use route::{Request, send};
+
     fn run<T>(future: impl Future<Output = Result<T>>, stopped: fn() -> bool) -> Result<T> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -208,7 +201,7 @@ pub mod https {
         result
     }
     fn get<T>(
-        proxy: Option<&str>,
+        route: &impl Route,
         url: &str,
         seconds: u64,
         mut report: impl FnMut(u64, Option<Transfer>),
@@ -217,18 +210,17 @@ pub mod https {
     ) -> Result<T> {
         run(
             async {
-                let client = client(seconds, proxy)?.build().map_err(from_network)?;
                 for attempt in 1..=MAX_ATTEMPTS {
                     if attempt > 1 {
                         tokio::time::sleep(Duration::from_secs(u64::from(attempt - 1))).await;
                     }
                     report(u64::from(attempt), None);
-                    let result = match client.get(url).send().await {
+                    let result = match send(route, url, Request::Download(seconds)).await {
                         Ok(response) if response.status() == reqwest::StatusCode::OK => {
                             consume(response).await
                         }
                         Ok(response) => Err(Transfer::http(response.status().as_u16()).into()),
-                        Err(error) => Err(from_network(error)),
+                        Err(error) => Err(error),
                     };
                     match result {
                         Err(Error::Transfer(mut issue)) => {
@@ -275,13 +267,13 @@ pub mod https {
         Ok(bytes)
     }
     pub fn metadata(
-        proxy: Option<&str>,
+        route: &impl Route,
         url: &str,
         progress: fn(u64, Option<u64>),
         attempt: impl FnMut(u64, Option<Transfer>),
         stopped: fn() -> bool,
     ) -> Result<Vec<u8>> {
-        get(proxy, url, 60, attempt, stopped, async |r| {
+        get(route, url, 60, attempt, stopped, async |r| {
             body(r, progress, stopped).await
         })
     }
@@ -304,22 +296,10 @@ pub mod https {
     }
 
     /// Single read-only request with a total deadline and per-resource bounds.
-    pub fn probe(proxy: Option<&str>, url: &str, kind: Probe) -> Result<Vec<u8>> {
+    pub fn probe(route: &impl Route, url: &str, kind: Probe) -> Result<Vec<u8>> {
         run(
             async {
-                let mut builder = client(8, proxy)?.timeout(Duration::from_secs(10));
-                if kind == Probe::GitUploadPack {
-                    builder = builder.redirect(reqwest::redirect::Policy::none());
-                }
-                let client = builder.build().map_err(from_network)?;
-                let request = match kind {
-                    Probe::Release => client.get(url),
-                    Probe::GitUploadPack => {
-                        client.get(url).header(reqwest::header::ACCEPT, GIT_MIME)
-                    }
-                    Probe::Head => client.head(url),
-                };
-                let r = request.send().await.map_err(from_network)?;
+                let r = send(route, url, Request::Probe(kind)).await?;
                 if r.status() != reqwest::StatusCode::OK {
                     return Err(Transfer::http(r.status().as_u16()).into());
                 }
@@ -333,37 +313,20 @@ pub mod https {
         )
     }
     /// Bound both time and data even if a server ignores the Range header.
-    pub fn sample(proxy: Option<&str>, url: &str, archive: bool) -> Result<Vec<u8>> {
-        registry_sample(proxy, url, archive, None)
+    pub fn sample(route: &impl Route, url: &str, archive: bool) -> Result<Vec<u8>> {
+        registry_sample(route, url, archive, None)
     }
     /// Anonymous read-only pull token, only for the official pinned repository.
     pub fn registry_sample(
-        proxy: Option<&str>,
+        route: &impl Route,
         url: &str,
         archive: bool,
         token: Option<&str>,
     ) -> Result<Vec<u8>> {
         run(
             async {
-                let client = client(6, proxy)?
-                    .timeout(Duration::from_secs(10))
-                    .build()
-                    .map_err(from_network)?;
-                let mut get = client.get(url);
-                if let Some(bearer) = token {
-                    if !url.starts_with("https://registry-1.docker.io/v2/gitea/gitea/") {
-                        return Err(Error::Metadata);
-                    }
-                    get = get.bearer_auth(bearer);
-                }
-                if url.contains("/v2/gitea/gitea/manifests/") {
-                    get=get.header(reqwest::header::ACCEPT,"application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json");
-                }
                 let limit = 512 * 1024;
-                if archive {
-                    get = get.header(reqwest::header::RANGE, "bytes=0-524287");
-                }
-                let mut r = get.send().await.map_err(from_network)?;
+                let mut r = send(route, url, Request::Sample { archive, token }).await?;
                 if !(r.status() == reqwest::StatusCode::OK
                     || archive && r.status() == reqwest::StatusCode::PARTIAL_CONTENT)
                 {
@@ -386,32 +349,32 @@ pub mod https {
         )
     }
     pub fn msi(
-        proxy: Option<&str>,
+        route: &impl Route,
         url: &str,
         progress: impl FnMut(u64, Option<u64>),
         attempt: impl FnMut(u64, Option<Transfer>),
         stopped: fn() -> bool,
     ) -> Result<NamedTempFile> {
-        artifact(proxy, url, ".msi", progress, attempt, stopped)
+        artifact(route, url, ".msi", progress, attempt, stopped)
     }
     pub fn distribution(
-        proxy: Option<&str>,
+        route: &impl Route,
         url: &str,
         progress: impl FnMut(u64, Option<u64>),
         attempt: impl FnMut(u64, Option<Transfer>),
         stopped: fn() -> bool,
     ) -> Result<NamedTempFile> {
-        artifact(proxy, url, ".wsl", progress, attempt, stopped)
+        artifact(route, url, ".wsl", progress, attempt, stopped)
     }
     fn artifact(
-        proxy: Option<&str>,
+        route: &impl Route,
         url: &str,
         suffix: &str,
         mut progress: impl FnMut(u64, Option<u64>),
         attempt: impl FnMut(u64, Option<Transfer>),
         stopped: fn() -> bool,
     ) -> Result<NamedTempFile> {
-        get(proxy, url, 90, attempt, stopped, async |mut r| {
+        get(route, url, 90, attempt, stopped, async |mut r| {
             let mut tmp = tempfile::Builder::new()
                 .suffix(suffix)
                 .tempfile()

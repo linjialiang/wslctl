@@ -1000,9 +1000,7 @@ pub fn command_line() -> ExitCode {
         Err(e) => {
             let recovery = match e.reason {
                 "instance.set-default" => "instances --json",
-                "network.mode-required"
-                | "network.nat-required"
-                | "network.mirrored-unavailable" => "network show --json",
+                "network.mode-required" | "network.nat-required" => "network show --json",
                 code if code.starts_with("ssh.") => "ssh-keys",
                 code if code.starts_with("accounts.") => "accounts list",
                 _ if e.code == 3 => "resume --yes",

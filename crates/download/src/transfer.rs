@@ -143,7 +143,7 @@ fn classify_source(e: &(dyn std::error::Error + 'static)) -> Option<Transfer> {
     Some(Transfer::new(cause))
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 pub(super) fn from_network(error: reqwest::Error) -> super::Error {
     use Cause::*;
     use std::error::Error as _;

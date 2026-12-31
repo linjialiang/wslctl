@@ -1,9 +1,14 @@
 //! Read-only comparison of the same target files over the selected network.
-use crate::{Failure, Result, preferences::Settings};
+use crate::{
+    Failure, Result,
+    management::{Instance, Kind},
+    preferences::Settings,
+};
 #[cfg(any(windows, test))]
 use serde_json::Value;
 #[cfg(test)]
 use serde_json::json;
+use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(any(windows, test))]
 use wslctl_engine::MIRRORS;
 use wslctl_engine::Sources;
@@ -113,11 +118,146 @@ impl Comparison {
         out
     }
 }
+pub const TARGET_CHANGED: Failure = Failure::new(
+    "network",
+    "network.target-changed",
+    "测试对象已停止、身份变化或不可访问，请重新选择运行中的实例。",
+);
+
+#[cfg(windows)]
+const GUEST_UNAVAILABLE: Failure = Failure::new(
+    "network",
+    "network.guest-unavailable",
+    "实例测速失败，请检查 curl、代理和网络连接。",
+);
+
+/// Test the selected live registration only. No installation receipt or
+/// particular distribution is required to run curl as its default user.
+pub fn selectable(i: &Instance) -> bool {
+    i.running
+        && matches!(i.kind, Kind::Managed | Kind::Restored | Kind::External)
+        && !wslctl_engine::protected_instance(&i.name)
+}
+
+pub fn same_target(current: &Instance, expected: &Instance) -> bool {
+    selectable(current)
+        && current.id == expected.id
+        && current.name == expected.name
+        && current.version == expected.version
+        && current.location == expected.location
+        && current.kind == expected.kind
+}
+
+pub fn targets() -> Result<Vec<Instance>> {
+    #[cfg(windows)]
+    {
+        crate::host::wizard::platform::gate()?;
+        Ok(order(crate::host::manager::network_targets()?))
+    }
+    #[cfg(not(windows))]
+    Ok(Vec::new())
+}
+
+#[cfg(any(test, windows))]
+fn order(mut items: Vec<Instance>) -> Vec<Instance> {
+    items.sort_by_cached_key(|i| (!i.running, !selectable(i), i.name.to_lowercase()));
+    items
+}
+
+fn select(items: &[Instance], name: &str) -> Result<Instance> {
+    let mut matched = items.iter().filter(|i| i.name == name);
+    let item = matched
+        .next()
+        .filter(|i| selectable(i))
+        .ok_or(TARGET_CHANGED)?;
+    if matched.next().is_some() {
+        return Err(TARGET_CHANGED);
+    }
+    Ok(item.clone())
+}
+
+#[cfg(any(test, windows))]
+fn verify(items: &[Instance], expected: &Instance) -> Result<()> {
+    let current = select(items, &expected.name)?;
+    if same_target(&current, expected) {
+        Ok(())
+    } else {
+        Err(TARGET_CHANGED)
+    }
+}
+
+#[cfg(windows)]
+struct Sampler<'a> {
+    settings: &'a Settings,
+    cancelled: &'a AtomicBool,
+    guest: Option<(&'a Instance, Option<String>)>,
+}
+
+#[cfg(windows)]
+impl<'a> Sampler<'a> {
+    fn new(
+        settings: &'a Settings,
+        target: Option<&'a Instance>,
+        cancelled: &'a AtomicBool,
+    ) -> Result<Self> {
+        let guest = if let Some(i) = target {
+            let _lock = crate::nat::probe_lock()?;
+            verify(&targets()?, i)?;
+            Some((i, settings.for_guest(&i.id)?))
+        } else {
+            None
+        };
+        Ok(Self {
+            settings,
+            guest,
+            cancelled,
+        })
+    }
+    fn check(&self) -> Result<()> {
+        if self.cancelled.load(Ordering::Relaxed) {
+            return Err(UNAVAILABLE);
+        }
+        if let Some((i, _)) = &self.guest {
+            verify(&targets()?, i)?;
+        }
+        Ok(())
+    }
+    fn get(&self, url: &str, archive: bool, token: Option<&str>) -> Option<Vec<u8>> {
+        // A route edit cancels outstanding comparisons. Check the selected
+        // registration again before each invocation, never falling back to Windows.
+        // Keep wslctl from stopping the selected instance between the
+        // snapshot and curl. Release the lock between independent samples.
+        let _lock = if self.guest.is_some() {
+            crate::nat::probe_lock().ok()?
+        } else {
+            None
+        };
+        self.check().ok()?;
+        if let Some((i, proxy)) = &self.guest {
+            crate::host::guest_sample(&i.id, proxy.as_deref(), url, archive, token)
+        } else {
+            wslctl_download::https::registry_sample(self.settings, url, archive, token).ok()
+        }
+    }
+}
+
 pub fn compare(settings: &Settings, distro: Option<&str>) -> Result<Comparison> {
+    let target = distro.map(|name| select(&targets()?, name)).transpose()?;
+    compare_at(settings, target.as_ref(), &AtomicBool::new(false))
+}
+
+pub fn compare_at(
+    settings: &Settings,
+    target: Option<&Instance>,
+    cancelled: &AtomicBool,
+) -> Result<Comparison> {
     settings.validate()?;
+    if cancelled.load(Ordering::Relaxed) {
+        return Err(UNAVAILABLE);
+    }
     #[cfg(not(windows))]
     {
-        let _ = distro;
+        let _ = target;
         Err(Failure::new(
             "host",
             "windows.unsupported",
@@ -126,33 +266,28 @@ pub fn compare(settings: &Settings, distro: Option<&str>) -> Result<Comparison> 
     }
     #[cfg(windows)]
     {
-        let task = distro.map(crate::host::probe_target).transpose()?;
-        let endpoint = if let Some(t) = &task {
-            let guid = t.registration.as_deref().ok_or(UNAVAILABLE)?;
-            crate::nat::require_running(guid)?;
-            settings.for_guest(guid)?
-        } else {
-            None
-        };
-        run(
-            if task.is_some() {
-                "Debian 实测"
+        let sampler = Sampler::new(settings, target, cancelled)?;
+        let result = run(
+            if target.is_some() {
+                "WSL 实测"
             } else {
                 "Windows 预检"
             },
-            &|url, archive| {
-                if let Some(t) = task.as_ref() {
-                    crate::host::probe_file(t, endpoint.as_deref(), url, archive)
-                } else {
-                    wslctl_download::https::sample(
-                        settings.proxy_for(url).ok()?.as_deref(),
-                        url,
-                        archive,
-                    )
-                    .ok()
-                }
-            },
-        )
+            &|url, archive| sampler.get(url, archive, None),
+        )?;
+        sampler.check()?;
+        if target.is_some()
+            && !result.github
+            && !result.github_file
+            && result
+                .node
+                .iter()
+                .chain(&result.pnpm)
+                .all(|s| s.checks == 0)
+        {
+            return Err(GUEST_UNAVAILABLE);
+        }
+        Ok(result)
     }
 }
 #[cfg(any(windows, test))]
@@ -711,67 +846,66 @@ mod fixtures {
 }
 
 /// Test just one selection from the draft. No ranking or changes to installed software.
-pub fn sample(settings: &Settings, item: &str, distro: &str) -> Result<String> {
+pub fn sample(
+    settings: &Settings,
+    item: &str,
+    target: Option<&Instance>,
+    cancelled: &AtomicBool,
+) -> Result<String> {
     settings.validate()?;
+    if cancelled.load(Ordering::Relaxed) {
+        return Err(UNAVAILABLE);
+    }
     #[cfg(not(windows))]
     {
-        let _ = (item, distro);
+        let _ = (item, target);
         Err(UNAVAILABLE)
     }
     #[cfg(windows)]
     {
-        use crate::{host, preferences::MANIFEST};
-        use wslctl_download::https;
-        if matches!(item, "host-test" | "guest-test") {
-            let sample = if item == "guest-test" {
-                crate::nat::require_start()?;
-                let targets = host::manager::network_targets()?;
-                let mut matches = targets.iter().filter(|t| {
-                    t.name == distro
-                        && t.version == 2
-                        && t.backup()
-                        && t.kind != crate::management::Kind::Linked
-                });
-                let target = matches.next().ok_or(UNAVAILABLE)?;
-                if matches.next().is_some() {
-                    return Err(UNAVAILABLE);
-                }
-                crate::nat::require_running(&target.id)?;
-                let endpoint = settings.for_guest(&target.id)?;
-                host::guest_sample(&target.id, None, endpoint.as_deref(), MANIFEST, false)
-                    .ok_or(UNAVAILABLE)?
+        let sampler = Sampler::new(settings, target, cancelled)?;
+        let result = sample_with(settings, item, &|url, archive, token| {
+            sampler.get(url, archive, token)
+        });
+        sampler.check()?;
+        result.map_err(|e| {
+            if target.is_some() {
+                GUEST_UNAVAILABLE
             } else {
-                https::sample(settings.proxy_for(MANIFEST)?.as_deref(), MANIFEST, false)
-                    .map_err(|_| UNAVAILABLE)?
-            };
-            crate::deployment::distributions::parse(&sample)?;
-            return Ok("✓".into());
-        }
-        let token = if item == "docker-test" && settings.sources.docker_mirror().is_none() {
-            let url = "https://auth.docker.io/token?service=registry.docker.io&scope=repository:gitea/gitea:pull";
-            let body = https::sample(settings.proxy_for(url)?.as_deref(), url, false)
-                .map_err(|_| UNAVAILABLE)?;
-            let v: Value = serde_json::from_slice(&body).map_err(|_| UNAVAILABLE)?;
-            Some(
-                v["token"]
-                    .as_str()
-                    .filter(|s| !s.is_empty() && s.len() <= 16384)
-                    .ok_or(UNAVAILABLE)?
-                    .to_owned(),
-            )
-        } else {
-            None
-        };
-        row_speed(settings, item, &|url, archive| {
-            https::registry_sample(
-                settings.proxy_for(url).ok()?.as_deref(),
-                url,
-                archive,
-                token.as_deref(),
-            )
-            .ok()
+                e
+            }
         })
     }
+}
+
+#[cfg(any(test, windows))]
+fn sample_with(
+    settings: &Settings,
+    item: &str,
+    get: &(impl Fn(&str, bool, Option<&str>) -> Option<Vec<u8>> + Sync),
+) -> Result<String> {
+    let token = if item == "docker-test" && settings.sources.docker_mirror().is_none() {
+        let url = "https://auth.docker.io/token?service=registry.docker.io&scope=repository:gitea/gitea:pull";
+        let body = get(url, false, None).ok_or(UNAVAILABLE)?;
+        let v: Value = serde_json::from_slice(&body).map_err(|_| UNAVAILABLE)?;
+        Some(
+            v["token"]
+                .as_str()
+                .filter(|s| {
+                    !s.is_empty()
+                        && s.len() <= 16384
+                        && s.bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"-._~+/=".contains(&b))
+                })
+                .ok_or(UNAVAILABLE)?
+                .to_owned(),
+        )
+    } else {
+        None
+    };
+    row_speed(settings, item, &|url, archive| {
+        get(url, archive, token.as_deref())
+    })
 }
 
 #[cfg(any(test, windows))]
@@ -898,4 +1032,90 @@ fn single_source_does_not_visit_alternates_or_time_a_login_page() {
     );
     prefs.sources.fnm = Some("builtin".into());
     assert!(row_speed(&prefs, "fnm-test", &|_, _| panic!()).is_err());
+}
+
+#[test]
+fn only_live_unchanged_registrations_can_be_tested() {
+    let item = |name: &str, running, kind| Instance {
+        id: name.into(),
+        name: name.into(),
+        location: format!(r"D:\{name}"),
+        running,
+        kind,
+        version: 2,
+        default: false,
+    };
+    let rows = order(vec![
+        item("Debian", false, Kind::Managed),
+        item("Docker", true, Kind::Protected),
+        item("Work", true, Kind::External),
+        item("Linked", true, Kind::Linked),
+        item("Lab", true, Kind::Restored),
+        item("Broken", true, Kind::Unknown),
+    ]);
+    assert_eq!(
+        rows.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(),
+        ["Lab", "Work", "Broken", "Docker", "Linked", "Debian"]
+    );
+    assert!(rows[2..].iter().all(|i| select(&rows, &i.name).is_err()));
+    let selected = select(&rows, "Work").unwrap();
+    verify(&rows, &selected).unwrap();
+    assert!(verify(&[], &selected).is_err());
+    for replacement in [
+        Instance {
+            id: "replacement".into(),
+            ..selected.clone()
+        },
+        Instance {
+            version: 1,
+            ..selected.clone()
+        },
+        Instance {
+            running: false,
+            ..selected.clone()
+        },
+        Instance {
+            location: "D:\\new".into(),
+            ..selected.clone()
+        },
+        Instance {
+            kind: Kind::Protected,
+            ..selected.clone()
+        },
+    ] {
+        assert!(verify(&[replacement], &selected).is_err());
+    }
+}
+
+#[test]
+fn registry_authentication_and_samples_use_the_selected_transport() {
+    let mut settings = Settings::default();
+    let calls = std::sync::Mutex::new(Vec::new());
+    let sample = |url: &str, archive: bool, token: Option<&str>| {
+        assert!(!archive);
+        calls.lock().unwrap().push(url.to_owned());
+        if url.starts_with("https://auth.docker.io/") {
+            assert!(token.is_none());
+            return Some(br#"{"token":"abc.xyz-123="}"#.to_vec());
+        }
+        if url.starts_with("https://registry-1.docker.io/") {
+            assert_eq!(token, Some("abc.xyz-123="));
+        } else {
+            assert!(url.starts_with("https://docker.m.daocloud.io/"));
+            assert!(token.is_none());
+        }
+        None
+    };
+    assert!(sample_with(&settings, "docker-test", &sample).is_err());
+    assert_eq!(calls.lock().unwrap().len(), 2);
+    assert!(
+        sample_with(&settings, "docker-test", &|url, _, _| {
+            assert!(url.starts_with("https://auth.docker.io/"));
+            Some(br#"{"token":"bad\nheader"}"#.to_vec())
+        })
+        .is_err()
+    );
+    settings.sources.docker = Some("daocloud".into());
+    assert!(sample_with(&settings, "docker-test", &sample).is_err());
+    assert_eq!(calls.lock().unwrap().len(), 3);
 }

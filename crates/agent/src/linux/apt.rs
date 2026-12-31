@@ -430,7 +430,7 @@ impl Scope {
         if !args.contains(&"--simulate") && !args.contains(&"--no-download") {
             check_routes()?;
         }
-        let cmd = process::apt_command(self, args);
+        let cmd = process::apt_command(self, args)?;
         let output = process::run(cmd, &allowed, op == AptOperation::Update)
             .map_err(|_| io::Error::other(AptIssue::Local))?;
         Self::check_output(output, args, &allowed, started.elapsed().as_millis() as u64)

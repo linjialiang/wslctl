@@ -113,7 +113,7 @@ impl Scope {
             proxy: req.proxy.clone(),
         }
     }
-    pub(super) fn cmd(&self, tool: &str) -> Command {
+    pub(super) fn cmd(&self, tool: &str) -> Result<Command> {
         let mut c = command("root", &[tool]);
         if tool == "/usr/bin/apt" {
             c.args(wslctl_protocol::APT_ARGS);
@@ -139,7 +139,7 @@ impl Scope {
             "Acquire::https::Verify-Host=true",
         ]);
         // Each APT invocation is isolated, including preflight, bootstrap, retry and upgrades.
-        c.args(wslctl_protocol::apt_proxy_args(self.proxy.as_deref()));
+        c.args(wslctl_protocol::apt_proxy_args(self.proxy.as_deref()).map_err(io::Error::other)?);
         if let Some(file) = &self.file {
             c.arg("-o")
                 .arg(format!("Dir::Etc::sourcelist={}", file.display()))
@@ -158,11 +158,11 @@ impl Scope {
             c.arg("-o")
                 .arg(format!("Dir::State::lists={}", dir.display()));
         }
-        c
+        Ok(c)
     }
     fn policy(&self, names: &[&str]) -> Result<String> {
         let start = std::time::Instant::now();
-        let out = self.cmd("apt-cache").arg("policy").args(names).output()?;
+        let out = self.cmd("apt-cache")?.arg("policy").args(names).output()?;
         if !out.status.success() {
             FAILURE.replace(Some(AptResult {
                 frontend: AptFrontend::AptCache,
@@ -491,7 +491,7 @@ mod tests {
         let mut req = Request::default();
         for source in [AptSource::Keep, AptSource::Ustc, AptSource::Official] {
             req.apt_source = source;
-            let cmd = Scope::active(&req).cmd("/usr/bin/apt");
+            let cmd = Scope::active(&req).cmd("/usr/bin/apt").unwrap();
             for flag in [
                 "/usr/bin/apt",
                 "APT::Keep-Downloaded-Packages=true",
@@ -520,7 +520,7 @@ fn routes_are_explicit_and_never_inherited() {
             proxy: proxy.map(str::to_owned),
             ..Default::default()
         };
-        let cmd = Scope::active(&req).cmd("/usr/bin/apt");
+        let cmd = Scope::active(&req).cmd("/usr/bin/apt").unwrap();
         for proto in ["http", "https"] {
             let flag = format!("Acquire::{proto}::Proxy={}", proxy.unwrap_or("DIRECT"));
             assert!(cmd.get_args().any(|arg| arg == flag.as_str()));

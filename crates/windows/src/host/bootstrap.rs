@@ -209,9 +209,7 @@ impl Windows<'_> {
             let asset = self.latest_msi()?;
             stage("从 GitHub 下载 Microsoft WSL x64 MSI");
             let file = https::msi(
-                crate::preferences::load()?
-                    .proxy_for(&asset.url)?
-                    .as_deref(),
+                &crate::preferences::load()?,
                 &asset.url,
                 downloaded,
                 attempt,

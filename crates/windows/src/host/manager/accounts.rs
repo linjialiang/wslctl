@@ -229,7 +229,6 @@ impl Context<'_> {
         Ok(())
     }
     fn apply(&self, store: &Store, s: &Snapshot, action: Action<'_>) -> Result<()> {
-        crate::nat::require_running(self.root.guid)?;
         if s.initialization_required {
             return Err(FAILED);
         }
@@ -296,7 +295,12 @@ impl Context<'_> {
                 {
                     None
                 } else {
-                    crate::preferences::guest_endpoint(self.root.guid)?
+                    let route = crate::preferences::guest_endpoint(self.root.guid)?;
+                    if self.root.run(&["test", "-x", "/usr/bin/apt-get"])?.code == 0 {
+                        wslctl_protocol::apt_proxy_args(route.as_deref())
+                            .map_err(|_| crate::preferences::APT_PROXY)?;
+                    }
+                    route
                 };
                 self.change(Change::Ssh { port, proxy })?;
                 if ssh_guest::listening(self.root.guid) != Some(port) {
@@ -362,19 +366,9 @@ pub(crate) fn run(
     let all = h.snapshot()?;
     validate_snapshot(&all)?;
     let i = select(&all, name, id).map_err(|_| CONFLICT)?;
-    if i.version != 2 || i.kind == Kind::Linked && request.is_some() {
+    // A read of a stopped guest would start it, including a linked original disk.
+    if i.version != 2 || i.kind == Kind::Linked && (!i.running || request.is_some()) {
         return Err(CONFLICT);
-    }
-    if !i.running {
-        // Explicit account setup can be the first launch after --no-launch.
-        // Check this exact registration before sending any account requests.
-        if i.kind == Kind::Linked {
-            return Err(CONFLICT);
-        }
-        crate::nat::require_start()?;
-        crate::nat::require_running(&i.id)?;
-    } else if request.is_some() {
-        crate::nat::require_running(&i.id)?;
     }
     let ctx = Context {
         h: &h,

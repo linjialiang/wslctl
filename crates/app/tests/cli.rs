@@ -1153,13 +1153,25 @@ fn accounts_require_explicit_id_and_protect_secrets_and_destructive_operations()
 
 #[test]
 fn network_mode_switch_requires_consent_and_verification_requires_one_target() {
+    #[cfg(not(windows))]
+    for mode in [
+        "auto",
+        "mirrored",
+        "nat",
+        "virtioproxy",
+        "consomme",
+        "none",
+        "bridged",
+    ] {
+        let args = ["network", "set-mode", "--mode", mode, "--dry-run", "--json"];
+        assert_eq!(invoke(&args, 1)["errorCode"], "network.mode-required");
+    }
     for options in [
         &["set-nat"][..],
         &["set-nat", "--yes", "--dry-run"],
         &["set-mode", "--yes"],
         &["set-mode", "--mode", "mirrored"],
         &["set-mode", "--mode", "auto", "--dry-run", "--yes"],
-        &["set-mode", "--mode", "bridged", "--dry-run"],
         &["set-mode", "--mode", "other", "--dry-run"],
         &["verify-mode"],
         &["verify-mode", "--distro", ""],

@@ -445,7 +445,6 @@ fn startup(
     Ok(json!({"name":i.name,"autostart":enable,"dryRun":dry,"scope":"current-user-logon"}))
 }
 pub(crate) fn login(t: &str) -> Result<()> {
-    crate::nat::require_start()?;
     if t.len() != 64 || !t.bytes().all(|c| c.is_ascii_hexdigit()) {
         return Err(STARTUP);
     }
@@ -472,7 +471,6 @@ pub(crate) fn login(t: &str) -> Result<()> {
     start_session(&h, i)
 }
 pub(crate) fn start(name: &str, id: &str) -> Result<()> {
-    crate::nat::require_start()?;
     let h = manager()?;
     path_check(&h.state.join("task.lock"))?;
     let _guard = Store::lock(&h.state).map_err(|_| busy())?;
@@ -485,7 +483,7 @@ pub(crate) fn start(name: &str, id: &str) -> Result<()> {
     let i = select(&all, name, Some(id))?;
     start_session(&h, i)
 }
-fn start_session(h: &WindowsManager, i: &Instance) -> Result<()> {
+pub(super) fn start_session(h: &WindowsManager, i: &Instance) -> Result<()> {
     if i.version != 2 {
         return Err(STARTUP);
     }
@@ -506,24 +504,22 @@ fn start_session(h: &WindowsManager, i: &Instance) -> Result<()> {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|_| STARTUP)?;
-        for _ in 0..20 {
-            thread::sleep(Duration::from_millis(150));
-            if child.try_wait().map_err(|_| STARTUP)?.is_some() {
-                return Err(STARTUP);
-            }
-            if h.snapshot()?
-                .iter()
-                .any(|row| row.id == i.id && row.name == i.name && row.running)
-            {
-                if let Err(e) = crate::nat::require_running(&i.id) {
-                    let _ = child.kill();
-                    return Err(e);
+        return confirm_session(
+            h,
+            i,
+            &mut child,
+            |child| {
+                child
+                    .try_wait()
+                    .map(|status| status.is_none())
+                    .map_err(|_| STARTUP)
+            },
+            |child| {
+                if child.kill().is_ok() {
+                    let _ = child.wait();
                 }
-                return Ok(());
-            }
-        }
-        let _ = child.kill();
-        return Err(STARTUP);
+            },
+        );
     }
     Ok(())
 }
@@ -532,13 +528,6 @@ pub(crate) fn execute(req: Request, dry: bool) -> Result<Value> {
         Request::Online => return catalog(|_| {}),
         Request::Scan { root } => return scan(root),
         _ => (),
-    }
-    if !dry {
-        if matches!(req, Request::Prepare { .. }) {
-            crate::nat::require_setup()?;
-        } else {
-            crate::nat::require()?;
-        }
     }
     let h = manager()?;
     let lock = h.state.join("task.lock");

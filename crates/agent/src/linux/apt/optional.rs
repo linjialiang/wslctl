@@ -103,7 +103,7 @@ fn matches_hash(text: &str, hash: &str) -> bool {
 fn cached(scope: &Scope, names: &[&str]) -> Result<bool> {
     let empty = tempfile::tempdir_in("/var/lib/wslctl")?;
     let out = scope
-        .cmd("/usr/bin/apt")
+        .cmd("/usr/bin/apt")?
         .args([
             "-o",
             &format!("Dir::Cache::archives={}", empty.path().display()),
@@ -140,7 +140,7 @@ fn cached(scope: &Scope, names: &[&str]) -> Result<bool> {
             return Ok(false);
         }
         let info = scope
-            .cmd("apt-cache")
+            .cmd("apt-cache")?
             .args(["show", "--no-all-versions", pkg])
             .output()?;
         if !info.status.success() || !matches_hash(&String::from_utf8_lossy(&info.stdout), &digest)

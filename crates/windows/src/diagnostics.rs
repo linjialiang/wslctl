@@ -29,6 +29,7 @@ const FAILED: Failure = Failure {
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const OPS: &[&str] = &[
     "stop",
+    "restart-instances",
     "set-default",
     "repair-guest",
     "inspect-guest",
@@ -61,6 +62,7 @@ const STEPS: &[&str] = &[
     "检查目标实例包管理器",
     "修复目标实例包管理器",
     "确认目标实例已停止",
+    "重启运行中的实例",
     "原地关联 WSL 2 虚拟磁盘",
     "通过 WSL 安装所选发行版",
     "设置实例登录启动",
@@ -206,6 +208,7 @@ const CODES: &[&str] = &[
     "base.apt.inspect",
     "windows.release-confirm",
     "instance.stop",
+    "instance.restart",
     "instance.restarted",
     "library.directory",
     "library.name",
@@ -546,6 +549,10 @@ pub(crate) fn outcome(j: &mut Journal, v: &Value) -> (&'static str, u8, &'static
                 r["errorCode"].as_str().unwrap_or(""),
             );
         }
+    }
+    if v["operation"] == "restart-instances" && v["failed"] == true {
+        let code = if v["interrupted"] == true { 130 } else { 1 };
+        return ("finish", code, "instance.restart");
     }
     if v["operation"] == "uninstall" && v["failed"] == true {
         if v["interrupted"] == true {

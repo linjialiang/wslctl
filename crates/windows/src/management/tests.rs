@@ -70,6 +70,21 @@ impl Fake {
     }
 }
 impl Backend for Fake {
+    fn start_session(&self, item: &Instance) -> Result<()> {
+        assert!(!item.running);
+        self.calls.borrow_mut().push(format!("start {}", item.name));
+        if self.fault == "start-failed" {
+            return Err(denied());
+        }
+        let mut items = self.items.borrow_mut();
+        let live = items.iter_mut().find(|i| i.id == item.id).unwrap();
+        assert_eq!(live, item);
+        live.running = self.fault != "not-running";
+        if self.fault == "start-replaced" {
+            live.id.push('x');
+        }
+        Ok(())
+    }
     fn platform_plan(&self) -> Result<Vec<PlatformStep>> {
         if self.fault == "notadmin" {
             return Err(denied());
@@ -782,4 +797,115 @@ fn interrupted_removal_never_reports_skipped_items_as_completed() {
             ..
         } | crate::progress::Event::Work { item: None, .. }
     )));
+}
+
+fn restart_fixture(fault: &'static str) -> Fake {
+    let h = Fake::new(fault);
+    let mut items = h.items.borrow_mut();
+    items.extend([
+        item("linked", Kind::Linked),
+        item("broken", Kind::Unknown),
+        item("restored", Kind::Restored),
+        item("old", Kind::Managed),
+        item("off", Kind::Managed),
+    ]);
+    for (n, i) in items.iter_mut().enumerate() {
+        i.id = format!("{{01234567-89ab-cdef-0123-{n:012x}}}");
+        i.version = if i.name == "old" { 1 } else { 2 };
+        i.running = i.name != "off";
+    }
+    drop(items);
+    h
+}
+
+#[test]
+fn restart_only_confirmed_running_guests_one_at_a_time() {
+    let h = restart_fixture("");
+    let before = h.snapshot().unwrap();
+    let preview = perform(&h, Request::RestartInstances, true, Some(before.clone())).unwrap();
+    assert_eq!(preview["targets"].as_array().unwrap().len(), 3);
+    assert!(h.run(Request::RestartInstances).is_err());
+    assert!(h.calls.borrow().is_empty());
+    // A new running guest is not in the confirmation and must never be restarted.
+    h.items.borrow_mut().last_mut().unwrap().running = true;
+    let live = h.snapshot().unwrap();
+    let result = perform(&h, Request::RestartInstances, false, Some(before)).unwrap();
+    assert_eq!(result["failed"], false);
+    assert_eq!(h.snapshot().unwrap(), live);
+    assert_eq!(
+        &*h.calls.borrow(),
+        &[
+            "--terminate A",
+            "start A",
+            "--terminate B",
+            "start B",
+            "--terminate restored",
+            "start restored",
+        ]
+    );
+    assert!(h.startup_cleared.borrow().is_empty());
+}
+
+#[test]
+fn restart_stops_on_identity_drift_or_an_unconfirmed_state_change() {
+    for fault in [
+        "stop-replaced",
+        "stop-timeout",
+        "start-failed",
+        "start-replaced",
+        "not-running",
+    ] {
+        let h = restart_fixture(fault);
+        let bound = h.snapshot().unwrap();
+        let result = perform(&h, Request::RestartInstances, false, Some(bound)).unwrap();
+        assert_eq!(result["failed"], true);
+        assert!(result["results"][0]["errorCode"].is_string());
+        assert_eq!(result["results"][1]["skipped"], true);
+        assert!(h.calls.borrow().iter().all(|call| call.ends_with(" A")));
+    }
+    let h = restart_fixture("");
+    let prior = h.snapshot().unwrap();
+    for n in [0, 1, 5] {
+        h.items.borrow_mut()[n].running = false;
+        let err = perform(&h, Request::RestartInstances, false, Some(prior.clone())).unwrap_err();
+        assert_eq!(err.reason, "instance.changed");
+        assert!(h.calls.borrow().is_empty());
+        h.items.borrow_mut()[n].running = true;
+    }
+    h.items.borrow_mut()[1].id.push('x');
+    assert!(perform(&h, Request::RestartInstances, false, Some(prior)).is_err());
+    assert!(h.calls.borrow().is_empty());
+}
+
+#[test]
+fn only_termination_has_a_management_timeout() {
+    assert_eq!(management_timeout(&["--terminate", "A"]), 90);
+    assert_eq!(management_timeout(&["--export", "A", "file"]), 0);
+    assert_eq!(management_timeout(&["--import", "A", "dir", "file"]), 0);
+    assert_eq!(management_timeout(&["--unregister", "A"]), 0);
+}
+
+#[test]
+fn unconfirmed_session_releases_only_its_own_child() {
+    for fault in ["", "default-read-failed", "exited", "timeout", "changed"] {
+        let h = restart_fixture(fault);
+        let item = h.snapshot().unwrap()[0].clone();
+        h.calls.borrow_mut().push("start A".into());
+        if fault == "timeout" {
+            h.items.borrow_mut()[0].running = false;
+        } else if fault == "changed" {
+            h.items.borrow_mut()[0].id.push('x');
+        }
+        let mut cleaned = false;
+        let result = confirm_session(
+            &h,
+            &item,
+            &mut cleaned,
+            |_| Ok(fault != "exited"),
+            |flag| *flag = true,
+        );
+        assert_eq!(result.is_ok(), fault.is_empty());
+        assert_eq!(cleaned, !fault.is_empty());
+        assert_eq!(&*h.calls.borrow(), &["start A"]);
+    }
 }

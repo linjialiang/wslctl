@@ -1,6 +1,6 @@
 //! Own WinHTTP's three independent, GlobalAlloc-allocated output strings.
 use crate::Result;
-use crate::preferences::{INVALID, Routing, static_proxy};
+use crate::preferences::{INVALID, Routing, bypasses, static_proxy};
 use std::ptr::null;
 use windows_sys::Win32::{
     Foundation::{GetLastError, GlobalFree},
@@ -34,7 +34,7 @@ pub(crate) fn route(url: Option<&str>) -> Result<Option<Routing>> {
         }
         let pac = WinString(config.lpszAutoConfigUrl);
         let proxy = WinString(config.lpszProxy);
-        let _bypass = WinString(config.lpszProxyBypass);
+        let bypass = WinString(config.lpszProxyBypass);
         if !pac.0.is_null() || config.fAutoDetect != 0 && proxy.0.is_null() {
             let Some(url) = url else {
                 return Ok(Some(Routing::Dynamic));
@@ -73,7 +73,12 @@ pub(crate) fn route(url: Option<&str>) -> Result<Option<Routing>> {
                 };
             }
             let value = WinString(info.lpszProxy);
-            let _bypass = WinString(info.lpszProxyBypass);
+            let script_bypass = WinString(info.lpszProxyBypass);
+            if !script_bypass.0.is_null()
+                && bypasses(url, &super::read_wide(script_bypass.0), false)
+            {
+                return Ok(Some(Routing::Script(None)));
+            }
             return match info.dwAccessType {
                 WINHTTP_ACCESS_TYPE_NO_PROXY => Ok(Some(Routing::Script(None))),
                 WINHTTP_ACCESS_TYPE_NAMED_PROXY if !value.0.is_null() => {
@@ -85,6 +90,12 @@ pub(crate) fn route(url: Option<&str>) -> Result<Option<Routing>> {
             };
         }
         if !proxy.0.is_null() {
+            if let Some(url) = url
+                && !bypass.0.is_null()
+                && bypasses(url, &super::read_wide(bypass.0), false)
+            {
+                return Ok(Some(Routing::Script(None)));
+            }
             let raw = super::read_wide(proxy.0);
             return Ok(static_proxy(&raw)?.map(Routing::Static));
         }

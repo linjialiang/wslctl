@@ -170,7 +170,6 @@ pub fn restore_platform(login: Option<&str>) -> Option<PlatformResume> {
 }
 
 pub fn request_platform_update(token: &str) -> Result<()> {
-    crate::nat::require_setup()?;
     if native::admin()
         || restore_platform(Some(token)).is_none_or(|t| t.waiting)
         || pending_task()?.is_some()

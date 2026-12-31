@@ -1,3 +1,4 @@
+import { TestTarget } from "test-target.slint";
 import { Ui } from "labels.slint";
 import { En } from "../../../locales/en/gui.slint";
 import { Zh } from "../../../locales/zh-CN/gui.slint";
@@ -30,21 +31,38 @@ export component AboutPage inherits Rectangle {
             width: release.preferred-width + 24px; height: 29px; border-radius: 14px; background: #d6ebe5;
             release := Heading { text: "v" + root.version; font-size: 13px; horizontal-alignment: center; color: Theme.accent; }
         }
-        Hint { x: 22px; y: 84px; width: 636px; height: 68px; text: Ui.about-info; color: #2b4a4a; font-size: 15px; }
+        Hint { x: 22px; y: 84px; width: parent.width - 44px; height: 68px; text: Ui.about-info; color: #2b4a4a; font-size: 15px; }
     }
     Heading { x: 0; y: 248px; height: 32px; text: Ui.credits; font-size: 18px; }
-    Hint { x: 0; y: 294px; width: parent.width; height: 166px; text: Ui.acknowledgments; vertical-alignment: top; font-size: 15px; color: #33495b; }
-    Divider { y: 471px; }
-    Hint { x: 0; y: 483px; width: parent.width; height: 53px; text: Ui.about-licenses; }
-    Button { x: 0; y: 552px; width: 130px; height: 40px; text: Ui.back; clicked => {root.back();} }
+    Hint { x: 0; y: 294px; width: parent.width; height: parent.height - 438px; text: Ui.acknowledgments; vertical-alignment: top; font-size: 15px; color: #33495b; }
+    Divider { y: parent.height - 133px; }
+    Hint { x: 0; y: parent.height - 121px; width: parent.width; height: 53px; text: Ui.about-licenses; }
+    Button { x: 0; y: parent.height - 52px; width: 130px; height: 40px; text: Ui.back; clicked => {root.back();} }
 }
 
-component Indicator inherits Text {
-    vertical-alignment: center;
-    horizontal-alignment: center;
-    color: self.text == "✕" ? Theme.danger : Theme.accent;
-    font-size: self.text == "✕" || self.text == "✓" ? 19px : 13px;
-    font-weight: 600;
+component ProxyEditor inherits Rectangle {
+    in property <bool> optional;
+    in-out property <int> protocol;
+    in-out property <string> host;
+    in-out property <string> port;
+    callback edited();
+    changed protocol => { root.edited(); }
+    LocalizedCombo {
+        x: 0; width: root.optional ? 156px : 122px; height: parent.height;
+        english: root.optional ? [En.net-follow,"HTTP","HTTPS","SOCKS V4","SOCKS V5"] : ["HTTP","HTTPS","SOCKS V4","SOCKS V5"];
+        chinese: root.optional ? [Zh.net-follow,"HTTP","HTTPS","SOCKS V4","SOCKS V5"] : ["HTTP","HTTPS","SOCKS V4","SOCKS V5"];
+        current-index <=> root.protocol;
+    }
+    LineEdit {
+        x: root.optional ? 166px : 132px; width: parent.width - self.x - 99px; height: parent.height;
+        accessible-label: Ui.net-address; text <=> root.host; placeholder-text: Ui.net-address;
+        edited => {root.edited();}
+    }
+    LineEdit {
+        x: parent.width - 89px; width: 89px; height: parent.height;
+        accessible-label: Ui.net-port; text <=> root.port; placeholder-text: Ui.net-port; input-type: number;
+        edited => {root.edited();}
+    }
 }
 
 export component NetworkPanel inherits Rectangle {
@@ -62,7 +80,16 @@ export component NetworkPanel inherits Rectangle {
     in-out property <int> connection;
     in-out property <string> endpoint;
     in-out property <string> guest;
-    in-out property <string> distro;
+    in-out property <int> endpoint-protocol;
+    in-out property <string> endpoint-port;
+    in-out property <int> guest-protocol;
+    in-out property <string> guest-port;
+    in property <[string]> test-names;
+    in property <int> test-selectable;
+    in property <int> test-running;
+    in-out property <int> test-target;
+    private property <length> gap: min(36px, (root.height - 604px) / 6);
+    private property <bool> can-test: !root.testing && root.test-target >= 0 && root.test-target <= root.test-selectable;
     in-out property <int> fnm;
     in-out property <int> node;
     in-out property <int> pnpm;
@@ -76,93 +103,107 @@ export component NetworkPanel inherits Rectangle {
         x: 0; y: 4px; height: 42px; font-size: 25px; font-weight: 700;
         text: root.view == "scores" ? Ui.scores : Ui.network-title;
     }
-    Divider { y: 536px; }
-    Rectangle { visible: root.view == "prefs"; x: 0; y: 48px; width: 660px; height: 90px; @children }
+    Divider { y: root.height - 68px; }
+    Rectangle { visible: root.view == "prefs"; x: 0; y: 48px + root.gap / 2; width: parent.width; height: 90px; @children }
     if root.view == "prefs": Rectangle {
         x: 0; y: 0; width: parent.width; height: parent.height;
-        Divider { y: 141px; }
-        Heading { x: 0; y: 152px; width: 105px; height: 34px; text: Ui.connection; font-size: 14px; }
+        Divider { y: 141px + root.gap; }
+        Heading { x: 0; y: 152px + root.gap; width: 105px; height: 34px; text: Ui.connection; font-size: 14px; }
         LocalizedCombo {
-            x: 114px; y: 152px; width: 156px; height: 34px;
+            x: 114px; y: 152px + root.gap; width: 156px; height: 34px;
             english: [En.system,En.direct,En.manual]; chinese: [Zh.system,Zh.direct,Zh.manual];
             current-index <=> root.connection;
         }
         if root.connection == 0: LineEdit {
-            x: 280px; y: 152px; width: 278px; height: 34px; read-only: true;
+            x: 280px; y: 152px + root.gap; width: parent.width - 280px; height: 34px; read-only: true;
             accessible-label: "Windows";
             text: root.system-source == "invalid" ? Ui.net-invalid : root.system-source == "dynamic" ? Ui.net-dynamic :
                 root.system-source == "env" ? "ENV · " + root.system-endpoint :
                 root.system-source == "pac" ? "PAC · " + (root.system-endpoint == "" ? Ui.direct : root.system-endpoint) :
                 root.system-endpoint == "" ? Ui.net-none : root.system-endpoint;
         }
-        if root.connection == 2: LineEdit {
-            x: 280px; y: 152px; width: 278px; height: 34px;
-            accessible-label: "HTTP"; text <=> root.endpoint; placeholder-text: Ui.net-address;
+        if root.connection == 2: ProxyEditor {
+            x: 280px; y: 152px + root.gap; width: parent.width - self.x; height: 34px;
+            protocol <=> root.endpoint-protocol; host <=> root.endpoint; port <=> root.endpoint-port;
             edited => { root.action("route-changed"); }
         }
-        Button { x: 568px; y: 152px; width: 76px; height: 34px;
-            text: Ui.net-test; enabled: !root.testing; clicked => { root.action("host-test"); } }
-        Indicator { x: 646px; y: 152px; width: 34px; height: 34px; text: root.readings[0]; }
-        if root.connection != 1: Heading { x: 0; y: 194px; width: 105px; height: 34px; text: Ui.wsl-proxy; font-size: 14px; }
-        if root.connection != 1: LineEdit {
-            x: 114px; y: 194px; width: 530px; height: 34px; accessible-label: Ui.wsl-proxy;
-            text <=> root.guest; placeholder-text: Ui.proxy-hint; edited => { root.action("route-changed"); }
+        if root.connection != 1: Heading {
+            x: 0; y: 194px + root.gap * 1.5; width: 105px; height: 34px; text: Ui.wsl-proxy; font-size: 14px;
         }
-        if root.connection == 1: Hint { x: 0; y: 194px; width: 666px; height: 34px; text: Ui.net-direct; }
-        Heading { x: 0; y: 236px; width: 110px; height: 34px; text: Ui.net-wsl-test; font-size: 14px; }
-        LineEdit {
-            x: 114px; y: 236px; width: 444px; height: 34px; text <=> root.distro;
-            accessible-label: Ui.net-distro; placeholder-text: Ui.net-distro;
-            edited => { root.action("guest-changed"); }
+        if root.connection != 1: ProxyEditor {
+            x: 114px; y: 194px + root.gap * 1.5; width: parent.width - self.x; height: 34px; optional: true;
+            protocol <=> root.guest-protocol; host <=> root.guest; port <=> root.guest-port;
+            edited => { root.action("route-changed"); }
         }
-        Button { x: 568px; y: 236px; width: 76px; height: 34px; text: Ui.net-start;
-            enabled: !root.testing && root.distro != ""; clicked => { root.action("guest-test"); } }
-        Indicator { x: 646px; y: 236px; width: 34px; height: 34px; text: root.readings[1]; }
-        Heading { x: 0; y: 278px; height: 32px; text: Ui.download-sources; font-size: 16px; }
-        Hint { x: 224px; y: 278px; width: 444px; height: 32px; horizontal-alignment: right; text: Ui.net-speed-target; font-size: 12px; }
+        Hint {
+            x: 0; y: 230px + root.gap * 1.5; width: parent.width; height: 32px;
+            font-size: 13px; text: root.connection == 1 ? Ui.net-direct : Ui.proxy-hint;
+        }
+        Heading { x: 0; y: 266px + root.gap * 2; height: 34px; text: Ui.download-sources; font-size: 16px; }
         Rectangle {
-            x: 0; y: 313px; width: parent.width; height: 184px; background: #f1f6f8; border-radius: 10px;
+            x: 0; y: 313px + root.gap * 2.5; width: parent.width; height: parent.height - self.y - 107px; background: #f1f6f8; border-radius: 10px;
             for label[i] in ["Debian APT", "fnm", "Node.js LTS", "pnpm", "Docker Hub"]: Rectangle {
-                x: 12px; y: 5px + i * 35px; width: parent.width - 24px; height: 32px;
+                private property <length> line: (parent.height - 9px) / 5;
+                x: 12px; y: 4px + (i + 0.5) * line - self.height / 2; width: parent.width - 24px; height: min(line - 3px, 44px);
                 Heading { x: 0; width: 116px; height: parent.height; text: label; font-size: 14px; }
-                if i == 0: LocalizedCombo { x: 120px; width: 264px; height: parent.height; english: [En.ustc,En.debian]; chinese: [Zh.ustc,Zh.debian]; current-index <=> root.apt; }
-                if i == 1: LocalizedCombo { x: 120px; width: 264px; height: parent.height; english: [En.latest,En.bundled]; chinese: [Zh.latest,Zh.bundled]; current-index <=> root.fnm; }
-                if i == 2: LocalizedCombo { x: 120px; width: 264px; height: parent.height; english: [En.official,En.npmmirror,En.tencent]; chinese: [Zh.official,Zh.npmmirror,Zh.tencent]; current-index <=> root.node; }
-                if i == 3: LocalizedCombo { x: 120px; width: 264px; height: parent.height; english: [En.official,En.npmmirror,En.tencent]; chinese: [Zh.official,Zh.npmmirror,Zh.tencent]; current-index <=> root.pnpm; }
-                if i == 4: DockerSource { x: 120px; width: 264px; height: parent.height; current-index <=> root.docker; }
+                if i == 0: LocalizedCombo { x: 120px; width: parent.width - 392px; height: parent.height; english: [En.ustc,En.debian]; chinese: [Zh.ustc,Zh.debian]; current-index <=> root.apt; }
+                if i == 1: LocalizedCombo { x: 120px; width: parent.width - 392px; height: parent.height; english: [En.latest,En.bundled]; chinese: [Zh.latest,Zh.bundled]; current-index <=> root.fnm; }
+                if i == 2: LocalizedCombo { x: 120px; width: parent.width - 392px; height: parent.height; english: [En.official,En.npmmirror,En.tencent]; chinese: [Zh.official,Zh.npmmirror,Zh.tencent]; current-index <=> root.node; }
+                if i == 3: LocalizedCombo { x: 120px; width: parent.width - 392px; height: parent.height; english: [En.official,En.npmmirror,En.tencent]; chinese: [Zh.official,Zh.npmmirror,Zh.tencent]; current-index <=> root.pnpm; }
+                if i == 4: DockerSource { x: 120px; width: parent.width - 392px; height: parent.height; current-index <=> root.docker; }
                 if i != 1 || root.fnm != 1: Button {
-                    x: 400px; width: 104px; height: parent.height; text: Ui.net-speed;
-                    enabled: !root.testing;
+                    x: parent.width - 104px; width: 104px; height: parent.height; text: Ui.net-speed;
+                    enabled: root.can-test;
                     clicked => { root.action(["apt-test", "fnm-test", "node-test", "pnpm-test", "docker-test"][i]); }
                 }
-                if i == 1 && root.fnm == 1: Hint { x: 400px; width: 246px; height: parent.height; text: Ui.net-local; }
-                if i != 1 || root.fnm != 1: Indicator { x: 508px; width: 148px; height: parent.height; text: root.readings[i + 2]; }
+                if i == 1 && root.fnm == 1: Hint { x: parent.width - 254px; width: 250px; height: parent.height; text: Ui.net-local; }
+                if i != 1 || root.fnm != 1: Text {
+                    x: parent.width - 268px; width: 160px; height: parent.height;
+                    vertical-alignment: center; horizontal-alignment: center;
+                    text: root.readings[i] == "failed" ? Ui.net-failed : root.readings[i];
+                    color: root.readings[i] == "failed" ? Theme.danger : Theme.accent;
+                    font-size: 13px; font-weight: 600;
+                }
             }
         }
-        Hint { x: 0; y: 498px; width: parent.width; height: 37px; color: root.message == "" ? Theme.muted : #90401b; font-size: 13px; text: root.message == "" ? Ui.proxy-help : root.message; }
-        Button { x: 0; y: 552px; width: 118px; height: 40px; text: Ui.reset; clicked => {root.action("reset");} }
-        Button { x: 130px; y: 552px; width: 208px; height: 40px; text: Ui.test-speed; clicked => {root.action("scores");} }
-        Button { x: 406px; y: 552px; width: 110px; height: 40px; text: Ui.cancel; clicked => {root.action("close");} }
-        Button { x: 528px; y: 552px; width: 152px; height: 40px; primary: true; text: Ui.save; clicked => {root.action("save");} }
+        Hint {
+            x: 0; y: parent.height - 106px; width: parent.width; height: 37px;
+            color: root.message == "" ? Theme.muted : Theme.danger; font-size: 13px;
+            text: root.message == "" ? Ui.proxy-help : root.message;
+        }
+        Button { x: 0; y: parent.height - 52px; width: 118px; height: 40px; text: Ui.reset; clicked => {root.action("reset");} }
+        Button { x: 130px; y: parent.height - 52px; width: 208px; height: 40px; text: Ui.test-speed; clicked => {root.action("scores");} }
+        Button { x: parent.width - 274px; y: parent.height - 52px; width: 110px; height: 40px; text: Ui.cancel; clicked => {root.action("close");} }
+        Button { x: parent.width - 152px; y: parent.height - 52px; width: 152px; height: 40px; primary: true; text: Ui.save; clicked => {root.action("save");} }
     }
     if root.view == "scores": Rectangle {
         Hint { x: 0; y: 49px; width: parent.width; height: 66px; text: Ui.scores-info; }
-        Button { x: 0; y: 131px; width: 165px; height: 40px; text: Ui.probe-windows; enabled: !root.testing; clicked => {root.action("windows");} }
-        LineEdit {
-            x: 177px; y: 131px; width: 295px; height: 40px; text <=> root.distro;
-            enabled: !root.testing; placeholder-text: Ui.managed-name;
-            edited => { root.action("target-edited"); }
+        Button {
+            x: parent.width - 175px; y: 131px; width: 175px; height: 40px;
+            text: Ui.net-start; enabled: root.can-test; clicked => {root.action("compare");}
         }
-        Button { x: 484px; y: 131px; width: 196px; height: 40px; text: Ui.probe-guest; enabled: !root.testing && root.distro != ""; clicked => {root.action("guest");} }
         Rectangle {
-            x: 0; y: 193px; width: parent.width; height: 322px; background: #edf7f4; border-radius: 12px;
+            x: 0; y: 193px; width: parent.width; height: parent.height - 282px; background: #edf7f4; border-radius: 12px;
             ScrollView {
-                x: 16px; y: 10px; width: 648px; height: 302px;
-                viewport-height: max(302px, details.preferred-height); viewport-width: 622px;
-                details := TextInput { read-only: true; single-line: false; x: 0; y: 0; width: 622px; text: root.testing ? Ui.testing-mirrors : root.result; color: Theme.selected; font-size: 15px; wrap: word-wrap; }
+                x: 16px; y: 10px; width: parent.width - 32px; height: parent.height - 20px;
+                viewport-height: max(self.height, details.preferred-height); viewport-width: self.width - 26px;
+                details := TextInput { read-only: true; single-line: false; x: 0; y: 0; width: root.width - 58px; text: root.testing ? Ui.testing-mirrors : root.result; color: Theme.selected; font-size: 15px; wrap: word-wrap; }
             }
         }
-        Button { x: 0; y: 552px; width: 168px; height: 40px; text: Ui.back-settings; clicked => {root.action("back");} }
-        Button { x: 484px; y: 552px; width: 196px; height: 40px; text: Ui.use-recommendation; enabled: !root.testing && root.recommended; primary:true; clicked => {root.action("apply");} }
+        Button { x: 0; y: parent.height - 52px; width: 168px; height: 40px; text: Ui.back-settings; clicked => {root.action("back");} }
+        Button { x: parent.width - 196px; y: parent.height - 52px; width: 196px; height: 40px; text: Ui.use-recommendation; enabled: !root.testing && root.recommended; primary:true; clicked => {root.action("apply");} }
+    }
+    Rectangle {
+        x: root.view == "prefs" ? parent.width - self.width : 0px;
+        y: root.view == "prefs" ? 266px + root.gap * 2 : 131px;
+        width: root.view == "prefs" ? min(612px, parent.width - 205px) : parent.width - 190px;
+        height: root.view == "prefs" ? 34px : 40px;
+        Heading { x: 0; width: 96px; height: parent.height; text: Ui.net-target; font-size: 14px; }
+        TestTarget {
+            x: 102px; width: parent.width - self.x; height: parent.height;
+            current: root.test-target; names: root.test-names; selectable: root.test-selectable; running: root.test-running;
+            refresh => {root.action("refresh-targets");}
+            selected(index) => {root.test-target = index; root.action("target-edited");}
+        }
     }
 }

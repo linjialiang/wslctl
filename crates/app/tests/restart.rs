@@ -275,15 +275,25 @@ fn install_library_single_debian_offline_link_and_login_toggle() {
     click(&ui, 732., 596.);
     assert_eq!(key_rx.try_recv().unwrap(), "ack");
     ui.set_panel("".into());
-    for (page, x, y) in [(3, 570., 198.), (8, 801., 300.)] {
+    for page in [3, 8] {
         ui.set_page(page);
-        click(&ui, x, y);
+        let stop = || {
+            if page == 3 {
+                click(&ui, 570., 198.);
+                assert!(ui.get_support_op().is_empty());
+                click(&ui, 855., 198.);
+                click(&ui, 340., 492.);
+            } else {
+                click(&ui, 801., 300.);
+            }
+        };
+        stop();
         assert_eq!(ui.get_support_op(), "stop");
         assert!(rx.try_recv().is_err());
         click(&ui, 462., 417.);
         assert!(ui.get_support_op().is_empty());
         assert!(rx.try_recv().is_err());
-        click(&ui, x, y);
+        stop();
         click(&ui, 615., 417.);
         assert_eq!(rx.try_recv().unwrap(), ("stop".into(), "Ubuntu-lab".into()));
     }
@@ -468,13 +478,18 @@ fn runtime_choices_pause_and_name_validation_are_independent() {
     let answer = Rc::new(Cell::new(-1));
     let out = answer.clone();
     ui.on_answer_runtime(move |n| out.set(n));
-    for (n, x) in [(0, 410.), (1, 550.), (2, 720.)] {
-        click(&ui, x, 426.);
+    for (n, x, y) in [
+        (0, 410., 392.),
+        (1, 670., 392.),
+        (2, 410., 440.),
+        (3, 670., 440.),
+    ] {
+        click(&ui, x, y);
         assert_eq!(answer.get(), n);
     }
     ui.set_pausing(true);
-    click(&ui, 410., 426.);
-    assert_eq!(answer.get(), 2);
+    click(&ui, 410., 392.);
+    assert_eq!(answer.get(), 3);
 }
 
 #[test]
@@ -1023,7 +1038,8 @@ fn network_pages_isolate_drafts_and_discard_obsolete_measurements() {
     assert_eq!(ui.get_connection(), 0);
     assert!(ui.get_endpoint().is_empty());
     ui.set_connection(2);
-    ui.set_endpoint("http://127.0.0.1:7890".into());
+    ui.set_endpoint("127.0.0.1".into());
+    ui.set_endpoint_port("7890".into());
     ui.set_docker_choice(2);
     click(&ui, 450., 626.);
     assert_eq!(ui.get_workspace_view(), "scores");
@@ -1031,22 +1047,31 @@ fn network_pages_isolate_drafts_and_discard_obsolete_measurements() {
     select_language(&ui, true);
     ui.set_recommended_source(true);
     ui.set_comparison("previous results".into());
+    ui.set_test_names(slint::ModelRc::from(
+        ["".into(), "work".into(), "offline".into()].as_slice(),
+    ));
+    ui.set_test_selectable(1);
+    ui.set_test_running(1);
     click(&ui, 524., 205.);
-    ui.window()
-        .dispatch_event(WindowEvent::KeyPressed { text: "a".into() });
-    ui.window()
-        .dispatch_event(WindowEvent::KeyReleased { text: "a".into() });
-    assert_eq!(ui.get_test_instance(), "a");
+    key(&ui, Key::DownArrow);
+    key(&ui, Key::DownArrow);
+    key(&ui, Key::Return);
+    assert_eq!(ui.get_test_target(), 1, "cannot select a stopped instance");
+    click(&ui, 524., 205.);
+    key(&ui, Key::UpArrow);
+    key(&ui, Key::Return);
+    assert_eq!(ui.get_test_target(), 0);
     assert!(!ui.get_recommended_source());
     assert!(ui.get_comparison().is_empty());
     // Linux has a local unsupported-platform stub, so this never contacts mirrors.
-    click(&ui, 310., 205.);
+    click(&ui, 835., 205.);
     assert!(ui.get_testing());
     click(&ui, 310., 626.);
     assert_eq!(ui.get_workspace_view(), "prefs");
     assert!(!ui.get_testing());
     assert_eq!(ui.get_docker_choice(), 2);
-    assert_eq!(ui.get_endpoint(), "http://127.0.0.1:7890");
+    assert_eq!(ui.get_endpoint(), "127.0.0.1");
+    assert_eq!(ui.get_endpoint_port(), "7890");
     click(&ui, 450., 626.);
     let initial = ui.get_comparison();
     assert!(!initial.is_empty());
@@ -1065,7 +1090,7 @@ fn network_pages_isolate_drafts_and_discard_obsolete_measurements() {
     ui.on_manage(move |action| tx.send(action.to_string()).unwrap());
     click(&ui, 70., 501.);
     click(&ui, 450., 626.);
-    click(&ui, 310., 205.);
+    click(&ui, 835., 205.);
     click(&ui, 70., 132.);
     assert_eq!(rx.try_recv().unwrap(), "refresh");
     assert!(ui.get_workspace_view().is_empty());
@@ -1155,7 +1180,12 @@ fn visible_combo_boxes_keep_the_chosen_sources_across_language_switches() {
 
     ui.set_workspace_view("prefs".into());
     ui.set_connection(2);
-    ui.set_endpoint("http://127.0.0.1:7890".into());
+    ui.set_endpoint_protocol(3);
+    ui.set_endpoint("127.0.0.1".into());
+    ui.set_endpoint_port("7890".into());
+    ui.set_guest_protocol(2);
+    ui.set_guest_proxy("proxy.example".into());
+    ui.set_guest_port("3128".into());
     ui.set_fnm_choice(1);
     ui.set_node_choice(2);
     ui.set_pnpm_choice(1);
@@ -1163,7 +1193,12 @@ fn visible_combo_boxes_keep_the_chosen_sources_across_language_switches() {
     for chinese in [true, false] {
         switch(chinese);
         assert_eq!(ui.get_connection(), 2);
-        assert_eq!(ui.get_endpoint(), "http://127.0.0.1:7890");
+        assert_eq!(ui.get_endpoint_protocol(), 3);
+        assert_eq!(ui.get_endpoint(), "127.0.0.1");
+        assert_eq!(ui.get_endpoint_port(), "7890");
+        assert_eq!(ui.get_guest_protocol(), 2);
+        assert_eq!(ui.get_guest_proxy(), "proxy.example");
+        assert_eq!(ui.get_guest_port(), "3128");
         assert_eq!(ui.get_fnm_choice(), 1);
         assert_eq!(ui.get_node_choice(), 2);
         assert_eq!(ui.get_pnpm_choice(), 1);
@@ -1375,13 +1410,13 @@ fn settings_test_buttons_validate_routes_and_reset_clears_stale_results() {
     ui.show().unwrap();
     ui.invoke_preferences("open".into());
     assert_eq!(ui.get_workspace_view(), "prefs");
-    assert_eq!(ui.get_readings().row_count(), 7);
+    assert_eq!(ui.get_readings().row_count(), 5);
     assert!(ui.get_endpoint().is_empty());
     ui.set_connection(2);
     ui.set_endpoint("invalid".into());
-    ui.invoke_preferences("host-test".into());
+    ui.invoke_preferences("apt-test".into());
     assert!(!ui.get_testing());
-    assert_eq!(ui.get_readings().row_data(0).unwrap(), "✕");
+    assert_eq!(ui.get_readings().row_data(0).unwrap(), "failed");
     // Direct mode ignores both old fields, even if they held an invalid draft.
     ui.set_guest_proxy("invalid".into());
     ui.set_connection(1);
@@ -1391,7 +1426,7 @@ fn settings_test_buttons_validate_routes_and_reset_clears_stale_results() {
     assert!(ui.get_testing());
     ui.invoke_preferences("node-changed".into());
     assert!(!ui.get_testing());
-    assert!(ui.get_readings().row_data(4).unwrap().is_empty());
+    assert!(ui.get_readings().row_data(2).unwrap().is_empty());
     ui.set_apt_choice(1);
     ui.invoke_preferences("reset".into());
     assert_eq!(ui.get_apt_choice(), 0);
@@ -1403,13 +1438,12 @@ fn settings_test_buttons_validate_routes_and_reset_clears_stale_results() {
 }
 
 #[test]
-fn restricted_mode_retains_backup_but_prevents_install_and_mutations() {
+fn network_detection_is_informational_even_when_unknown_or_busy() {
     let win = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     slint::platform::set_platform(Box::new(Headless(win.clone()))).unwrap();
     let ui = Wizard::new().unwrap();
     win.set_size(slint::PhysicalSize::new(960, 680));
     ui.show().unwrap();
-    ui.set_nat_locked(true);
     ui.set_nat_state("unknown".into());
     ui.set_nat_configured("default".into());
     ui.set_nat_actual("unknown".into());
@@ -1425,16 +1459,22 @@ fn restricted_mode_retains_backup_but_prevents_install_and_mutations() {
     ));
     let (tx, rx) = std::sync::mpsc::channel();
     ui.on_manage(move |op| tx.send(op.to_string()).unwrap());
-    ui.on_start_instance(|_| panic!("start must be disabled"));
-    ui.on_ssh_open(|_| panic!("account editing must be disabled"));
-    for y in [167., 237.] {
-        click(&ui, 70., y);
+    let (send, started) = std::sync::mpsc::channel();
+    ui.on_start_instance(move |name| send.send(name.to_string()).unwrap());
+    for busy in [true, false] {
+        ui.set_nat_busy(busy);
+        click(&ui, 70., 167.);
+        assert_eq!(rx.try_recv().unwrap(), "install");
+        click(&ui, 70., 237.);
+        assert_eq!(rx.try_recv().unwrap(), "removals");
+        click(&ui, 573., 198.);
+        assert!(started.try_recv().is_err());
+        click(&ui, 855., 198.);
+        assert_eq!(ui.get_panel(), "instance");
+        click(&ui, 340., 492.);
+        assert_eq!(started.try_recv().unwrap(), "Work");
     }
-    assert!(rx.try_recv().is_err());
-    click(&ui, 573., 198.);
     click(&ui, 855., 198.);
-    click(&ui, 344., 312.);
-    assert_eq!(ui.get_panel(), "instance");
     click(&ui, 344., 420.);
     assert_eq!(ui.get_support_op(), "backup");
     click(&ui, 540., 355.);
@@ -1484,10 +1524,9 @@ fn network_dialog_applies_only_explicit_choices_and_keeps_known_modes_usable() {
                 recommended: "mirrored",
                 state,
                 candidate: Some("Work".into()),
+                candidate_id: Some("{01234567-89ab-cdef-0123-456789abcdef}".into()),
             }),
-            true,
         );
-        assert!(!ui.get_nat_locked());
         assert!(ui.get_panel().is_empty());
         click(&ui, 70., 167.);
         assert_eq!(rx.try_recv().unwrap(), "install");
@@ -1496,8 +1535,9 @@ fn network_dialog_applies_only_explicit_choices_and_keeps_known_modes_usable() {
     assert_eq!(ui.get_panel(), "nat");
     let (cmd, ops) = std::sync::mpsc::channel();
     ui.on_nat_action(move |op| cmd.send(op.to_string()).unwrap());
-    assert_eq!(ui.get_nat_selection(), 0);
-    for (i, mode) in ["auto", "mirrored", "nat", "virtioproxy", "none"]
+    slint::platform::update_timers_and_animations();
+    assert_eq!(ui.get_nat_selection(), 1);
+    for (i, mode) in ["auto", "mirrored", "nat", "virtioproxy", "none", "bridged"]
         .iter()
         .enumerate()
     {
@@ -1511,10 +1551,7 @@ fn network_dialog_applies_only_explicit_choices_and_keeps_known_modes_usable() {
     ui.set_nat_selection(1);
     ui.set_nat_recommended("nat".into());
     click(&ui, 675., 537.);
-    assert!(
-        ops.try_recv().is_err(),
-        "unsupported Mirrored must not be applied"
-    );
+    assert_eq!(ops.try_recv().unwrap(), "apply:mirrored");
     click(&ui, 570., 537.);
     assert_eq!(ops.try_recv().unwrap(), "refresh");
     click(&ui, 40., 175.);
@@ -1538,11 +1575,15 @@ fn network_dialog_at_minimum_size_keeps_verify_and_apply_separate() {
             recommended: "nat",
             state: "stopped",
             candidate: Some("Work".into()),
+            candidate_id: Some("{01234567-89ab-cdef-0123-456789abcdef}".into()),
         }),
-        true,
     );
-    assert_eq!(ui.get_panel(), "nat");
-    assert!(ui.get_nat_locked());
+    assert!(ui.get_panel().is_empty());
+    assert_eq!(
+        ui.get_nat_candidate_id(),
+        "{01234567-89ab-cdef-0123-456789abcdef}"
+    );
+    ui.set_panel("nat".into());
     click(&ui, 410., 260.);
     assert_eq!(ops.try_recv().unwrap(), "apply:auto");
     click(&ui, 289., 260.);
@@ -1551,4 +1592,88 @@ fn network_dialog_at_minimum_size_keeps_verify_and_apply_separate() {
     assert_eq!(ops.try_recv().unwrap(), "refresh");
     click(&ui, 56., 260.);
     assert_eq!(ops.try_recv().unwrap(), "close");
+}
+
+#[test]
+fn restart_all_confirms_only_the_displayed_targets() {
+    let win = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    slint::platform::set_platform(Box::new(Headless(win.clone()))).unwrap();
+    let ui = Wizard::new().unwrap();
+    win.set_size(slint::PhysicalSize::new(960, 680));
+    ui.show().unwrap();
+    ui.set_page(3);
+    let (tx, rx) = std::sync::mpsc::channel();
+    ui.on_manage(move |op| tx.send(op.to_string()).unwrap());
+    click(&ui, 710., 80.);
+    assert!(ui.get_support_op().is_empty());
+    ui.set_restart_targets("Work\nLab".into());
+    ui.set_snapshot("before".into());
+    click(&ui, 710., 80.);
+    assert_eq!(ui.get_support_op(), "restart-instances");
+    assert_eq!(ui.get_support_name(), "Work\nLab");
+    key(&ui, Key::Escape);
+    assert!(ui.get_support_op().is_empty());
+    assert!(rx.try_recv().is_err());
+    click(&ui, 710., 80.);
+    ui.set_snapshot("after".into());
+    click(&ui, 615., 466.);
+    assert_eq!(ui.get_restart_snapshot(), "before");
+    assert_eq!(rx.try_recv().unwrap(), "restart-instances");
+    assert!(!ui.get_restart_modal());
+}
+
+#[test]
+fn fullscreen_shortcuts_respect_modals_and_keep_drafts() {
+    let win = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    slint::platform::set_platform(Box::new(Headless(win.clone()))).unwrap();
+    let ui = Wizard::new().unwrap();
+    win.set_size(slint::PhysicalSize::new(960, 680));
+    ui.show().unwrap();
+    ui.set_distro("My-draft".into());
+    key(&ui, Key::F11);
+    assert!(ui.window().is_fullscreen());
+    ui.set_support_op("stop".into());
+    slint::platform::update_timers_and_animations();
+    key(&ui, Key::Escape);
+    assert!(ui.get_support_op().is_empty());
+    assert!(ui.window().is_fullscreen());
+    key(&ui, Key::Escape);
+    assert!(!ui.window().is_fullscreen());
+    click(&ui, 411., 235.);
+    key(&ui, Key::F11);
+    assert!(ui.window().is_fullscreen());
+    key(&ui, Key::F11);
+    assert!(!ui.window().is_fullscreen());
+    key(&ui, Key::Escape);
+    assert_eq!(ui.get_distro(), "My-draft");
+}
+
+#[test]
+fn resized_pages_keep_actions_aligned_to_the_available_space() {
+    let win = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    slint::platform::set_platform(Box::new(Headless(win.clone()))).unwrap();
+    let ui = Wizard::new().unwrap();
+    win.set_size(slint::PhysicalSize::new(960, 680));
+    ui.show().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    ui.on_manage(move |op| tx.send(op.to_string()).unwrap());
+    for (w, h) in [
+        (1366, 768),
+        (1920, 1080),
+        (2560, 1440),
+        (3840, 2160),
+        (960, 680),
+    ] {
+        win.set_size(slint::PhysicalSize::new(w, h));
+        ui.set_page(3);
+        click(&ui, w as f32 - 103., 79.);
+        assert_eq!(rx.try_recv().unwrap(), "refresh");
+        ui.set_page(10);
+        click(&ui, w as f32 - 103., 75.);
+        assert_eq!(rx.try_recv().unwrap(), "apps");
+        ui.set_page(14);
+        ui.set_platform_state(PlatformState::Ready);
+        click(&ui, 300., h as f32 - 46.);
+        assert_eq!(rx.try_recv().unwrap(), "refresh");
+    }
 }

@@ -106,6 +106,15 @@ impl ComponentIssue {
             return false;
         }
         match (group, self.id.as_str(), self.reason.as_str()) {
+            ("docker", "gitea", "daemon-route" | "docker-socks4") => {
+                !self.offline
+                    && req.gitea.is_some()
+                    && (self.reason == "docker-socks4")
+                        == req
+                            .proxy
+                            .as_deref()
+                            .is_some_and(|v| v.starts_with("socks4://"))
+            }
             ("zsh", "ohmyzsh", "network" | "no-git") => {
                 self.offline
                     && !req.offline.contains("ohmyzsh")
@@ -137,6 +146,23 @@ impl std::error::Error for ComponentIssue {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn docker_route_failure_matches_the_attempted_proxy() {
+        let mut req = Request {
+            selection: wslctl_engine::Selection::parse("gitea").unwrap(),
+            gitea: Some(wslctl_engine::Gitea::default()),
+            ..Default::default()
+        };
+        let mut r = Receipt::new(Action::Finish, "dev");
+        r.bind(&req);
+        r.failed = Some("docker".into());
+        r.component = Some(ComponentIssue::new("gitea", "daemon-route", false));
+        assert!(r.bound(&req, Action::Finish, "dev"));
+        req.proxy = Some("socks4://host:1080".into());
+        assert!(!r.bound(&req, Action::Finish, "dev"));
+        r.component = Some(ComponentIssue::new("gitea", "docker-socks4", false));
+        assert!(r.bound(&req, Action::Finish, "dev"));
+    }
     #[test]
     fn failure_bound_to_selected_option_only() {
         let req = Request {

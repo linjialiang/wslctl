@@ -102,6 +102,9 @@ pub(super) fn ensure_unlinked(state: &Path, location: &str) -> Result<()> {
     Ok(())
 }
 impl Backend for WindowsManager {
+    fn start_session(&self, item: &Instance) -> Result<()> {
+        library::start_session(self, item)
+    }
     fn platform_plan(&self) -> Result<Vec<PlatformStep>> {
         if !native::admin() {
             return Err(error(
@@ -284,7 +287,7 @@ impl Backend for WindowsManager {
     }
     fn command(&self, args: &[&str]) -> Result<()> {
         native::checkpoint()?;
-        if run("wsl.exe", args, 0)?.code != 0 {
+        if run("wsl.exe", args, management_timeout(args))?.code != 0 {
             return Err(error(
                 "management",
                 "wsl.command",
@@ -389,6 +392,7 @@ pub(crate) fn execute(req: Request, dry: bool, mut bound: Option<Vec<Instance>>)
     let write = matches!(
         req,
         Request::Stop { .. }
+            | Request::RestartInstances
             | Request::SetDefault { .. }
             | Request::Backup { .. }
             | Request::Restore { .. }
@@ -396,10 +400,8 @@ pub(crate) fn execute(req: Request, dry: bool, mut bound: Option<Vec<Instance>>)
             | Request::CleanupStale { .. }
             | Request::Uninstall { .. }
     );
-    if write && !dry && !matches!(req, Request::Backup { .. }) {
-        crate::nat::require()?;
-    }
     let _lock = if write && !dry {
+        wizard::platform::gate()?;
         path_check(&h.state.join("task.lock"))?;
         Some(Store::lock(&h.state).map_err(|_| busy())?)
     } else {
@@ -422,6 +424,10 @@ pub(crate) fn execute(req: Request, dry: bool, mut bound: Option<Vec<Instance>>)
         if bound.is_none() {
             bound = Some(now);
         }
+    }
+    if matches!(req, Request::RestartInstances) {
+        // Check the same prerequisites as a manual start before terminating anything.
+        crate::runtime::require_ready(runtime()?, |_| {})?;
     }
     if let Request::Restore { name, location, .. } = &req {
         ensure_unlinked(&h.state, location)?;

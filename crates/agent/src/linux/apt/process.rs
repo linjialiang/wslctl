@@ -14,13 +14,13 @@ pub(super) struct Output {
     pub progress: (AptStage, Option<String>, Evidence),
 }
 
-pub(super) fn apt_command(scope: &Scope, args: &[&str]) -> Command {
-    let mut cmd = scope.cmd("/usr/bin/apt");
+pub(super) fn apt_command(scope: &Scope, args: &[&str]) -> Result<Command> {
+    let mut cmd = scope.cmd("/usr/bin/apt")?;
     cmd.arg("-o")
         .arg(format!("APT::Status-Fd={STATUS_FD}"))
         .args(["-o", "Acquire::Retries=2"])
         .args(args);
-    cmd
+    Ok(cmd)
 }
 
 pub(super) fn run(mut cmd: Command, allowed: &[&str], index: bool) -> Result<Output> {
@@ -158,7 +158,7 @@ mod tests {
             &["install", "ca-certificates"],
             &["--no-download", "full-upgrade"],
         ] {
-            let cmd = apt_command(&scope, args);
+            let cmd = apt_command(&scope, args).unwrap();
             let opts: Vec<_> = cmd
                 .get_args()
                 .filter_map(|arg| arg.to_str())

@@ -116,6 +116,15 @@ fn render_list(ui: &Wizard, v: &Value) -> Result<Vec<Instance>> {
     }
     ui.set_startup_unavailable(v["autostartError"].is_string());
     ui.set_snapshot(v["instances"].to_string().into());
+    ui.set_restart_snapshot("".into());
+    ui.set_restart_targets(
+        all.iter()
+            .filter(|i| i.restartable())
+            .map(|i| i.name.as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
+            .into(),
+    );
     super::keys::recover(ui, &all);
     ui.set_instance_issues(v["issues"].to_string().into());
     ui.set_rows(ModelRc::from(rows.as_slice()));
@@ -137,6 +146,8 @@ fn clear_review(ui: &Wizard) {
 fn clear_list(ui: &Wizard) {
     ui.set_rows(ModelRc::default());
     ui.set_snapshot("".into());
+    ui.set_restart_targets("".into());
+    ui.set_restart_snapshot("".into());
     ui.set_instance_issues("".into());
     ui.set_next_cleanup("".into());
     selection(ui);
@@ -202,6 +213,48 @@ fn finish_registration_change(
             text.push_str(&lang.render("无法核实最新列表，请刷新后再操作。"));
         }
         text
+    });
+}
+
+pub(super) fn refresh_sessions(ui: &Wizard, fresh: Result<Value>) -> bool {
+    clear_list(ui);
+    ui.invoke_nat_action("detect".into());
+    if fresh.and_then(|v| render_list(ui, &v)).is_ok() {
+        return true;
+    }
+    report(ui, "无法核实最新列表，请刷新后再操作。", true);
+    false
+}
+
+fn finish_restarts(ui: &Wizard, result: Result<Value>, fresh: Result<Value>) {
+    let unavailable = !refresh_sessions(ui, fresh);
+    let failed = !result.as_ref().is_ok_and(|data| data["failed"] == false);
+    summary(ui, unavailable || failed, |lang| {
+        let mut lines = Vec::new();
+        match &result {
+            Ok(data) => {
+                for row in data["results"].as_array().into_iter().flatten() {
+                    let name = row["name"].as_str().unwrap_or_default();
+                    let status = if row["restarted"] == true {
+                        lang.render("已重启")
+                    } else if row["skipped"] == true {
+                        lang.render("未执行")
+                    } else {
+                        format!(
+                            "{} · {}",
+                            lang.render("重启失败"),
+                            lang.render(row["error"].as_str().unwrap_or_default())
+                        )
+                    };
+                    lines.push(format!("{name}   {status}"));
+                }
+            }
+            Err(e) => lines.push(format!("{}  [{}]", lang.render(e.message), e.reason)),
+        }
+        if unavailable {
+            lines.push(lang.render("无法核实最新列表，请刷新后再操作。"));
+        }
+        lines.join("\n")
     });
 }
 
@@ -334,6 +387,7 @@ pub(super) fn begin(ui: &Wizard, op: &str) {
     ui.set_operation(
         match op {
             "start" => "启动选中实例",
+            "restart-instances" => "重启运行中的实例",
             "stop" => "停止选中实例",
             "set-default" => "切换默认发行版",
             "autostart" => "设置实例登录启动",
@@ -388,27 +442,6 @@ fn prepare_draft(ui: &Wizard, draft: &software::Draft, t: wslctl_storage::Task) 
 }
 
 fn action(ui: &Wizard, op: &str, draft: &software::Draft) -> Result<()> {
-    if ui.get_nat_locked()
-        && matches!(
-            op,
-            "deferred"
-                | "enter"
-                | "software"
-                | "install"
-                | "debian-settings"
-                | "upgrade-agent"
-                | "restore"
-                | "review-instance"
-                | "removals"
-                | "set-default"
-                | "purge"
-                | "uninstall"
-                | "cleanup-stale"
-        )
-    {
-        ui.set_panel("nat".into());
-        return Ok(());
-    }
     if matches!(op, "deferred" | "enter")
         && ui.get_page() == 2
         && !ui.get_pending_list().is_empty()
@@ -459,7 +492,10 @@ fn action(ui: &Wizard, op: &str, draft: &software::Draft) -> Result<()> {
         || ui.get_recovery_blocked()
         || !ui.get_saved_token().is_empty()
         || ui.get_pending_remove())
-        && matches!(op, "review-stale" | "cleanup-stale" | "set-default")
+        && matches!(
+            op,
+            "review-stale" | "cleanup-stale" | "set-default" | "restart-instances"
+        )
     {
         return Err(super::super::bad("请先继续安装或放弃进度。"));
     }
@@ -642,6 +678,18 @@ fn action(ui: &Wizard, op: &str, draft: &software::Draft) -> Result<()> {
     let mut bound = None;
     let mut new_default = None;
     let req = match op {
+        "restart-instances" if ui.get_page() == 3 => {
+            if ui.get_restart_snapshot().is_empty()
+                || ui.get_restart_snapshot() != ui.get_snapshot()
+                || ui.get_restart_targets().is_empty()
+                || ui.get_restart_targets() != ui.get_support_name()
+            {
+                return Err(crate::bad("实例已更改，请刷新列表。"));
+            }
+            bound = Some(snapshot()?);
+            ui.set_restart_snapshot("".into());
+            Request::RestartInstances
+        }
         "review-instance" if ui.get_page() == 3 => {
             let all = snapshot()?;
             let i = all
@@ -946,16 +994,22 @@ fn action(ui: &Wizard, op: &str, draft: &software::Draft) -> Result<()> {
     );
     let review = op == "refresh-review" && ui.get_administrator();
     let cleanup = matches!(req, Request::CleanupStale { .. });
+    let restart = matches!(req, Request::RestartInstances);
+    let detect = op == "refresh" || write;
     begin(ui, op);
     report(ui, "正在核对本机状态…", false);
     let weak = ui.as_weak();
     thread::spawn(move || {
         let result = management::execute(req, false, bound);
-        if cleanup || new_default.is_some() {
+        if restart || cleanup || new_default.is_some() {
             let fresh = management::execute(Request::Instances, false, None);
             let _ = weak.upgrade_in_event_loop(move |ui| {
                 ui.invoke_poll();
-                finish_registration_change(&ui, result, fresh, new_default);
+                if restart {
+                    finish_restarts(&ui, result, fresh);
+                } else {
+                    finish_registration_change(&ui, result, fresh, new_default);
+                }
                 end(&ui);
             });
             return;
@@ -990,6 +1044,9 @@ fn action(ui: &Wizard, op: &str, draft: &software::Draft) -> Result<()> {
                 }
             }
             end(&ui);
+            if detect {
+                ui.invoke_nat_action("detect".into());
+            }
             if review && !ui.get_problem() && !ui.get_snapshot().is_empty() {
                 ui.invoke_manage("purge".into());
             }
@@ -1001,7 +1058,7 @@ pub(super) fn connect(ui: &Wizard, draft: software::Draft) {
     let weak = ui.as_weak();
     ui.on_start_instance(move |name| {
         let Some(ui) = weak.upgrade() else { return };
-        if ui.get_nat_locked() || ui.get_busy() || ui.get_page() != 3 {
+        if ui.get_busy() || ui.get_page() != 3 {
             return;
         }
         let Some(item) = serde_json::from_str::<Vec<Instance>>(&ui.get_snapshot())
@@ -1020,10 +1077,10 @@ pub(super) fn connect(ui: &Wizard, draft: software::Draft) {
             let fresh = management::execute(Request::Instances, false, None);
             let _ = weak.upgrade_in_event_loop(move |ui| {
                 end(&ui);
-                if let Ok(v) = fresh {
-                    show(&ui, v, None)
-                } else {
-                    clear_list(&ui);
+                if refresh_sessions(&ui, fresh) {
+                    summary(&ui, false, |lang| {
+                        format!("{}   {}", item.name, lang.render("运行中"))
+                    });
                 }
                 if let Err(e) = result {
                     report(&ui, e.message, true)

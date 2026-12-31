@@ -116,6 +116,13 @@ impl Image {
         };
         let info = match inspect() {
             Err(_) if pull => {
+                if proxy.is_some_and(|p| p.starts_with("socks4://")) {
+                    return Err(io::Error::other(ComponentIssue::new(
+                        "gitea",
+                        "docker-socks4",
+                        false,
+                    )));
+                }
                 // Docker CLI flags do not control outbound registry traffic.
                 // Only contact the registry through a daemon with a matching route.
                 let data = output(docker("20s").args([
@@ -123,7 +130,13 @@ impl Image {
                     "--format",
                     "{{json .HTTPSProxy}} {{json .NoProxy}}",
                 ]))?;
-                require(daemon_route(&data, proxy))?;
+                if !daemon_route(&data, proxy) {
+                    return Err(io::Error::other(ComponentIssue::new(
+                        "gitea",
+                        "daemon-route",
+                        false,
+                    )));
+                }
                 silent(docker("600s").args([
                     "pull",
                     "--platform",

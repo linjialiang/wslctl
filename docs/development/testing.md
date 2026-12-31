@@ -1,6 +1,10 @@
 # Testing and acceptance
 
-Check both the wizard and CLI with Mirrored, NAT, VirtioProxy and Consomme, None, existing Bridged configurations, WSL fallback and stopped distributions. Confirm that recognized modes allow normal operations and unknown modes still protect writes while allowing backups. Test the automatic choice on both sides of the Windows 11 22H2 threshold. Verify that preview, startup, download timeouts and proxy failures leave the configuration unchanged. Test the original NAT commands and preservation of unrelated `.wslconfig` settings.
+On both Windows 10 and 11, test selecting Mirrored, NAT, VirtioProxy / Consomme, None and Bridged. Automatic prefers Mirrored. Cover stopped instances, unknown modes, pending changes, WSL warnings and fallback. Network checks must leave ordinary operations available. Detection and download failures must preserve configuration. Retain the NAT verifier's contract.
+
+Check both languages at 500 × 340 through 3840 × 2160 and 100% through 200% scaling. Verify F11 and Esc from ordinary and maximized windows. Lists should grow, dialogs should handle Esc first, and drafts and progress must survive. Test start and stop under Manage, restart confirmation, concurrent identity changes and partial failures without global WSL shutdown.
+
+Use isolated proxies to observe all four protocols, direct connections, WSL overrides, redirects, failure without bypass, retries and Oh My Zsh updates. Switch targets and stop instances during testing. Check that no distribution is awakened, login sessions inherit no tool proxy and selected package sources persist.
 
 Verify folder selection, live proxy resolution, per-source throughput and stale responses. Test account replacement, disabled login shells, port collisions, root public-key access, key rotation, one-time CSV export and recovery after interruption. Verify that the firewall, third-party SSH entries and other instances are preserved.
 

@@ -82,7 +82,14 @@ export component Wizard inherits Window {
     in-out property <int> connection;
     in-out property <string> endpoint;
     in-out property <string> guest-proxy;
-    in-out property <string> test-instance;
+    in-out property <int> endpoint-protocol;
+    in-out property <string> endpoint-port;
+    in-out property <int> guest-protocol;
+    in-out property <string> guest-port;
+    in property <[string]> test-names: [""];
+    in property <int> test-selectable;
+    in property <int> test-running;
+    in-out property <int> test-target;
     in-out property <int> apt-choice;
     in property <int> apt-default;
     in property <string> system-endpoint;
@@ -100,15 +107,24 @@ export component Wizard inherits Window {
     in property <string> install-preference;
     in property <string> backup-preference;
     callback browse-preference(bool);
-    in property <bool> nat-locked;
+    in property <string> restart-targets;
+    in-out property <string> restart-snapshot;
     in property <bool> nat-busy;
     in property <string> nat-state;
     in property <string> nat-actual;
     in property <string> nat-configured;
     in property <string> nat-recommended;
     in-out property <int> nat-selection;
-    changed panel => { if root.panel == "nat" { root.nat-selection = 0; } }
+    changed panel => {
+        if root.panel == "nat" {
+            root.nat-selection = root.nat-configured == "mirrored" ? 1 :
+                root.nat-configured == "nat" ? 2 :
+                root.nat-configured == "virtioproxy" || root.nat-configured == "consomme" ? 3 :
+                root.nat-configured == "none" ? 4 : root.nat-configured == "bridged" ? 5 : 0;
+        }
+    }
     in property <string> nat-candidate;
+    in property <string> nat-candidate-id;
     in property <string> nat-error;
     callback nat-action(string);
     callback preferences(string);
@@ -354,7 +370,7 @@ export component Wizard inherits Window {
     out property <bool> selecting: root.platform-state == PlatformState.ready && !root.platform-settings && !root.waiting;
     out property <bool> can-prepare: root.page == 14 && !root.locked && root.may-write && !root.waiting && !root.querying &&
         (root.platform-force || root.platform-settings || root.platform-state == PlatformState.missing || root.platform-state == PlatformState.outdated);
-    out property <bool> can-apply: root.page == 14 && !root.nat-locked && root.selecting && !root.locked && root.may-write && root.has-choice && !root.invalid-name &&
+    out property <bool> can-apply: root.page == 14 && root.selecting && !root.locked && root.may-write && root.has-choice && !root.invalid-name &&
         root.library-root != "" && (root.linking ? root.trusted : !root.querying && root.online-error == "");
     out property <string> platform-title: root.waiting ? Ui.reboot-wait :
         root.platform-verifying ? Ui.update-check :
@@ -393,18 +409,31 @@ export component Wizard inherits Window {
     out property <int> active-tab: root.workspace-view == "about" ? 9 : root.workspace-view != "" ? 8 :
         root.page == 14 ? 1 : root.page == 15 || root.page == 13 || root.page == 9 ? 7 : root.page == 8 || root.page == 5 ? 3 : root.page == 4 || root.page == 16 ? 2 :
         root.page == 6 || root.page == 12 ? 5 : root.page == 7 ? 6 : root.page == 10 || root.page == 11 || (root.page < 3 && root.configuring) ? 4 : root.page < 3 ? 1 : 0;
-    property <bool> locked: root.nat-busy || root.panel != "" || root.busy || root.scanning || root.exporting || root.page == 1 || root.blocked ||
+    property <bool> locked: root.panel != "" || root.busy || root.scanning || root.exporting || root.page == 1 || root.blocked ||
         root.restart-modal || root.discard-modal || root.restarting || root.elevation-modal || root.support-op != "";
     property <bool> may-write: !root.recovery-blocked && !root.resuming && !root.has-progress;
-    property <length> work-x: (surface.viewport-width - 680px) / 2;
-    property <length> work-y: (surface.viewport-height - 636px) / 2 + 10px;
+    // At the minimum viewport, keep the controls usable by scrolling. Beyond
+    // that, expand lists and fields while keeping the rail and gutters stable.
+    property <length> work-width: max(680px, surface.viewport-width - 76px);
+    property <length> work-height: surface.viewport-height - 32px;
+    property <length> work-x: (surface.viewport-width - root.work-width) / 2;
+    property <length> work-y: 10px;
+    property <length> form-width: root.work-width - 148px;
+    property <length> form-height: root.work-height - 46px;
     property <string> section: root.active-tab < 4 ? Ui.instances :
         root.active-tab == 4 ? Ui.development : root.active-tab == 8 ? Ui.product :
         root.active-tab == 9 ? Ui.product : Ui.maintenance;
     property <string> navigation-title: [Ui.my-instances,root.resuming ? Ui.resume : Ui.install,
         Ui.backup,Ui.uninstall,Ui.software,Ui.doctor,Ui.reports,Ui.recovery,
         root.workspace-view == "scores" ? Ui.scores : Ui.proxy,Ui.about][root.active-tab];
+    // Slint drops keyboard focus when a focused page or dialog disappears.
+    // Restore the shortcut scope only after the last overlay has closed.
+    property <bool> modal-open: root.panel != "" || root.support-op != "" ||
+        root.discard-modal || root.elevation-modal || root.restart-modal ||
+        (root.software-question && root.workspace-view == "");
+    changed modal-open => { if !root.modal-open { shortcuts.focus(); } }
     function reset-scroll() {
+        if !root.modal-open { shortcuts.focus(); }
         surface.viewport-x = 0px;
         surface.viewport-y = 0px;
     }
@@ -412,13 +441,52 @@ export component Wizard inherits Window {
     changed setup => { root.reset-scroll(); }
     changed workspace-view => { root.reset-scroll(); }
 
+    changed elevation-modal => { if root.elevation-modal { cancel-elevation.focus(); } }
+    changed support-op => { if root.support-op != "" { cancel-support.focus(); } }
+    changed discard-modal => { if root.discard-modal { keep.focus(); } }
+    in property <string> restart-hint;
+    in property <string> restart-error;
+    in-out property <bool> restart-modal;
+    in-out property <bool> restarting;
+    in property <bool> restart-sent;
+    property <bool> waiting: root.restart-hint != "";
+    property <bool> can-restart: root.waiting && !root.locked && root.workspace-view == "";
+    callback restart-windows();
+    function ask-restart() {
+        if root.can-restart { root.restart-modal = true; }
+    }
+    function defer-restart() {
+        if !root.restarting { root.restart-modal = false; }
+    }
+    changed restart-modal => {
+        if root.restart-modal { later.focus(); }
+    }
+
+    forward-focus: shortcuts;
+    shortcuts := FocusScope {
+        width: root.width; height: root.height;
+        capture-key-pressed(event) => {
+            if event.text == Key.F11 {
+                if !event.repeat { root.full-screen = !root.full-screen; }
+                return accept;
+            }
+            return reject;
+        }
+        // Inner dialogs and drop-downs consume Escape before it reaches here.
+        key-pressed(event) => {
+            if event.text == Key.Escape && root.full-screen && !root.modal-open {
+                if !event.repeat { root.full-screen = false; }
+                return accept;
+            }
+            return reject;
+        }
     rail := ScrollView {
         x: 0; y: 0; width: Theme.rail; height: root.height;
         viewport-width: self.width; viewport-height: max(660px, self.height);
         horizontal-scrollbar-policy: always-off;
         Sidebar {
             x: 0; y: 0; width: rail.viewport-width; height: rail.viewport-height;
-            active-tab: root.active-tab; locked: root.locked; restricted: root.nat-locked;
+            active-tab: root.active-tab; locked: root.locked;
             administrator: root.administrator;
             can-elevate: root.workspace-view == "" && root.may-write && root.page != 5 && (root.page < 12 || root.page == 14);
             resuming: root.resuming;
@@ -454,12 +522,12 @@ export component Wizard inherits Window {
         }
     }
     if root.nat-state != "": Button {
-        x: root.width - 310px; y: 6px; width: 128px; height: 32px;
-        enabled: !root.locked;
-        text: root.nat-busy ? Ui.checking : root.nat-locked ? Ui.nat-restricted :
-            root.nat-actual != "" && root.nat-actual != "unknown" ?
-                (root.nat-state == "restart" ? "↻  " : "✓  ") + NetworkModes.label(root.nat-actual) :
-            Ui.nat-verify;
+        x: max(Theme.rail + 3px, root.width - 310px); y: 6px; width: min(128px, root.width - self.x - 170px); height: 32px;
+        enabled: !root.locked && !root.nat-busy;
+        private property <bool> measured: !root.nat-busy && root.nat-actual != "" && root.nat-actual != "unknown";
+        text: root.nat-busy ? Ui.checking : measured ? NetworkModes.label(root.nat-actual) : Ui.nat-verify;
+        show-icon: measured;
+        status-icon: root.nat-state == "verified" ? @image-url("../assets/ui/tick.svg") : @image-url("../assets/ui/network-change.svg");
         clicked => {root.nat-action("open");}
     }
     surface := ScrollView {
@@ -467,32 +535,36 @@ export component Wizard inherits Window {
         viewport-width: max(728px, self.width);
         viewport-height: max(636px, self.height);
         Rectangle {
-            x: root.work-x - 22px; y: root.work-y - 10px; width: 724px; height: 624px;
+            x: root.work-x - 22px; y: root.work-y - 10px; width: root.work-width + 44px; height: root.work-height + 20px;
             background: Theme.card; border-radius: 15px; border-width: 1px; border-color: Theme.line;
         }
         if root.workspace-view == "prefs" || root.workspace-view == "scores": NetworkPanel {
-            x: root.work-x; y: root.work-y; width: 680px; height: 604px;
+            x: root.work-x; y: root.work-y; width: root.work-width; height: root.work-height;
             view: root.workspace-view;
-            connection <=> root.connection; endpoint <=> root.endpoint; guest <=> root.guest-proxy; distro <=> root.test-instance;
+            connection <=> root.connection; endpoint <=> root.endpoint; guest <=> root.guest-proxy;
+            endpoint-protocol <=> root.endpoint-protocol; endpoint-port <=> root.endpoint-port;
+            guest-protocol <=> root.guest-protocol; guest-port <=> root.guest-port;
+            test-names: root.test-names; test-selectable: root.test-selectable; test-running: root.test-running;
+            test-target <=> root.test-target;
             system-endpoint: root.system-endpoint; system-source: root.system-source; readings: root.readings;
             apt <=> root.apt-choice;
             fnm <=> root.fnm-choice; node <=> root.node-choice; pnpm <=> root.pnpm-choice; docker <=> root.docker-choice;
             testing: root.testing; recommended: root.recommended-source; result: root.message(root.comparison); message: root.message(root.network-message);
             action(act) => { root.preferences(act); }
             Rectangle {
-                width: 660px; height: 90px;
+                width: parent.width; height: 90px;
                 for name[i] in [Ui.install-root, Ui.backup-folder]: Rectangle {
-                    x: 0; y: i * 44px; width: 660px; height: 38px;
+                    x: 0; y: i * 44px; width: parent.width; height: 38px;
                     Label { x: 0; width: 118px; text: name; }
-                    LineEdit { x: 122px; width: 425px; height: 36px; read-only: true;
+                    LineEdit { x: 122px; width: parent.width - 235px; height: 36px; read-only: true;
                         text: i == 0 ? root.install-preference : root.backup-preference; }
-                    Button { x: 557px; width: 103px; height: 36px; text: Ui.browse;
+                    Button { x: parent.width - 103px; width: 103px; height: 36px; text: Ui.browse;
                         clicked => {root.browse-preference(i == 1);} }
                 }
             }
         }
         if root.workspace-view == "about": AboutPage {
-            x: root.work-x; y: root.work-y; width: 680px; height: 604px;
+            x: root.work-x; y: root.work-y; width: root.work-width; height: root.work-height;
             version: root.version;
             back => { root.preferences("close"); }
         }
@@ -501,40 +573,40 @@ export component Wizard inherits Window {
             x: 0; y: 0; width: surface.viewport-width; height: surface.viewport-height;
             visible: root.workspace-view == "";
     if root.page == 12: Rectangle {
-        x: root.work-x; y: root.work-y; width: 680px; height: 604px;
+        x: root.work-x; y: root.work-y; width: root.work-width; height: root.work-height;
         Text { x: 0; y: 9px; text: Ui.network; color: Theme.ink; font-size: 25px; font-weight: 700; }
         Note { y: 56px; height: 56px; width: parent.width; text: Ui.network-check; }
-        Rectangle { y: 124px; width: parent.width; height: 402px; background: #eff6f8; border-radius: 10px;
-            ScrollView { x: 16px; y: 15px; width: 651px; height: 370px; viewport-width: 620px; viewport-height: max(370px,checks.preferred-height);
-                checks := Output { x: 0; y: 0; width: 618px; color: #263e53; font-size: 15px; wrap: word-wrap; text: root.scanning ? Ui.testing-sources + root.elapsed : root.message(root.network-report); }
+        Rectangle { y: 124px; width: parent.width; height: parent.height - 202px; background: #eff6f8; border-radius: 10px;
+            ScrollView { x: 16px; y: 15px; width: parent.width - 29px; height: parent.height - 32px; viewport-width: self.width - 24px; viewport-height: max(self.height,checks.preferred-height);
+                checks := Output { x: 0; y: 0; width: root.work-width - 62px; color: #263e53; font-size: 15px; wrap: word-wrap; text: root.scanning ? Ui.testing-sources + root.elapsed : root.message(root.network-report); }
             }
-            if root.scanning: Meter { y: 396px; width: 680px; height: 6px; active: true; }
+            if root.scanning: Meter { y: parent.height - 6px; width: root.work-width; height: 6px; active: true; }
         }
-        Button { x: 0; y: 552px; width: 128px; height: 40px; enabled: !root.locked; text: Ui.back; clicked => {root.page = root.return-page;} }
-        Button { x: 500px; y: 552px; width: 180px; height: 40px; primary: true; enabled: !root.locked; text: Ui.check-again; clicked => {root.network-probe();} }
+        Button { x: 0; y: parent.height - 52px; width: 128px; height: 40px; enabled: !root.locked; text: Ui.back; clicked => {root.page = root.return-page;} }
+        Button { x: parent.width - 180px; y: parent.height - 52px; width: 180px; height: 40px; primary: true; enabled: !root.locked; text: Ui.check-again; clicked => {root.network-probe();} }
     }
     if root.page == 14 && !root.busy: Rectangle {
-        x: root.work-x; y: root.work-y; width: 680px; height: 604px;
+        x: root.work-x; y: root.work-y; width: root.work-width; height: root.work-height;
         Text { x: 0; y: 6px; text: Ui.install; font-size: 25px; font-weight: 700; color: Theme.ink; }
         for item[i] in [Ui.platform-step,Ui.distro-step,Ui.setup-step]: Rectangle {
-            x: 258px + 143px * i; y: 6px; width: 136px; height: 32px; border-radius: 16px;
+            x: parent.width - 422px + 143px * i; y: 6px; width: 136px; height: 32px; border-radius: 16px;
             property <bool> active: i == (root.selecting ? 1 : 0);
             background: active ? Theme.accent : #edf3f6;
             Text { text: item; color: active ? white : #456174; font-weight: 600; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
         }
-        Note { x: 0; y: 45px; width: 680px; height: 32px;
+        Note { x: 0; y: 45px; width: root.work-width; height: 32px;
             text: root.selecting ? Ui.platform-only :
                 root.platform-resumed ? Ui.platform-resumed :
                 Ui.platform-intro; }
         if !root.selecting: Rectangle {
-            x: 0; y: 82px; width: 680px; height: 460px; border-radius: 12px; background: #f3f7fa;
+            x: 0; y: 82px; width: root.work-width; height: parent.height - 144px; border-radius: 12px; background: #f3f7fa;
             property <bool> actionable: root.platform-force || root.platform-settings || root.platform-state == PlatformState.missing || root.platform-state == PlatformState.outdated;
             property <bool> checking: root.platform-state == PlatformState.checking;
             Rectangle { x: 26px; y: 35px; width: 12px; height: 12px; border-radius: 6px;
                 background: root.scanning || checking ? #2274ba : root.waiting ? #c47a15 : actionable ? Theme.accent : #ba4e39; }
-            Text { x: 51px; y: 23px; width: 604px; height: 36px; font-size: 21px; font-weight: 700; color: Theme.ink; vertical-alignment: center;
+            Text { x: 51px; y: 23px; width: parent.width - 76px; height: 36px; font-size: 21px; font-weight: 700; color: Theme.ink; vertical-alignment: center;
                 text: root.scanning ? Ui.platform-preparing : root.platform-title; }
-            Note { x: 26px; y: 71px; width: 628px; height: 65px; font-size: 15px; color: #344e62; wrap: root.chinese ? char-wrap : word-wrap;
+            Note { x: 26px; y: 71px; width: parent.width - 52px; height: 65px; font-size: 15px; color: #344e62; wrap: root.chinese ? char-wrap : word-wrap;
                 text: root.waiting ? root.message(root.restart-hint) : checking ? Ui.checking-services :
                     root.scanning ? Ui.updating-runtime :
                     root.platform-verifying ? Ui.rechecking-runtime :
@@ -543,47 +615,47 @@ export component Wizard inherits Window {
                     root.platform-state == PlatformState.missing ? Ui.runtime-install-info :
                     root.platform-state == PlatformState.outdated ? Ui.runtime-update-info :
                     Ui.runtime-unavailable; }
-            Rectangle { x: 26px; y: 155px; height: 1px; width: 628px; background: #dce6ec; }
+            Rectangle { x: 26px; y: 155px; height: 1px; width: parent.width - 52px; background: #dce6ec; }
             if actionable && !root.waiting && root.administrator: Rectangle {
-                x: 26px; y: 177px; width: 628px; height: 103px;
+                x: 26px; y: 177px; width: parent.width - 52px; height: 103px;
                 Label { x: 0; y: 0; height: 38px; text: Ui.install-source; }
-                LocalizedCombo { x: 96px; y: 0; width: 430px; height: 38px; english: [En.windows-channel,En.github-msi,En.local-msi,En.web-download]; chinese: [Zh.windows-channel,Zh.github-msi,Zh.local-msi,Zh.web-download]; current-index <=> root.platform-source; enabled: root.can-prepare && !root.platform-verifying; }
-                CheckBox { x: 0; y: 62px; width: 625px; height: 32px; enabled: root.can-prepare; checked <=> root.platform-auto; text: Ui.auto-update; }
+                LocalizedCombo { x: 96px; y: 0; width: min(600px, parent.width - 96px); height: 38px; english: [En.windows-channel,En.github-msi,En.local-msi,En.web-download]; chinese: [Zh.windows-channel,Zh.github-msi,Zh.local-msi,Zh.web-download]; current-index <=> root.platform-source; enabled: root.can-prepare && !root.platform-verifying; }
+                CheckBox { x: 0; y: 62px; width: parent.width - 3px; height: 32px; enabled: root.can-prepare; checked <=> root.platform-auto; text: Ui.auto-update; }
             }
             if actionable && !root.waiting && !root.administrator: Rectangle {
-                x: 26px; y: 180px; width: 628px; height: 100px;
+                x: 26px; y: 180px; width: parent.width - 52px; height: 100px;
                 Label { x: 0; y: 0; height: 29px; text: Ui.admin-required; }
-                Note { x: 0; y: 36px; width: 628px; height: 56px; text: Ui.admin-source; }
+                Note { x: 0; y: 36px; width: parent.width; height: 56px; text: Ui.admin-source; }
             }
-            if !actionable || root.waiting: Note { x: 26px; y: 180px; width: 628px; height: 90px;
+            if !actionable || root.waiting: Note { x: 26px; y: 180px; width: parent.width - 52px; height: 90px;
                 text: root.waiting ? Ui.save-work :
                     checking ? Ui.check-read-only : Ui.unverified; }
-            Rectangle { x: 20px; y: 299px; width: 640px; height: 136px; border-radius: 9px;
+            Rectangle { x: 20px; y: parent.height - 161px; width: parent.width - 40px; height: 136px; border-radius: 9px;
                 background: root.problem || (!actionable && !checking && !root.waiting) ? #fff0e7 : #ffffff;
-                Output { x: 17px; y: 9px; width: 606px; height: 78px; wrap: root.chinese ? char-wrap : word-wrap; color: #29475a; font-size: 14px;
+                Output { x: 17px; y: 9px; width: parent.width - 34px; height: 78px; wrap: root.chinese ? char-wrap : word-wrap; color: #29475a; font-size: 14px;
                     text: root.scanning ? root.message(root.notice) + "    ·    " + root.elapsed + (root.download >= 0 ? "\n" + root.message(root.status) : "") :
                         root.notice != "" ? root.message(root.notice) : root.waiting ? Ui.paused-until-restart :
                         checking ? Ui.runtime-reading : root.platform-settings ? Ui.return-after-setup :
                         root.platform-state == PlatformState.missing ? Ui.runtime-bootstrap :
                         root.platform-state == PlatformState.outdated ? Ui.runtime-global : root.message(root.online-error); }
-                if root.scanning || checking: Meter { x: 17px; y: 103px; width: 606px; height: 5px; active: root.download < 0; value: max(0, root.download); }
-                if !root.scanning && !root.problem && !checking && !root.waiting && actionable: Note { x: 17px; y: 88px; width: 606px; height: 36px;
+                if root.scanning || checking: Meter { x: 17px; y: 103px; width: parent.width - 34px; height: 5px; active: root.download < 0; value: max(0, root.download); }
+                if !root.scanning && !root.problem && !checking && !root.waiting && actionable: Note { x: 17px; y: 88px; width: parent.width - 34px; height: 36px;
                     text: root.administrator && root.platform-auto ? Ui.keep-app :
                         Ui.feature-reboot; }
             }
         }
         if root.platform-settings && root.administrator: Button { x: 0; y: 560px; width: 220px; height: 40px; text: Ui.update-retry; enabled: root.can-prepare; clicked => { root.library("force-update"); } }
-        if !root.selecting && !root.waiting && !root.platform-settings: Button { x: 0; y: 560px; width: 175px; height: 40px; text: Ui.open-reports; enabled: !root.exporting; clicked => { root.open-report(); } }
-        if !root.selecting && !root.waiting: Button { x: 298px; y: 560px; width: 142px; height: 40px;
+        if !root.selecting && !root.waiting && !root.platform-settings: Button { x: 0; y: parent.height - 44px; width: 175px; height: 40px; text: Ui.open-reports; enabled: !root.exporting; clicked => { root.open-report(); } }
+        if !root.selecting && !root.waiting: Button { x: parent.width - 382px; y: parent.height - 44px; width: 142px; height: 40px;
             text: root.platform-settings ? Ui.back-to-distros : Ui.check-again; enabled: !root.locked && !root.querying && !root.waiting;
             clicked => { root.library(root.platform-settings ? "return" : "online"); } }
-        if !root.selecting: Button { x: 456px; y: 560px; width: 224px; height: 40px; primary: true;
+        if !root.selecting: Button { x: parent.width - 224px; y: parent.height - 44px; width: 224px; height: 40px; primary: true;
             text: root.waiting ? Ui.restart : root.scanning ? Ui.preparing : root.querying ? Ui.checking :
                 root.platform-force ? (!root.administrator ? Ui.update-admin : root.platform-verifying ? Ui.verify-retry : Ui.update-retry) :
                 root.platform-state == PlatformState.unavailable ? Ui.check-environment :
                 !root.administrator ? (root.platform-settings ? Ui.switch-admin : root.platform-state == PlatformState.outdated ? Ui.update-admin : Ui.install-admin) : root.platform-settings ? Ui.prepare-platform :
                 root.platform-state == PlatformState.outdated ? Ui.update-wsl : Ui.install-wsl;
-            enabled: !root.nat-locked && (root.can-restart || root.can-prepare || (!root.locked && root.platform-state == PlatformState.unavailable));
+            enabled: (root.can-restart || root.can-prepare || (!root.locked && root.platform-state == PlatformState.unavailable));
             clicked => {
                 if root.waiting {root.ask-restart();}
                 else if !root.platform-force && root.platform-state == PlatformState.unavailable {root.manage("doctor");}
@@ -591,14 +663,14 @@ export component Wizard inherits Window {
             }
         }
         if root.selecting: Rectangle {
-        x: 0; y: 0; width: 680px; height: 604px;
-        Rectangle { x: 0; y: 82px; width: 680px; height: 60px; background: #eaf7f2; border-radius: 9px;
+        x: 0; y: 0; width: root.work-width; height: root.work-height;
+        Rectangle { x: 0; y: 82px; width: root.work-width; height: 60px; background: #eaf7f2; border-radius: 9px;
             Label { x: 14px; height: 60px; color: Theme.accent; text: root.platform-title; }
-            Note { x: 242px; width: 285px; height: 58px; text: root.querying ? Ui.fetching-list : Ui.wsl-only; }
-            Button { x: 530px; width: 136px; height: 36px; enabled: !root.locked && !root.querying; text: Ui.platform-settings; clicked => { root.library("settings"); } }
+            Note { x: 242px; width: parent.width - 395px; height: 58px; text: root.querying ? Ui.fetching-list : Ui.wsl-only; }
+            Button { x: parent.width - 150px; width: 136px; height: 36px; enabled: !root.locked && !root.querying; text: Ui.platform-settings; clicked => { root.library("settings"); } }
         }
         for title[index] in [Ui.debian-dev,Ui.other-distro,Ui.link-disk]: Rectangle {
-            x: index * 230px; y: 165px; width: 220px; height: 43px; border-radius: 8px;
+            x: index * (self.width + 10px); y: 165px; width: (parent.width - 20px) / 3; height: 43px; border-radius: 8px;
             background: root.library-mode == index ? Theme.accent : #eaf1f5;
             Text { text: title; color: root.library-mode == index ? white : #35536b; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
             border-width: mode-focus.has-focus ? 2px : 0px; border-color: #5ab19c;
@@ -610,323 +682,329 @@ export component Wizard inherits Window {
             }
         }
         Label { x: 0; y: root.linking ? 228px : 286px; height: 38px; text: root.linking ? Ui.disk-folder : Ui.install-root; }
-        LineEdit { x: 108px; y: root.linking ? 228px : 286px; width: 444px; height: 38px; text <=> root.library-root; placeholder-text: Ui.root-example; enabled: !root.locked; edited => {root.library("edit");} }
-        Button { x: 562px; y: root.linking ? 228px : 286px; width: 118px; height: 38px; text: Ui.browse; enabled: !root.locked; clicked => {root.library("browse");} }
+        LineEdit { x: 108px; y: root.linking ? 228px : 286px; width: parent.width - 236px; height: 38px; text <=> root.library-root; placeholder-text: Ui.root-example; enabled: !root.locked; edited => {root.library("edit");} }
+        Button { x: parent.width - 118px; y: root.linking ? 228px : 286px; width: 118px; height: 38px; text: Ui.browse; enabled: !root.locked; clicked => {root.library("browse");} }
         Label { x: 0; y: root.linking ? 286px : 228px; height: 38px; text: root.linking ? Ui.original-disk : Ui.online-distro; }
         if !root.linking && root.candidates.length == 0: Rectangle {
-            x: 108px; y: 228px; width: 444px; height: 38px; background: #f0f4f7; border-radius: 6px;
-            Note { x: 12px; width: 422px; height: 38px; text: root.querying ? Ui.running-list : root.online-error != "" ? Ui.query-error : Ui.empty-selection; }
+            x: 108px; y: 228px; width: parent.width - 236px; height: 38px; background: #f0f4f7; border-radius: 6px;
+            Note { x: 12px; width: parent.width - 22px; height: 38px; text: root.querying ? Ui.running-list : root.online-error != "" ? Ui.query-error : Ui.empty-selection; }
         }
-        if root.linking || root.candidates.length > 0: ComboBox { x: 108px; y: root.linking ? 286px : 228px; width: 444px; height: 38px;
+        if root.linking || root.candidates.length > 0: ComboBox { x: 108px; y: root.linking ? 286px : 228px; width: parent.width - 236px; height: 38px;
             model: root.candidates; enabled: !root.locked && root.candidates.length > 0;
             current-index <=> root.library-index; selected(value) => {root.library("select");} }
-        Button { x: 562px; y: root.linking ? 286px : 228px; height: 38px; width: 118px;
+        Button { x: parent.width - 118px; y: root.linking ? 286px : 228px; height: 38px; width: 118px;
             text: root.linking ? Ui.scan : root.querying ? Ui.querying : Ui.refresh;
             enabled: !root.locked && (root.linking || !root.querying); clicked => {root.library(root.linking ? "scan" : "online");} }
         Label { x: 0; y: 344px; height: 38px; text: Ui.instance-name; }
-        LineEdit { x: 108px; y: 344px; width: 304px; height: 38px; text <=> root.distro; enabled: !root.locked; edited => {root.library("name");} }
-        Button { x: 422px; y: 344px; width: 130px; height: 38px; enabled: !root.locked; text: Ui.regenerate; clicked => {root.library("generate");} }
-        Text { x: 562px; y: 344px; width: 118px; height: 38px; font-size: 13px; color: Theme.accent; vertical-alignment: center; horizontal-alignment: center;
+        LineEdit { x: 108px; y: 344px; width: parent.width - 376px; height: 38px; text <=> root.distro; enabled: !root.locked; edited => {root.library("name");} }
+        Button { x: parent.width - 258px; y: 344px; width: 130px; height: 38px; enabled: !root.locked; text: Ui.regenerate; clicked => {root.library("generate");} }
+        Text { x: parent.width - 118px; y: 344px; width: 118px; height: 38px; font-size: 13px; color: Theme.accent; vertical-alignment: center; horizontal-alignment: center;
             text: root.candidates.length == 0 ? "" : Ui.candidates(root.candidates.length, root.linking); }
-        Note { x: 0; y: 391px; width: 680px; height: 47px; wrap: char-wrap; overflow: elide;
+        Note { x: 0; y: 391px; width: root.work-width; height: 47px; wrap: char-wrap; overflow: elide;
             text: root.linking ? (root.has-choice ? root.candidates[root.library-index] : Ui.scan-info) :
                 Ui.install-to + root.preview-path(root.library-root,root.distro); }
-        if root.linking: CheckBox { x: 0; y: 441px; width: 680px; height: 30px; text: Ui.disk-consent; checked <=> root.trusted; enabled: root.has-choice && !root.locked; }
-        if !root.linking: Note { y: 441px; width: 680px; height: 30px; text: root.library-mode == 0 ? Ui.debian-explain : Ui.other-explain; }
-        Rectangle { y: 482px; width: 680px; height: 61px; border-radius: 8px; background: root.problem || root.invalid-name || (!root.linking && root.online-error != "") ? #fff0e7 : #eaf7f4;
-            Note { x: 14px; width: 652px; height: 60px; color: #29475a; wrap: root.chinese ? char-wrap : word-wrap; overflow: elide;
+        if root.linking: CheckBox { x: 0; y: 441px; width: root.work-width; height: 30px; text: Ui.disk-consent; checked <=> root.trusted; enabled: root.has-choice && !root.locked; }
+        if !root.linking: Note { y: 441px; width: root.work-width; height: 30px; text: root.library-mode == 0 ? Ui.debian-explain : Ui.other-explain; }
+        Rectangle { y: parent.height - 122px; width: root.work-width; height: 61px; border-radius: 8px; background: root.problem || root.invalid-name || (!root.linking && root.online-error != "") ? #fff0e7 : #eaf7f4;
+            Note { x: 14px; width: parent.width - 28px; height: 60px; color: #29475a; wrap: root.chinese ? char-wrap : word-wrap; overflow: elide;
                 text: root.scanning ? root.message(root.notice) + "    " + root.elapsed : !root.linking && root.online-error != "" ? root.message(root.online-error) : root.invalid-name ? root.message(root.distro-error) : root.notice != "" ? root.message(root.notice) :
                     root.linking ? Ui.link-info :
                     root.querying ? Ui.query-alternative :
                     root.has-choice ? Ui.query-ready : Ui.query-empty; }
-            if root.scanning: Meter { y: 57px; height: 4px; width: 680px; active: true; }
+            if root.scanning: Meter { y: 57px; height: 4px; width: root.work-width; active: true; }
         }
         }
-        if root.selecting || root.waiting: Button { x: 0; y: 560px; width: 140px; height: 40px; enabled: !root.locked; text: Ui.my-instances; clicked => {root.manage("refresh");} }
-        if root.selecting || root.waiting || !root.platform-settings: Button { x: root.selecting || root.waiting ? 150px : 183px; y: 560px; width: root.selecting || root.waiting ? 140px : 107px; height: 40px; enabled: !root.locked; text: Ui.reports; clicked => {root.manage("reports");} }
-        if root.selecting: Button { x: 456px; y: 560px; width: 224px; height: 40px; primary: true;
+        if root.selecting || root.waiting: Button { x: 0; y: parent.height - 44px; width: 140px; height: 40px; enabled: !root.locked; text: Ui.my-instances; clicked => {root.manage("refresh");} }
+        if root.selecting || root.waiting || !root.platform-settings: Button { x: root.selecting || root.waiting ? 150px : 183px; y: parent.height - 44px; width: root.selecting || root.waiting ? 140px : 107px; height: 40px; enabled: !root.locked; text: Ui.reports; clicked => {root.manage("reports");} }
+        if root.selecting: Button { x: parent.width - 224px; y: parent.height - 44px; width: 224px; height: 40px; primary: true;
             text: root.linking ? Ui.link-in-place : root.library-mode == 1 ? Ui.install-selected : Ui.next-debian;
             enabled: root.can-apply;
             clicked => {root.library("apply");} }
     }
     if root.page == 13: Rectangle {
-        x: root.work-x + 74px; y: root.work-y + 23px; width: 532px; height: 558px;
+        x: root.work-x + 74px; y: root.work-y + 23px; width: root.form-width; height: root.form-height;
         Text { x: 0; y: 24px; text: root.can-migrate ? Ui.migrate-title : root.can-rename ? Ui.rename-title : Ui.switch-apt-title; color: Theme.ink; font-size: 24px; font-weight: 700; }
         Note { y: 78px; width: parent.width; height: 105px; font-size: 15px; text: root.can-migrate ? Ui.migrate-info : root.can-rename ? Ui.rename-info : Ui.current-source + root.source-label + Ui.switch-apt-info; }
         Rectangle { y: 195px; width: parent.width; height: 152px; border-radius: 10px; background: #eff6f8;
             Label { x: 18px; y: 17px; height: 35px; text: root.can-rename ? Ui.new-user : Ui.apt-source; }
-            if !root.can-rename: LocalizedCombo { x: 144px; y: 17px; width: 366px; height: 35px; english: root.fixed-source ? [En.ustc,En.debian,En.keep-source] : [En.ustc,En.debian]; chinese: root.fixed-source ? [Zh.ustc,Zh.debian,Zh.keep-source] : [Zh.ustc,Zh.debian]; current-index <=> root.new-source; enabled: !root.scanning && !root.fixed-source; }
-            if root.can-rename: LineEdit { x: 144px; y: 17px; width: 366px; height: 35px; text <=> root.new-user; enabled: !root.scanning; edited => {root.validate-user(root.new-user);} }
-            Note { x: 18px; y: 65px; width: 488px; height: 70px; text: root.can-rename ? Ui.rename-rules : root.fixed-source ? Ui.reuse-source : Ui.source-security; }
+            if !root.can-rename: LocalizedCombo { x: 144px; y: 17px; width: parent.width - 166px; height: 35px; english: root.fixed-source ? [En.ustc,En.debian,En.keep-source] : [En.ustc,En.debian]; chinese: root.fixed-source ? [Zh.ustc,Zh.debian,Zh.keep-source] : [Zh.ustc,Zh.debian]; current-index <=> root.new-source; enabled: !root.scanning && !root.fixed-source; }
+            if root.can-rename: LineEdit { x: 144px; y: 17px; width: parent.width - 166px; height: 35px; text <=> root.new-user; enabled: !root.scanning; edited => {root.validate-user(root.new-user);} }
+            Note { x: 18px; y: 65px; width: parent.width - 44px; height: 70px; text: root.can-rename ? Ui.rename-rules : root.fixed-source ? Ui.reuse-source : Ui.source-security; }
         }
         Note { y: 361px; width: parent.width; height: 105px; color: Theme.danger; text: root.scanning ? Ui.checking-identity : root.message(root.repair-error); }
-        Button { x: 0; y: 488px; width: 151px; height: 40px; text: Ui.back; enabled: !root.locked; clicked => {root.page = root.return-page;} }
-        Button { x: 313px; y: 488px; width: 219px; height: 40px; primary: true; enabled: !root.nat-locked && !root.locked && (root.can-migrate || (root.can-rename ? root.new-user != "" && root.new-user != root.user && root.repair-error == "" : root.new-source != root.source-choice)); text: root.can-migrate ? Ui.migrate-backup : Ui.apply-continue; clicked => {root.confirm-repair();} }
+        Button { x: 0; y: parent.height - 70px; width: 151px; height: 40px; text: Ui.back; enabled: !root.locked; clicked => {root.page = root.return-page;} }
+        Button { x: parent.width - 219px; y: parent.height - 70px; width: 219px; height: 40px; primary: true; enabled: !root.locked && (root.can-migrate || (root.can-rename ? root.new-user != "" && root.new-user != root.user && root.repair-error == "" : root.new-source != root.source-choice)); text: root.can-migrate ? Ui.migrate-backup : Ui.apply-continue; clicked => {root.confirm-repair();} }
     }
     if root.page == 6 && !root.busy: Rectangle {
-        Button { x: 143px; y: 489px; width: 201px; height: 39px; enabled: !root.locked; text: Ui.check-sources; clicked => {root.network-probe();} }
-        x: root.work-x + 74px; y: root.work-y + 23px; width: 532px; height: 558px;
+        Button { x: parent.width - 389px; y: parent.height - 69px; width: 201px; height: 39px; enabled: !root.locked; text: Ui.check-sources; clicked => {root.network-probe();} }
+        x: root.work-x + 74px; y: root.work-y + 23px; width: root.form-width; height: root.form-height;
         Text { x: 0; y: 27px; text: Ui.doctor; font-size: 24px; color: Theme.ink; font-weight: 700; }
-        Note { y: 66px; width: 532px; height: 39px; text: Ui.doctor-info; }
+        Note { y: 66px; width: root.form-width; height: 39px; text: Ui.doctor-info; }
         Label { x: 0; y: 119px; height: 34px; text: Ui.instance-name; }
-        LineEdit { x: 88px; y: 119px; width: 444px; height: 34px; enabled: !root.scanning; text <=> root.probe-name; edited => {root.reset-notice();} }
+        LineEdit { x: 88px; y: 119px; width: parent.width - 88px; height: 34px; enabled: !root.scanning; text <=> root.probe-name; edited => {root.reset-notice();} }
         Label { x: 0; y: 165px; height: 34px; text: Ui.install-folder; }
-        LineEdit { x: 88px; y: 165px; width: 444px; height: 34px; enabled: !root.scanning; text <=> root.probe-path; placeholder-text: Ui.default-path; edited => {root.reset-notice();} }
-        Rectangle { y: 224px; width: 532px; height: 237px; border-radius: 10px; background: root.problem ? #fff4eb : #eff6f8;
+        LineEdit { x: 88px; y: 165px; width: parent.width - 88px; height: 34px; enabled: !root.scanning; text <=> root.probe-path; placeholder-text: Ui.default-path; edited => {root.reset-notice();} }
+        Rectangle { y: 224px; width: root.form-width; height: parent.height - 321px; border-radius: 10px; background: root.problem ? #fff4eb : #eff6f8;
             Label { x: 18px; y: 14px; height: 28px; text: root.scanning ? Ui.checking-time + root.elapsed : Ui.results; }
-            Output { x: 18px; y: 52px; width: 496px; height: 165px; vertical-alignment: top; text: root.notice == "" ? Ui.parameters-changed : root.message(root.notice); color: root.problem ? Theme.danger : #325460; font-size: 15px; }
-            if root.scanning: Meter { y: 231px; width: 532px; height: 6px; active: true; value: root.fraction; }
+            Output { x: 18px; y: 52px; width: parent.width - 36px; height: parent.height - 72px; vertical-alignment: top; text: root.notice == "" ? Ui.parameters-changed : root.message(root.notice); color: root.problem ? Theme.danger : #325460; font-size: 15px; }
+            if root.scanning: Meter { y: parent.height - 6px; width: root.form-width; height: 6px; active: true; value: root.fraction; }
         }
-        Button { x: 358px; y: 489px; width: 174px; height: 39px; primary: true; enabled: !root.scanning; text: root.scanning ? Ui.testing : Ui.check-again; clicked => {root.detect();} }
+        Button { x: parent.width - 174px; y: parent.height - 69px; width: 174px; height: 39px; primary: true; enabled: !root.scanning; text: root.scanning ? Ui.testing : Ui.check-again; clicked => {root.detect();} }
     }
     if root.page == 7 && !root.busy: Rectangle {
-        x: root.work-x + 74px; y: root.work-y + 23px; width: 532px; height: 558px;
+        x: root.work-x + 74px; y: root.work-y + 23px; width: root.form-width; height: root.form-height;
         Text { x: 0; y: 27px; text: Ui.reports; font-size: 24px; color: Theme.ink; font-weight: 700; }
-        Note { y: 64px; width: 532px; height: 40px; text: Ui.report-share; }
+        Note { y: 64px; width: root.form-width; height: 40px; text: Ui.report-share; }
         for item[i] in [Ui.snapshot,Ui.diagnostics]: Rectangle {
-            y: 117px + i * 116px; width: 532px; height: 103px; border-radius: 10px; background: #f1f6f9;
+            y: 117px + i * 116px; width: root.form-width; height: 103px; border-radius: 10px; background: #f1f6f9;
             Label { x: 17px; y: 12px; height: 30px; text: item; }
-            Note { x: 17px; y: 43px; width: 337px; height: 46px; text: i == 0 ? Ui.snapshot-info : Ui.diagnostics-info; }
-            Button { x: 373px; y: 32px; width: 141px; height: 39px; primary: i == 0; text: i == 0 ? Ui.export-snapshot : Ui.export-diagnostics; clicked => {root.manage(i == 0 ? "snapshot" : "diagnostics");} }
+            Note { x: 17px; y: 43px; width: parent.width - 195px; height: 46px; text: i == 0 ? Ui.snapshot-info : Ui.diagnostics-info; }
+            Button { x: parent.width - 159px; y: 32px; width: 141px; height: 39px; primary: i == 0; text: i == 0 ? Ui.export-snapshot : Ui.export-diagnostics; clicked => {root.manage(i == 0 ? "snapshot" : "diagnostics");} }
         }
-        Rectangle { y: 354px; width: 532px; height: 111px; border-radius: 10px; background: root.report-problem ? #fff4eb : #eaf7f4;
-            Output { x: 17px; width: 498px; height: 111px; color: root.report-problem ? Theme.danger : #195c55; wrap: root.chinese ? char-wrap : word-wrap;
+        Rectangle { y: 354px; width: root.form-width; height: parent.height - 447px; border-radius: 10px; background: root.report-problem ? #fff4eb : #eaf7f4;
+            Output { x: 17px; width: parent.width - 34px; height: parent.height; color: root.report-problem ? Theme.danger : #195c55; wrap: root.chinese ? char-wrap : word-wrap;
                 text: root.report-status != "" ? root.message(root.report-status) : Ui.report-info; }
         }
-        Button { x: 358px; y: 489px; width: 174px; height: 39px; enabled: root.archive-path != ""; text: Ui.open-reports; clicked => { root.manage("open-archive"); } }
+        Button { x: parent.width - 174px; y: parent.height - 69px; width: 174px; height: 39px; enabled: root.archive-path != ""; text: Ui.open-reports; clicked => { root.manage("open-archive"); } }
     }
     if root.page == 15 && !root.busy: Rectangle {
-        x: root.work-x + 74px; y: root.work-y + 23px; width: 532px; height: 558px;
+        x: root.work-x + 74px; y: root.work-y + 23px; width: root.form-width; height: root.form-height;
         Text { x: 0; y: 24px; height: 36px; text: Ui.instance-check; font-size: 24px; font-weight: 700; color: Theme.ink; }
-        Button { x: 367px; y: 25px; width: 165px; height: 35px; text: Ui.stop-instance; enabled: !root.locked && !root.nat-locked; clicked => {root.ask("stop",root.guest-name);} }
-        Rectangle { y: 76px; width: 532px; height: 170px; border-radius: 10px; background: #eef5f8;
-            Text { x: 16px; y: 13px; width: 500px; height: 26px; font-size: 17px; font-weight: 700; color: #174b55; text: root.guest-name; overflow: elide; }
-            Note { x: 16px; y: 44px; width: 500px; height: 118px; text: root.scanning ? Ui.checking-guest + root.elapsed : root.message(root.guest-summary); }
+        Button { x: parent.width - 165px; y: 25px; width: 165px; height: 35px; text: Ui.stop-instance; enabled: !root.locked; clicked => {root.ask("stop",root.guest-name);} }
+        Rectangle { y: 76px; width: root.form-width; height: 170px; border-radius: 10px; background: #eef5f8;
+            Text { x: 16px; y: 13px; width: parent.width - 32px; height: 26px; font-size: 17px; font-weight: 700; color: #174b55; text: root.guest-name; overflow: elide; }
+            Note { x: 16px; y: 44px; width: parent.width - 32px; height: 118px; text: root.scanning ? Ui.checking-guest + root.elapsed : root.message(root.guest-summary); }
         }
-        Note { y: 251px; width: 532px; height: 70px; color: #854216; text: root.scanning ? Ui.avoid-opening : root.repair-error != "" ? root.message(root.repair-error) : root.message(root.guest-hint); }
+        Note { y: 251px; width: root.form-width; height: 70px; color: #854216; text: root.scanning ? Ui.avoid-opening : root.repair-error != "" ? root.message(root.repair-error) : root.message(root.guest-hint); }
         if root.guest-conflict: Rectangle {
-            y: 326px; height: 95px; width: 532px;
-            LineEdit { x: 0; y: 0; width: 330px; height: 36px; placeholder-text: root.guest-rename ? Ui.new-username : Ui.uid-taken; text <=> root.new-user; enabled: !root.locked && root.guest-rename; edited => {root.validate-user(root.new-user);} }
-            Button { x: 346px; y: 0; width: 186px; height: 36px; enabled: !root.nat-locked && root.guest-rename && !root.locked && root.new-user != "" && root.repair-error == ""; text: Ui.rename; clicked => {root.ask("rename",root.guest-name);} }
-            Button { x: 0; y: 49px; width: 254px; height: 36px; enabled: !root.nat-locked && !root.locked; text: Ui.skip-account; clicked => {root.ask("skip",root.guest-name);} }
+            y: 326px; height: 95px; width: root.form-width;
+            LineEdit { x: 0; y: 0; width: parent.width - 202px; height: 36px; placeholder-text: root.guest-rename ? Ui.new-username : Ui.uid-taken; text <=> root.new-user; enabled: !root.locked && root.guest-rename; edited => {root.validate-user(root.new-user);} }
+            Button { x: parent.width - 186px; y: 0; width: 186px; height: 36px; enabled: root.guest-rename && !root.locked && root.new-user != "" && root.repair-error == ""; text: Ui.rename; clicked => {root.ask("rename",root.guest-name);} }
+            Button { x: 0; y: 49px; width: 254px; height: 36px; enabled: !root.locked; text: Ui.skip-account; clicked => {root.ask("skip",root.guest-name);} }
         }
         if root.guest-repair != "" || root.guest-release: Button {
-            x: 273px; y: 375px; width: 259px; height: 36px; enabled: !root.nat-locked && !root.locked;
+            x: parent.width - 259px; y: 375px; width: 259px; height: 36px; enabled: !root.locked;
             text: root.guest-release ? Ui.accept-debian : root.guest-repair == "dpkg" ? Ui.finish-packages : Ui.repair-deps;
             clicked => {root.ask(root.guest-release ? "release" : root.guest-repair,root.guest-name);}
         }
-        Note { y: 423px; width: 532px; height: 50px; text: Ui.guest-check-info; }
-        Button { x: 0; y: 488px; width: 145px; height: 40px; text: Ui.back-recovery; enabled: !root.locked; clicked => {root.manage("recovery");} }
-        Button { x: 162px; y: 488px; width: 170px; height: 40px; text: Ui.go-uninstall; enabled: !root.nat-locked && !root.locked; clicked => {root.support("removals",root.guest-name);} }
-        Button { x: 349px; y: 488px; width: 183px; height: 40px; text: Ui.inspect-guest; primary: true; enabled: !root.nat-locked && !root.locked; clicked => {root.support("inspect",root.guest-name);} }
+        Note { y: 423px; width: root.form-width; height: 50px; text: Ui.guest-check-info; }
+        Button { x: 0; y: parent.height - 70px; width: 145px; height: 40px; text: Ui.back-recovery; enabled: !root.locked; clicked => {root.manage("recovery");} }
+        Button { x: 162px; y: parent.height - 70px; width: 170px; height: 40px; text: Ui.go-uninstall; enabled: !root.locked; clicked => {root.support("removals",root.guest-name);} }
+        Button { x: parent.width - 183px; y: parent.height - 70px; width: 183px; height: 40px; text: Ui.inspect-guest; primary: true; enabled: !root.locked; clicked => {root.support("inspect",root.guest-name);} }
     }
     if root.page == 9 && !root.busy: Rectangle {
-        x: root.work-x + 74px; y: root.work-y + 23px; width: 532px; height: 558px;
+        x: root.work-x + 74px; y: root.work-y + 23px; width: root.form-width; height: root.form-height;
         Text { x: 0; y: 24px; height: 36px; text: Ui.recovery; font-size: 24px; font-weight: 700; color: Theme.ink; }
-        Button { x: 407px; y: 25px; width: 125px; height: 34px; text: Ui.check-again; enabled: !root.locked; clicked => { root.manage("recovery"); } }
+        Button { x: parent.width - 125px; y: 25px; width: 125px; height: 34px; text: Ui.check-again; enabled: !root.locked; clicked => { root.manage("recovery"); } }
         Rectangle { y: 81px; height: 205px; width: parent.width; border-radius: 12px; background: #e7f1f4;
-            Text { x: 20px; y: 17px; width: 490px; height: 32px; font-size: 18px; font-weight: 700; color: #174b55; text: root.message(root.recovery-title); overflow: elide; }
-            Note { x: 20px; y: 52px; width: 490px; height: 62px; font-size: 15px; text: root.message(root.recovery-detail); }
-            Note { x: 20px; y: 114px; width: 490px; height: 81px; color: #415769; text: root.message(root.recovery-info); }
+            Text { x: 20px; y: 17px; width: parent.width - 42px; height: 32px; font-size: 18px; font-weight: 700; color: #174b55; text: root.message(root.recovery-title); overflow: elide; }
+            Note { x: 20px; y: 52px; width: parent.width - 42px; height: 62px; font-size: 15px; text: root.message(root.recovery-detail); }
+            Note { x: 20px; y: 114px; width: parent.width - 42px; height: 81px; color: #415769; text: root.message(root.recovery-info); }
         }
-        if root.can-migrate: Button { x: 305px; y: 302px; width: 227px; height: 38px; text: Ui.migrate; enabled: !root.nat-locked && !root.locked; primary: true; clicked => {root.repair();} }
+        if root.can-migrate: Button { x: parent.width - 227px; y: 302px; width: 227px; height: 38px; text: Ui.migrate; enabled: !root.locked; primary: true; clicked => {root.repair();} }
         Text { x: 0; y: 310px; height: 29px; text: Ui.export-first; font-size: 17px; font-weight: 600; color: Theme.ink; }
         Note { y: 345px; height: 72px; width: parent.width; text: Ui.reset-info; }
-        Button { x: 0; y: 420px; width: 253px; height: 40px; text: root.guest-id != "" ? Ui.inspect-account : Ui.show-leftovers; enabled: !root.locked && (root.guest-id == "" || !root.nat-locked); clicked => { if root.guest-id != "" { root.support("open",root.guest-name); } else { root.manage("refresh"); } } }
-        Button { x: 275px; y: 420px; width: 257px; height: 40px; text: Ui.export-errors; enabled: !root.locked; clicked => { root.manage("snapshot"); } }
-        Button { x: 0; y: 488px; width: 253px; height: 40px; text: Ui.reset-progress; enabled: !root.nat-locked && !root.locked && root.recovery-token != ""; clicked => { root.discard-modal = true; } }
-        Button { x: 275px; y: 488px; width: 257px; height: 40px; primary: true; text: root.has-progress ? Ui.resume-setup : Ui.start-new; enabled: !root.nat-locked && !root.locked && (!root.recovery-blocked || root.has-progress); clicked => { root.manage("install"); } }
+        Button { x: 0; y: parent.height - 138px; width: 253px; height: 40px; text: root.guest-id != "" ? Ui.inspect-account : Ui.show-leftovers; enabled: !root.locked; clicked => { if root.guest-id != "" { root.support("open",root.guest-name); } else { root.manage("refresh"); } } }
+        Button { x: parent.width - 257px; y: parent.height - 138px; width: 257px; height: 40px; text: Ui.export-errors; enabled: !root.locked; clicked => { root.manage("snapshot"); } }
+        Button { x: 0; y: parent.height - 70px; width: 253px; height: 40px; text: Ui.reset-progress; enabled: !root.locked && root.recovery-token != ""; clicked => { root.discard-modal = true; } }
+        Button { x: parent.width - 257px; y: parent.height - 70px; width: 257px; height: 40px; primary: true; text: root.has-progress ? Ui.resume-setup : Ui.start-new; enabled: !root.locked && (!root.recovery-blocked || root.has-progress); clicked => { root.manage("install"); } }
     }
     if root.page == 3 && !root.busy: Rectangle {
-        x: root.work-x; y: root.work-y; width: 680px; height: 604px;
+        x: root.work-x; y: root.work-y; width: root.work-width; height: root.work-height;
         Text { x: 0; y: 11px; height: 32px; color: Theme.ink; font-size: 24px; font-weight: 700; text: Ui.my-wsl; }
-        Button { x: 564px; y: 8px; width: 116px; height: 36px; enabled: !root.locked; text: Ui.refresh; clicked => {root.manage("refresh");} }
+        Button {
+            x: parent.width - 292px; y: 8px; width: 164px; height: 36px;
+            enabled: !root.locked && root.may-write && root.restart-targets != "";
+            text: Ui.restart-instances;
+            clicked => {
+                root.restart-snapshot = root.snapshot;
+                root.ask("restart-instances",root.restart-targets);
+            }
+        }
+        Button { x: parent.width - 116px; y: 8px; width: 116px; height: 36px; enabled: !root.locked; text: Ui.refresh; clicked => {root.manage("refresh");} }
         Rectangle {
             y: 67px; height: 40px; width: parent.width; background: #edf3f7; border-radius: 8px;
             for title[i] in [Ui.instance-name, Ui.run-state, Ui.default-badge, Ui.login-flag, Ui.instance-actions]: Label {
-                x: [15px,226px,393px,478px,597px][i]; width: [202px,166px,82px,117px,80px][i]; font-size: 13px; color: #526879; text: title;
+                x: [15px,root.work-width - 410px,root.work-width - 298px,root.work-width - 211px,root.work-width - 90px][i]; width: [root.work-width - 430px,110px,84px,100px,85px][i]; font-size: 13px; color: #526879; text: title;
             }
         }
         if root.rows.length == 0: Rectangle {
             y: 120px; height: 368px; width: parent.width;
             Note { y: 116px; height: 60px; width: parent.width; horizontal-alignment: center; font-size: 16px; text: root.snapshot == "" ? Ui.missing-list : Ui.no-instances; }
-            if !root.nat-locked && root.snapshot != "": Button { y: 190px; height: 40px; width: 174px; primary: true; enabled: !root.locked; text: Ui.install; clicked => {root.manage("install");} }
+            if root.snapshot != "": Button { y: 190px; height: 40px; width: 174px; primary: true; enabled: !root.locked; text: Ui.install; clicked => {root.manage("install");} }
         }
         ListView {
-            x: 0; y: 112px; width: parent.width; height: 404px;
+            x: 0; y: 112px; width: parent.width; height: parent.height - 200px;
             for row[idx] in root.rows: Rectangle {
-                height: 64px; width: 660px;
+                height: 64px; width: root.work-width - 20px;
                 Rectangle { x: 0; y: 63px; height: 1px; width: parent.width; background: Theme.line; }
-                TextInput { x: 15px; width: 196px; height: 34px; read-only: true; single-line: true; font-size: 15px; font-weight: 600; color: Theme.ink; text: row.name; vertical-alignment: center; }
-                Rectangle { x: 226px; width: 8px; height: 8px; border-radius: 4px; background: row.running ? #15976f : #9aabb5; }
-                Label { x: 241px; width: 67px; font-size: 13px; text: row.running ? Ui.instance-running : Ui.instance-stopped; color: row.running ? Theme.accent : Theme.muted; }
-                Button { x: 306px; width: 67px; height: 32px; text: row.running ? Ui.stop : Ui.instance-start;
-                    enabled: row.allowed && row.keys && !root.nat-locked && root.may-write && !root.locked;
-                    clicked => {if row.running {root.ask("stop",row.name);} else {root.start-instance(row.name);}} }
-                Label { x: 393px; width: 78px; text: row.is-default ? Ui.default-badge : "—"; color: row.is-default ? Theme.accent : Theme.muted; }
-                Label { x: 478px; width: 104px; text: root.startup-unavailable ? "—" : row.autostart ? Ui.instance-on : Ui.instance-off; color: row.autostart ? Theme.accent : Theme.muted; }
-                Button { x: 577px; width: 83px; height: 34px; text: Ui.manage-one; enabled: !root.locked;
+                TextInput { x: 15px; width: parent.width - 420px; height: 34px; read-only: true; single-line: true; font-size: 15px; font-weight: 600; color: Theme.ink; text: row.name; vertical-alignment: center; }
+                Rectangle { x: parent.width - 390px; width: 8px; height: 8px; border-radius: 4px; background: row.running ? #15976f : #9aabb5; }
+                Label { x: parent.width - 375px; width: 90px; font-size: 13px; text: row.running ? Ui.instance-running : Ui.instance-stopped; color: row.running ? Theme.accent : Theme.muted; }
+                Label { x: parent.width - 278px; width: 78px; text: row.is-default ? Ui.default-badge : "—"; color: row.is-default ? Theme.accent : Theme.muted; }
+                Label { x: parent.width - 191px; width: 104px; text: root.startup-unavailable ? "—" : row.autostart ? Ui.instance-on : Ui.instance-off; color: row.autostart ? Theme.accent : Theme.muted; }
+                Button { x: parent.width - 83px; width: 83px; height: 34px; text: Ui.manage-one; enabled: !root.locked;
                     clicked => {root.active-instance=idx;root.select-instance(row.name,true);root.panel="instance";} }
             }
         }
-        Rectangle { x: 0; y: 529px; height: 66px; width: 680px; border-radius: 10px; background: root.problem ? #fff2ea : #f1f6f8;
-            ScrollView { x: 14px; y: 9px; height: 48px; width: 648px; viewport-height: max(48px,feedback.preferred-height);
-                feedback := TextInput { x: 0; y: 0; width: 622px; height: max(48px,self.preferred-height); wrap: word-wrap; read-only:true; font-size: 13px; color: root.problem ? Theme.danger : Theme.muted; text: root.management-summary; vertical-alignment: center; }
+        Rectangle { x: 0; y: parent.height - 75px; height: 66px; width: root.work-width; border-radius: 10px; background: root.problem ? #fff2ea : #f1f6f8;
+            ScrollView { x: 14px; y: 9px; height: 48px; width: parent.width - 32px; viewport-height: max(48px,feedback.preferred-height);
+                feedback := TextInput { x: 0; y: 0; width: root.work-width - 58px; height: max(48px,self.preferred-height); wrap: word-wrap; read-only:true; font-size: 13px; color: root.problem ? Theme.danger : Theme.muted; text: root.management-summary; vertical-alignment: center; }
             }
         }
     }
     if root.list-page || root.page == 4 || root.page == 5 || root.busy: Rectangle {
         Rectangle {
-            x: root.work-x + 74px; y: root.work-y + 23px; width: 532px; height: 558px; visible: !root.busy;
+            x: root.work-x + 74px; y: root.work-y + 23px; width: root.form-width; height: root.form-height; visible: !root.busy;
             Text { x: 0; y: 23px; height: 36px; font-size: 24px; font-weight: 700; color: Theme.ink;
                 text: root.page == 8 ? Ui.uninstall : root.page == 16 ? Ui.bulk-backup : root.page == 4 ? Ui.backup : root.cleanup-review ? Ui.cleanup-title : root.purge ? Ui.purge-title : Ui.confirm-uninstall; }
-            if root.list-page: Label { x: 185px; y: 25px; width: 105px; height: 32px; text: Ui.selection(root.checked-count); color: #517086; }
-            if root.list-page: Button { x: 290px; y: 25px; width: 120px; height: 32px; text: root.all-checked ? Ui.clear-all : Ui.select-all; enabled: root.has-selectable && root.may-write; clicked => {root.manage("select-all");} }
-            if root.page != 5: Button { x: 421px; y: 25px; width: 111px; height: 32px; text: root.page == 4 ? Ui.scan-directory : Ui.refresh; enabled: !root.busy;
+            if root.list-page: Label { x: parent.width - 347px; y: 25px; width: 105px; height: 32px; text: Ui.selection(root.checked-count); color: #517086; }
+            if root.list-page: Button { x: parent.width - 242px; y: 25px; width: 120px; height: 32px; text: root.all-checked ? Ui.clear-all : Ui.select-all; enabled: root.has-selectable && root.may-write; clicked => {root.manage("select-all");} }
+            if root.page != 5: Button { x: parent.width - 111px; y: 25px; width: 111px; height: 32px; text: root.page == 4 ? Ui.scan-directory : Ui.refresh; enabled: !root.busy;
                 clicked => {root.manage(root.page == 4 ? "archives" : root.page == 8 ? "removals" : "bulk");} }
             Label { x: 0; y: 77px; width: 82px; height: 34px; text: root.cleanup-review ? Ui.original-path : Ui.backup-folder; }
-            if root.cleanup-review: LineEdit { x: 82px; y: 77px; width: 450px; height: 34px; read-only: true; text: root.cleanup-path; }
-            if !root.cleanup-review: LineEdit { x: 82px; y: 77px; width: 450px; height: 34px; read-only: true; text: root.backup-root; enabled: !root.busy && (root.page != 5 || !root.skip-backup);
+            if root.cleanup-review: LineEdit { x: 82px; y: 77px; width: parent.width - 82px; height: 34px; read-only: true; text: root.cleanup-path; }
+            if !root.cleanup-review: LineEdit { x: 82px; y: 77px; width: parent.width - 82px; height: 34px; read-only: true; text: root.backup-root; enabled: !root.busy && (root.page != 5 || !root.skip-backup);
                 placeholder-text: Ui.backup-root; }
             if root.list-page: Rectangle {
-                y: 127px; height: 260px;
-                Note { x: 0; y: 0; width: 532px; height: 48px; font-size: root.chinese ? 13px : 12px; text: !root.may-write ? Ui.pending-stop : root.page == 8 ? Ui.uninstall-info : Ui.backup-info; }
-                if root.rows.length == 0: Note { x: 0; width: 532px; y: 50px; height: 120px; horizontal-alignment: center; text: root.snapshot == "" ? Ui.missing-list : Ui.no-instances; }
-                ListView { x: 0; y: 50px; height: 206px; width: 532px;
+                y: 127px; height: parent.height - 298px;
+                Note { x: 0; y: 0; width: root.form-width; height: 48px; font-size: root.chinese ? 13px : 12px; text: !root.may-write ? Ui.pending-stop : root.page == 8 ? Ui.uninstall-info : Ui.backup-info; }
+                if root.rows.length == 0: Note { x: 0; width: root.form-width; y: 50px; height: 120px; horizontal-alignment: center; text: root.snapshot == "" ? Ui.missing-list : Ui.no-instances; }
+                ListView { x: 0; y: 50px; height: parent.height - 54px; width: root.form-width;
                     for row in root.rows: Rectangle {
-                        height: 66px; width: 516px; border-radius: 7px;
+                        height: 66px; width: root.form-width - 16px; border-radius: 7px;
                         background: row.checked ? #e0f6ef : #f2f6f9;
-                        CheckBox { x: 10px; y: 6px; width: 253px; height: 28px; text: row.name; checked: row.checked;
+                        CheckBox { x: 10px; y: 6px; width: parent.width - 263px; height: 28px; text: row.name; checked: row.checked;
                             enabled: row.allowed && !root.busy && root.may-write; toggled => { row.checked = self.checked; root.selection-changed(); } }
-                        Text { x: 266px; y: 11px; width: 238px; overflow: elide; horizontal-alignment: right; font-size: 12px; font-weight: 600;
+                        Text { x: parent.width - 250px; y: 11px; width: 238px; overflow: elide; horizontal-alignment: right; font-size: 12px; font-weight: 600;
                             text: root.message(row.description); color: row.allowed ? Theme.accent : #775044; }
-                        Text { x: 37px; y: 37px; width: row.cleanup-id != "" ? 303px : row.running && row.allowed ? 347px : 466px;
+                        Text { x: 37px; y: 37px; width: parent.width - (row.cleanup-id != "" ? 213px : row.running && row.allowed ? 169px : 50px);
                             height: 21px; text: row.location; color: #536879; overflow: elide; font-size: 12px; }
-                        if root.page == 8 && row.cleanup-id != "": Button { x: 346px; y: 32px; width: 160px; height: 30px;
-                            text: Ui.cleanup-review; enabled: !root.nat-locked && !root.locked && root.may-write && !root.pending-remove;
+                        if root.page == 8 && row.cleanup-id != "": Button { x: parent.width - 170px; y: 32px; width: 160px; height: 30px;
+                            text: Ui.cleanup-review; enabled: !root.locked && root.may-write && !root.pending-remove;
                             clicked => {root.review-stale(row.cleanup-id);} }
-                        if root.page == 8 && row.running && row.allowed: Button { x: 408px; y: 32px; width: 94px; height: 30px;
-                            text: Ui.stop; enabled: !root.locked && !root.nat-locked; clicked => {root.ask("stop",row.name);} }
+                        if root.page == 8 && row.running && row.allowed: Button { x: parent.width - 108px; y: 32px; width: 94px; height: 30px;
+                            text: Ui.stop; enabled: !root.locked; clicked => {root.ask("stop",row.name);} }
                     }
                 }
             }
             if root.page == 4: Rectangle {
-                y: 122px; height: 265px;
-                ListView { x: 0; y: 0; height: 90px; width: 532px;
-                    for record in root.archives: Button { height: 35px; width: 510px; text: record.valid ? record.title : root.message(record.title); enabled: !root.busy && record.valid;
+                y: 122px; height: parent.height - 293px;
+                ListView { x: 0; y: 0; height: parent.height - 175px; width: root.form-width;
+                    for record in root.archives: Button { height: 35px; width: root.form-width - 22px; text: record.valid ? record.title : root.message(record.title); enabled: !root.busy && record.valid;
                         clicked => {root.source = record.path;} }
                 }
-                Label { x: 0; y: 98px; height: 31px; text: Ui.restore-source; }
-                LineEdit { x: 82px; y: 98px; width: 450px; height: 31px; enabled: !root.busy; text <=> root.source; placeholder-text: Ui.select-backup; }
-                Label { x: 0; y: 139px; height: 31px; text: Ui.restore-name; }
-                LineEdit { x: 82px; y: 139px; width: 450px; height: 31px; enabled: !root.busy; text <=> root.restore-name; placeholder-text: Ui.restore-example; }
-                Label { x: 0; y: 180px; height: 31px; text: Ui.restore-path; }
-                LineEdit { x: 82px; y: 180px; width: 450px; height: 31px; enabled: !root.busy; text <=> root.destination; placeholder-text: Ui.restore-hint; }
-                Note { x: 0; width: 532px; y: 218px; height: 46px; text: !root.may-write ? Ui.restore-pending : Ui.restore-trust; }
+                Label { x: 0; y: parent.height - 167px; height: 31px; text: Ui.restore-source; }
+                LineEdit { x: 82px; y: parent.height - 167px; width: parent.width - 82px; height: 31px; enabled: !root.busy; text <=> root.source; placeholder-text: Ui.select-backup; }
+                Label { x: 0; y: parent.height - 126px; height: 31px; text: Ui.restore-name; }
+                LineEdit { x: 82px; y: parent.height - 126px; width: parent.width - 82px; height: 31px; enabled: !root.busy; text <=> root.restore-name; placeholder-text: Ui.restore-example; }
+                Label { x: 0; y: parent.height - 85px; height: 31px; text: Ui.restore-path; }
+                LineEdit { x: 82px; y: parent.height - 85px; width: parent.width - 82px; height: 31px; enabled: !root.busy; text <=> root.destination; placeholder-text: Ui.restore-hint; }
+                Note { x: 0; width: root.form-width; y: parent.height - 47px; height: 46px; text: !root.may-write ? Ui.restore-pending : Ui.restore-trust; }
             }
             if root.page == 5: Rectangle {
                 y: 119px; height: 272px;
-                CheckBox { x: 0; y: 0; width: 532px; height: 32px; enabled: !root.busy; checked <=> root.skip-backup; text: root.cleanup-review ? Ui.cleanup-consent : root.purge ? Ui.purge-no-backup : Ui.remove-no-backup;
+                CheckBox { x: 0; y: 0; width: root.form-width; height: 32px; enabled: !root.busy; checked <=> root.skip-backup; text: root.cleanup-review ? Ui.cleanup-consent : root.purge ? Ui.purge-no-backup : Ui.remove-no-backup;
                     toggled => {root.confirmation = ""; root.external-ack = false;} }
-                Note { x: 0; y: 33px; width: 532px; height: 70px; font-size: root.chinese ? 14px : 13px; color: Theme.danger;
+                Note { x: 0; y: 33px; width: root.form-width; height: 70px; font-size: root.chinese ? 14px : 13px; color: Theme.danger;
                     text: root.cleanup-review ? Ui.cleanup-warning : root.purge ? Ui.purge-warning : Ui.delete-warning + (root.skip-backup ? Ui.irreversible : Ui.verified-first); }
-                if !root.change-default: Note { x: 0; y: 101px; width: 532px; height: 30px;
+                if !root.change-default: Note { x: 0; y: 101px; width: root.form-width; height: 30px;
                     text: root.confirmation != "" && root.confirmation != root.selected ? Ui.confirmation-mismatch : Ui.confirmation-help; }
                 if root.change-default: Label { x: 0; y: 100px; height: 32px; text: Ui.new-default; }
-                if root.change-default: ComboBox { x: 100px; y: 100px; width: 432px; height: 32px;
+                if root.change-default: ComboBox { x: 100px; y: 100px; width: parent.width - 100px; height: 32px;
                     model: root.choices; selected(value) => { root.replacement = self.current-index > 0 ? value : ""; } }
                 Label { x: 0; y: 140px; height: 32px; text: Ui.confirmation; }
-                LineEdit { x: 100px; y: 140px; width: 432px; height: 32px; read-only: true; text: root.selected; }
+                LineEdit { x: 100px; y: 140px; width: parent.width - 100px; height: 32px; read-only: true; text: root.selected; }
                 Label { x: 0; y: 181px; height: 32px; text: Ui.confirm-delete; }
-                entry := LineEdit { x: 100px; y: 181px; width: 342px; height: 32px; text <=> root.confirmation;
+                entry := LineEdit { x: 100px; y: 181px; width: parent.width - 190px; height: 32px; text <=> root.confirmation;
                     placeholder-text: Ui.confirmation-input; }
-                Button { x: 450px; y: 181px; width: 82px; height: 32px; text: Ui.paste;
+                Button { x: parent.width - 82px; y: 181px; width: 82px; height: 32px; text: Ui.paste;
                     clicked => { entry.focus(); root.confirmation = ""; entry.paste(); } }
-                if root.external: CheckBox { x: 0; y: 224px; width: 532px; height: 34px; checked <=> root.external-ack;
+                if root.external: CheckBox { x: 0; y: 224px; width: root.form-width; height: 34px; checked <=> root.external-ack;
                     text: root.purge ? Ui.purge-consent : Ui.external-consent; }
-                if !root.external: Note { y: 224px; width: 532px; height: 34px;
+                if !root.external: Note { y: 224px; width: root.form-width; height: 34px;
                     text: Ui.review-targets; }
             }
-            if root.show-meter: Meter { x: 0; y: 391px; width: 532px; height: 5px; value: root.fraction; failed: root.problem; reboot: root.reboot; }
-            Rectangle { x: 0; y: 401px; height: 74px; border-radius: 8px; background: root.invalid-user || root.problem ? #fff0ed : #eff6f8;
-                ScrollView { x: 8px; y: 5px; width: root.page == 8 && root.next-cleanup != "" ? 410px : 516px; height: 64px;
+            if root.show-meter: Meter { x: 0; y: parent.height - 167px; width: root.form-width; height: 5px; value: root.fraction; failed: root.problem; reboot: root.reboot; }
+            Rectangle { x: 0; y: parent.height - 157px; height: 74px; border-radius: 8px; background: root.invalid-user || root.problem ? #fff0ed : #eff6f8;
+                ScrollView { x: 8px; y: 5px; width: parent.width - (root.page == 8 && root.next-cleanup != "" ? 122px : 16px); height: 64px;
                     viewport-height: summary.preferred-height;
-                    summary := Output { x: 0; y: 0; width: root.page == 8 && root.next-cleanup != "" ? 390px : 492px; text: root.management-summary; wrap: char-wrap; font-size: 13px; color: root.problem ? Theme.danger : #325460; }
+                    summary := Output { x: 0; y: 0; width: root.form-width - (root.page == 8 && root.next-cleanup != "" ? 142px : 40px); text: root.management-summary; wrap: char-wrap; font-size: 13px; color: root.problem ? Theme.danger : #325460; }
                 }
-                if root.page == 8 && root.next-cleanup != "": Button { x: 420px; y: 20px; width: 105px; height: 34px; text: Ui.go-cleanup;
-                    enabled: !root.nat-locked && !root.locked && root.may-write && !root.pending-remove; clicked => {root.review-stale(root.next-cleanup);} }
+                if root.page == 8 && root.next-cleanup != "": Button { x: parent.width - 112px; y: 20px; width: 105px; height: 34px; text: Ui.go-cleanup;
+                    enabled: !root.locked && root.may-write && !root.pending-remove; clicked => {root.review-stale(root.next-cleanup);} }
             }
-            Button { x: 0; y: 489px; width: 150px; height: 40px; enabled: !root.busy && (root.page != 4 || root.source != "");
+            Button { x: 0; y: parent.height - 69px; width: 150px; height: 40px; enabled: !root.busy && (root.page != 4 || root.source != "");
                 text: root.page == 16 ? Ui.show-backups : root.page == 4 ? Ui.verify-backup : root.page == 8 ? Ui.back-instances : Ui.cancel-uninstall;
                 clicked => {root.manage(root.page == 16 ? "archives" : root.page == 4 ? "verify" : root.page == 8 ? "refresh" : "removals");} }
-            if root.page == 4: Button { x: 164px; y: 489px; width: 180px; height: 40px; text: Ui.bulk-backup; enabled: root.may-write; clicked => {root.manage("bulk");} }
-            if root.page == 8 && !root.pending-remove: Button { x: 164px; y: 489px; width: 180px; height: 40px; enabled: !root.nat-locked && root.may-write && root.checked-count > 0;
+            if root.page == 4: Button { x: parent.width - 368px; y: parent.height - 69px; width: 180px; height: 40px; text: Ui.bulk-backup; enabled: root.may-write; clicked => {root.manage("bulk");} }
+            if root.page == 8 && !root.pending-remove: Button { x: parent.width - 368px; y: parent.height - 69px; width: 180px; height: 40px; enabled: root.may-write && root.checked-count > 0;
                 text: root.checked-count > 1 ? Ui.remove-many : Ui.remove-one; clicked => {root.manage(root.checked-count > 1 ? "batch-remove" : "remove");} }
-            if root.page == 8 && root.pending-remove: Button { x: 164px; y: 489px; width: 180px; height: 40px; enabled: !root.nat-locked && !root.locked && root.checked-count == 1; text: Ui.abandon-setup; clicked => {root.ask("abandon",root.guest-name);} }
-            if root.page == 8: Button { x: 358px; y: 489px; width: 174px; height: 40px; enabled: !root.nat-locked && root.snapshot != "" && root.may-write; destructive: true; text: Ui.purge; clicked => {root.manage("purge");} }
-            if root.page != 8: Button { x: 358px; y: 489px; width: 174px; height: 40px; primary: root.page != 5; destructive: root.page == 5;
-                enabled: !root.busy && root.may-write && (!root.nat-locked || root.page == 16) && (root.page != 16 || root.checked-count > 0) && (root.page != 4 || (root.source != "" && root.restore-name != "")) && (root.page != 5 || (root.confirmation == root.selected && (!root.external || root.external-ack) && (!root.change-default || root.replacement != "") && (!root.cleanup-review || root.skip-backup)));
+            if root.page == 8 && root.pending-remove: Button { x: parent.width - 368px; y: parent.height - 69px; width: 180px; height: 40px; enabled: !root.locked && root.checked-count == 1; text: Ui.abandon-setup; clicked => {root.ask("abandon",root.guest-name);} }
+            if root.page == 8: Button { x: parent.width - 174px; y: parent.height - 69px; width: 174px; height: 40px; enabled: root.snapshot != "" && root.may-write; destructive: true; text: Ui.purge; clicked => {root.manage("purge");} }
+            if root.page != 8: Button { x: parent.width - 174px; y: parent.height - 69px; width: 174px; height: 40px; primary: root.page != 5; destructive: root.page == 5;
+                enabled: !root.busy && root.may-write && (root.page != 16 || root.checked-count > 0) && (root.page != 4 || (root.source != "" && root.restore-name != "")) && (root.page != 5 || (root.confirmation == root.selected && (!root.external || root.external-ack) && (!root.change-default || root.replacement != "") && (!root.cleanup-review || root.skip-backup)));
                 text: root.page == 16 ? Ui.backup-selected : root.page == 4 ? Ui.restore-new : root.cleanup-review ? Ui.cleanup-now : root.skip-backup ? Ui.delete-now : Ui.backup-delete;
                 clicked => {if root.page == 16 {root.ask("backup",Ui.selection(root.checked-count));} else {root.manage(root.page == 4 ? "restore" : root.cleanup-review ? "cleanup-stale" : "uninstall");}} }
         }
         if root.busy: Rectangle {
-            x: root.work-x + 74px; y: root.work-y + 23px; width: 532px; height: 558px;
+            x: root.work-x + 74px; y: root.work-y + 23px; width: root.form-width; height: root.form-height;
             Text { y: 36px; text: root.message(root.operation); color: Theme.ink; font-size: 24px; font-weight: 700; }
-            Note { x: 360px; y: 36px; width: 172px; height: 34px; text: Ui.elapsed + root.elapsed; horizontal-alignment: right; }
-            Label { y: 99px; width: 532px; height: 27px; text: root.message(root.report); overflow: elide; }
-            Meter { y: 142px; width: 532px; active: true; value: root.fraction; }
-            Text { x: 0; y: 166px; width: 332px; height: 28px; color: Theme.muted; vertical-alignment: center; text: root.message(root.current); overflow: elide; }
-            Label { x: 332px; y: 166px; width: 200px; height: 28px; text: root.message(root.units); horizontal-alignment: right; }
-            ListView { y: 216px; height: 238px; width: 532px;
+            Note { x: parent.width - 172px; y: 36px; width: 172px; height: 34px; text: Ui.elapsed + root.elapsed; horizontal-alignment: right; }
+            Label { y: 99px; width: root.form-width; height: 27px; text: root.message(root.report); overflow: elide; }
+            Meter { y: 142px; width: root.form-width; active: true; value: root.fraction; }
+            Text { x: 0; y: 166px; width: parent.width - 200px; height: 28px; color: Theme.muted; vertical-alignment: center; text: root.message(root.current); overflow: elide; }
+            Label { x: parent.width - 200px; y: 166px; width: 200px; height: 28px; text: root.message(root.units); horizontal-alignment: right; }
+            ListView { y: 216px; height: parent.height - 320px; width: root.form-width;
                 for item in root.tasks: Rectangle {
-                    height: 46px; width: 510px; background: item.tone == 1 ? #e5f2ff : #f3f7f9;
-                    Text { x: 12px; width: 360px; text: item.name; color: #24394d; overflow: elide; vertical-alignment: center; }
-                    Text { x: 378px; width: 116px; text: root.message(item.state); color: item.tone == 1 ? #226dbc : item.tone == 2 ? #627686 : item.tone == 3 ? #b54232 : #118370;
+                    height: 46px; width: root.form-width - 22px; background: item.tone == 1 ? #e5f2ff : #f3f7f9;
+                    Text { x: 12px; width: parent.width - 150px; text: item.name; color: #24394d; overflow: elide; vertical-alignment: center; }
+                    Text { x: parent.width - 132px; width: 116px; text: root.message(item.state); color: item.tone == 1 ? #226dbc : item.tone == 2 ? #627686 : item.tone == 3 ? #b54232 : #118370;
                         vertical-alignment: center; horizontal-alignment: right; }
                 }
             }
-            Note { y: 484px; height: 38px; width: 532px; text: Ui.keep-open; }
+            Note { y: parent.height - 74px; height: 38px; width: root.form-width; text: Ui.keep-open; }
         }
     }
 
     if root.page == 10 && !root.busy: Rectangle {
-        x: root.work-x; y: root.work-y; width: 680px; height: 604px;
+        x: root.work-x; y: root.work-y; width: root.work-width; height: root.work-height;
         Text { x: 0; y: 6px; text: Ui.software; font-size: 25px; font-weight: 700; color: Theme.ink; }
-        Button { x: 554px; y: 1px; width: 126px; height: 37px; text: Ui.refresh; enabled: !root.locked; clicked => {root.manage("apps");} }
-        Note { y: 51px; width: 680px; height: 30px; text: Ui.managed-only; }
-        ListView { x: 0; y: 103px; width: 680px; height: 356px;
+        Button { x: parent.width - 126px; y: 1px; width: 126px; height: 37px; text: Ui.refresh; enabled: !root.locked; clicked => {root.manage("apps");} }
+        Note { y: 51px; width: root.work-width; height: 30px; text: Ui.managed-only; }
+        ListView { x: 0; y: 103px; width: root.work-width; height: parent.height - 248px;
             for row in root.rows: Rectangle {
-                width: 656px; height: 80px;
+                width: root.work-width - 24px; height: 80px;
                 Rectangle { y: 2px; height: 74px; border-radius: 9px; background: row.checked ? #dff6ee : #f2f6f9;
-                    CheckBox { x: 12px; y: 6px; width: 380px; height: 30px; text: row.name; checked: row.checked;
+                    CheckBox { x: 12px; y: 6px; width: parent.width - 276px; height: 30px; text: row.name; checked: row.checked;
                         enabled: row.allowed && !root.locked && root.may-write;
                         toggled => { root.select-instance(row.name,self.checked); } }
-                    Label { x: 390px; y: 6px; width: 245px; height: 30px; horizontal-alignment: right; color: row.allowed ? Theme.accent : #715639; text: root.message(row.description); }
-                    Text { x: 40px; y: 42px; width: 590px; height: 22px; font-size: 13px; color: #536879; text: row.location; overflow: elide; }
+                    Label { x: parent.width - 266px; y: 6px; width: 245px; height: 30px; horizontal-alignment: right; color: row.allowed ? Theme.accent : #715639; text: root.message(row.description); }
+                    Text { x: 40px; y: 42px; width: parent.width - 66px; height: 22px; font-size: 13px; color: #536879; text: row.location; overflow: elide; }
                 }
             }
         }
-        if root.rows.length == 0: Note { width: 680px; y: 170px; height: 80px; horizontal-alignment: center; text: Ui.empty-software; }
-        Note { y: 470px; width: 680px; height: 70px; color: root.problem ? Theme.danger : #415769; text: root.may-write ? root.message(root.report) : Ui.pending-software; }
-        Button { x: 0; y: 555px; width: 140px; height: 40px; text: Ui.my-instances; clicked => {root.manage("refresh");} }
-        Button { x: 496px; y: 555px; width: 184px; height: 40px; primary: true; text: Ui.configure-selected; enabled: !root.nat-locked && root.software-ready && root.may-write && !root.locked; clicked => {root.manage("software");} }
+        if root.rows.length == 0: Note { width: root.work-width; y: 170px; height: 80px; horizontal-alignment: center; text: Ui.empty-software; }
+        Note { y: parent.height - 134px; width: root.work-width; height: 70px; color: root.problem ? Theme.danger : #415769; text: root.may-write ? root.message(root.report) : Ui.pending-software; }
+        Button { x: 0; y: parent.height - 49px; width: 140px; height: 40px; text: Ui.my-instances; clicked => {root.manage("refresh");} }
+        Button { x: parent.width - 184px; y: parent.height - 49px; width: 184px; height: 40px; primary: true; text: Ui.configure-selected; enabled: root.software-ready && root.may-write && !root.locked; clicked => {root.manage("software");} }
     }
     if root.page == 11 && !root.busy: Rectangle {
-        x: root.work-x; y: root.work-y; width: 680px; height: 604px;
+        x: root.work-x; y: root.work-y; width: root.work-width; height: root.work-height;
         Text { x: 0; y: 12px; text: Ui.upgrade-agent; font-size: 25px; font-weight: 700; color: Theme.ink; }
-        Label { y: 93px; width: 670px; height: 36px; text: Ui.target-instance + root.upgrade-name; overflow: elide; }
+        Label { y: 93px; width: parent.width - 10px; height: 36px; text: Ui.target-instance + root.upgrade-name; overflow: elide; }
         Rectangle { y: 160px; height: 160px; border-radius: 10px; background: #edf6f5;
             Label { x: 22px; y: 20px; height: 34px; text: root.upgrade-version + "    →    " + root.version; color: Theme.accent; font-size: 18px; }
-            Note { x: 22px; y: 62px; height: 82px; width: 636px; font-size: 15px; text: Ui.upgrade-info; }
+            Note { x: 22px; y: 62px; height: 82px; width: parent.width - 44px; font-size: 15px; text: Ui.upgrade-info; }
         }
-        Note { y: 352px; width: 670px; height: 110px; color: root.problem ? Theme.danger : #415769; text: root.message(root.report); }
-        Button { x: 0; y: 555px; width: 140px; height: 40px; text: Ui.back-software; clicked => {root.manage("apps");} }
-        Button { x: 483px; y: 555px; width: 197px; height: 40px; text: Ui.upgrade-verify; primary: true; enabled: !root.nat-locked && !root.locked && root.may-write; clicked => {root.manage("upgrade-agent");} }
+        Note { y: 352px; width: parent.width - 10px; height: 110px; color: root.problem ? Theme.danger : #415769; text: root.message(root.report); }
+        Button { x: 0; y: parent.height - 49px; width: 140px; height: 40px; text: Ui.back-software; clicked => {root.manage("apps");} }
+        Button { x: parent.width - 197px; y: parent.height - 49px; width: 197px; height: 40px; text: Ui.upgrade-verify; primary: true; enabled: !root.locked && root.may-write; clicked => {root.manage("upgrade-agent");} }
     }
     if root.page == 0 && root.setup > 0 && !root.busy: Rectangle {
-        x: root.work-x; y: root.work-y; width: 680px; height: 604px;
-        Text { x: 0; y: 6px; width: 390px; height: 37px; text: root.setup == 1 ? (root.configuring ? Ui.add-software : Ui.choose-software) : root.setup == 2 ? Ui.git-identity : root.configuring ? Ui.confirm-add : Ui.confirm-install; color: Theme.ink; font-size: 25px; font-weight: 700; }
-        Text { x: 390px; y: 6px; width: 290px; height: 37px; vertical-alignment: center; horizontal-alignment: right; font-weight: 600; color: Theme.accent; text: root.distro; overflow: elide; }
+        x: root.work-x; y: root.work-y; width: root.work-width; height: root.work-height;
+        Text { x: 0; y: 6px; width: parent.width - 290px; height: 37px; text: root.setup == 1 ? (root.configuring ? Ui.add-software : Ui.choose-software) : root.setup == 2 ? Ui.git-identity : root.configuring ? Ui.confirm-add : Ui.confirm-install; color: Theme.ink; font-size: 25px; font-weight: 700; }
+        Text { x: parent.width - 290px; y: 6px; width: 290px; height: 37px; vertical-alignment: center; horizontal-alignment: right; font-weight: 600; color: Theme.accent; text: root.distro; overflow: elide; }
         if root.setup == 1: Rectangle {
             for tab[i] in [Ui.dev-tab + root.dev-count,Ui.tools-tab + root.tool-count]: Rectangle {
                 x: i * 164px; y: 56px; width: 156px; height: 43px;
@@ -941,121 +1019,121 @@ export component Wizard inherits Window {
                 border-color: #287e78; border-width: tab-focus.has-focus ? 1px : 0px;
                 TouchArea {mouse-cursor: pointer; clicked => {root.utilities = i == 1;} }
             }
-            HorizontalLayout { x: 352px; y: 59px; width: 328px; height: 36px; spacing: 7px;
+            HorizontalLayout { x: parent.width - 328px; y: 59px; width: 328px; height: 36px; spacing: 7px;
                 Button {text: Ui.recommended; clicked => {root.preset("recommended");}}
                 Button {text: Ui.all-on-page; clicked => {root.preset("all");}}
                 Button {text: Ui.clear-page; clicked => {root.preset("clear");}}
             }
-            Note { y: 105px; width: 680px; height: 34px; text: root.configuring ? Ui.installed-details : Ui.auto-select; }
+            Note { y: 105px; width: root.work-width; height: 34px; text: root.configuring ? Ui.installed-details : Ui.auto-select; }
             for item[idx] in (root.utilities ? root.tools : root.development): Rectangle {
-                x: mod(idx,3)*230px; y: 149px + floor(idx/3)*56px; width: 220px; height: 50px;
+                x: mod(idx,3) * (self.width + 10px); y: 149px + floor(idx/3)*56px; width: (parent.width - 20px) / 3; height: 50px;
                 background: item.installed ? #edf1f4 : item.checked ? #e7f7f1 : #f5f7fa;
                 border-width: 1px; border-color: item.checked && !item.installed ? #a8d9ca : #e5ebef; border-radius: 7px;
-                CheckBox { x: 8px; y: 2px; width: item.status == "" ? 205px : 147px; height: 26px; text: root.message(item.name); checked: item.checked;
+                CheckBox { x: 8px; y: 2px; width: parent.width - (item.status == "" ? 15px : 73px); height: 26px; text: root.message(item.name); checked: item.checked;
                     enabled: !item.installed; toggled => {root.pick(item.id,self.checked);} }
-                Text { x: 155px; y: 7px; width: 58px; text: root.message(item.status); font-size: 11px; color: #136a60; horizontal-alignment: right; }
-                Text { x: 10px; y: 29px; width: 202px; height: 18px; text: root.message(item.hint); font-size: 12px; color: #50667b; overflow: elide; }
+                Text { x: parent.width - 65px; y: 7px; width: 58px; text: root.message(item.status); font-size: 11px; color: #136a60; horizontal-alignment: right; }
+                Text { x: 10px; y: 29px; width: parent.width - 18px; height: 18px; text: root.message(item.hint); font-size: 12px; color: #50667b; overflow: elide; }
             }
-            if !root.utilities: Note { x: 0; y: 431px; width: 452px; height: 46px; text: Ui.zsh-deps; }
-            if !root.utilities: Button { x: 462px; y: 433px; width: 216px; height: 37px; text: Ui.fnm-settings; clicked => { root.preferences("open"); } }
+            if !root.utilities: Note { x: 0; y: parent.height - 173px; width: parent.width - 228px; height: 46px; text: Ui.zsh-deps; }
+            if !root.utilities: Button { x: parent.width - 218px; y: parent.height - 171px; width: 216px; height: 37px; text: Ui.fnm-settings; clicked => { root.preferences("open"); } }
             if root.configuring && !root.user-fixed: Rectangle {
-                y: 490px; height: 36px;
+                y: parent.height - 114px; height: 36px;
                 Label { x: 0; width: 110px; text: Ui.debian-user; }
                 LineEdit { x: 116px; width: 210px; height: 35px; text <=> root.user; edited => {root.user-edited();} }
             }
-            Note { x: root.configuring && !root.user-fixed ? 335px : 0; y: 486px; width: root.configuring && !root.user-fixed ? 345px : 680px; height: 55px; color: root.invalid-user || root.problem ? Theme.danger : #215f59;
+            Note { x: root.configuring && !root.user-fixed ? 335px : 0; y: parent.height - 118px; width: parent.width - self.x; height: 55px; color: root.invalid-user || root.problem ? Theme.danger : #215f59;
                 text: root.invalid-user ? root.message(root.user-error) : root.problem ? root.message(root.notice) : Ui.added-count + root.total + Ui.added-deps + (root.needs-git ? Ui.git-next : ""); }
         }
         if root.setup == 2: Rectangle {
             property <length> docker-y: root.needs-git ? 232px : root.git-selected ? 148px : 56px;
             if root.git-selected: Rectangle {
-                y: 56px; width: 680px; height: root.needs-git ? 166px : 82px; background: #f2f6f9; border-radius: 12px;
+                y: 56px; width: root.work-width; height: root.needs-git ? 166px : 82px; background: #f2f6f9; border-radius: 12px;
                 if root.needs-git: Rectangle {
-                    Note { x: 14px; y: 4px; width: 652px; height: 34px; text: Ui.git-purpose; }
+                    Note { x: 14px; y: 4px; width: parent.width - 28px; height: 34px; text: Ui.git-purpose; }
                     Label { x: 14px; y: 43px; height: 36px; text: Ui.git-name; }
-                    LineEdit { x: 99px; y: 43px; height: 36px; width: 225px; text <=> root.git-name; placeholder-text: Ui.git-name-example; edited => {root.reset-notice();} }
-                    Label { x: 344px; y: 43px; height: 36px; text: Ui.git-email; }
-                    LineEdit { x: 422px; y: 43px; height: 36px; width: 244px; text <=> root.git-email; placeholder-text: "name@example.com"; edited => {root.reset-notice();} }
+                    LineEdit { x: 99px; y: 43px; height: 36px; width: parent.width / 2 - 115px; text <=> root.git-name; placeholder-text: Ui.git-name-example; edited => {root.reset-notice();} }
+                    Label { x: parent.width / 2 + 4px; y: 43px; height: 36px; text: Ui.git-email; }
+                    LineEdit { x: parent.width / 2 + 82px; y: 43px; height: 36px; width: parent.width - self.x - 14px; text <=> root.git-email; placeholder-text: "name@example.com"; edited => {root.reset-notice();} }
                 }
-                CheckBox { x: 14px; y: parent.height - 77px; width: 652px; height: 34px; checked <=> root.git-store; text: Ui.git-store; }
-                Note { x: 14px; y: parent.height - 43px; width: 652px; height: 38px; color: root.git-store ? #844918 : Theme.muted; text: root.git-info; }
+                CheckBox { x: 14px; y: parent.height - 77px; width: parent.width - 28px; height: 34px; checked <=> root.git-store; text: Ui.git-store; }
+                Note { x: 14px; y: parent.height - 43px; width: parent.width - 28px; height: 38px; color: root.git-store ? #844918 : Theme.muted; text: root.git-info; }
             }
             if root.docker-selected: Rectangle {
-                y: parent.docker-y; width: 680px; height: 84px; background: #f2f6f9; border-radius: 12px;
+                y: parent.docker-y; width: root.work-width; height: 84px; background: #f2f6f9; border-radius: 12px;
                 Label { x: 14px; y: 8px; height: 36px; text: Ui.docker-source; }
                 DockerSource { x: 176px; y: 8px; height: 36px; width: 208px; current-index <=> root.docker-source; }
-                Note { x: 14px; y: 44px; height: 38px; width: 652px; text: Ui.docker-info; }
+                Note { x: 14px; y: 44px; height: 38px; width: parent.width - 28px; text: Ui.docker-info; }
             }
             if root.gitea-selected: Rectangle {
-                y: parent.docker-y + 94px; width: 680px; height: 166px; background: #eff7f5; border-radius: 12px;
+                y: parent.docker-y + 94px; width: root.work-width; height: 166px; background: #eff7f5; border-radius: 12px;
                 Label { x: 14px; y: 9px; height: 36px; text: "Gitea"; }
                 CheckBox { x: 90px; y: 9px; width: 266px; height: 36px; text: Ui.gitea-lan; enabled: !root.gitea-installed; checked <=> root.gitea-lan; toggled => {root.invalid-gitea = false; if !self.checked { root.gitea-host = ""; }} }
-                LineEdit { x: 365px; y: 9px; width: 301px; height: 36px; enabled: root.gitea-lan && !root.gitea-installed; text <=> root.gitea-host; placeholder-text: root.gitea-lan ? Ui.gitea-host : "localhost"; edited => {root.invalid-gitea = false;} }
+                LineEdit { x: 365px; y: 9px; width: parent.width - 379px; height: 36px; enabled: root.gitea-lan && !root.gitea-installed; text <=> root.gitea-host; placeholder-text: root.gitea-lan ? Ui.gitea-host : "localhost"; edited => {root.invalid-gitea = false;} }
                 Label { x: 14px; y: 53px; height: 36px; text: Ui.gitea-web; }
                 LineEdit { x: 109px; y: 53px; width: 176px; height: 36px; enabled: !root.gitea-installed; text <=> root.gitea-web; edited => {root.invalid-gitea = false;} }
                 Label { x: 365px; y: 53px; height: 36px; text: Ui.gitea-ssh; }
-                LineEdit { x: 465px; y: 53px; width: 201px; height: 36px; enabled: !root.gitea-installed; text <=> root.gitea-ssh; edited => {root.invalid-gitea = false;} }
-                Note { x: 14px; y: 92px; width: 652px; height: 69px; text: root.gitea-installed ? Ui.gitea-fixed : root.gitea-lan ? Ui.gitea-network : Ui.gitea-local; color: root.gitea-lan ? #844918 : #345f58; }
+                LineEdit { x: 465px; y: 53px; width: parent.width - 479px; height: 36px; enabled: !root.gitea-installed; text <=> root.gitea-ssh; edited => {root.invalid-gitea = false;} }
+                Note { x: 14px; y: 92px; width: parent.width - 28px; height: 69px; text: root.gitea-installed ? Ui.gitea-fixed : root.gitea-lan ? Ui.gitea-network : Ui.gitea-local; color: root.gitea-lan ? #844918 : #345f58; }
             }
-            Note { y: 495px; width: 680px; height: 54px; color: Theme.danger; text: root.problem ? root.message(root.notice) : root.invalid-gitea ? Ui.gitea-ports : ""; }
+            Note { y: parent.height - 109px; width: root.work-width; height: 54px; color: Theme.danger; text: root.problem ? root.message(root.notice) : root.invalid-gitea ? Ui.gitea-ports : ""; }
         }
         if root.setup == 3: Rectangle {
             Rectangle { y: 65px; height: 140px; border-radius: 10px; background: #eff5f8;
                 Label { x: 18px; y: 9px; height: 29px; text: root.minimal ? Ui.only-debian : Ui.daily-user + root.user; }
-                Text { x: 18px; y: 42px; width: 640px; height: 48px; wrap: char-wrap; text: root.plan-path; color: #33465b; overflow: elide; }
-                Note { x: 18px; y: 96px; height: 36px; width: 630px; font-size: root.chinese ? 13px : 12px; text: root.configuring ? Ui.configure-restart : Ui.verify-distro + root.preferred + Ui.separator + (root.auto ? Ui.resume-auto : Ui.resume-manual); }
+                Text { x: 18px; y: 42px; width: parent.width - 40px; height: 48px; wrap: char-wrap; text: root.plan-path; color: #33465b; overflow: elide; }
+                Note { x: 18px; y: 96px; height: 36px; width: parent.width - 50px; font-size: root.chinese ? 13px : 12px; text: root.configuring ? Ui.configure-restart : Ui.verify-distro + root.preferred + Ui.separator + (root.auto ? Ui.resume-auto : Ui.resume-manual); }
             }
             Label { x: 0; y: 222px; height: 29px; text: root.minimal ? Ui.skip-user : Ui.additions(root.total); }
-            if !root.minimal: Label { x: 345px; y: 222px; height: 28px; text: Ui.apt-source; }
-            if !root.minimal && root.configuring: LocalizedCombo { x: 444px; y: 217px; width: 236px; height: 36px; english: [En.ustc,En.debian,En.keep-source]; chinese: [Zh.ustc,Zh.debian,Zh.keep-source]; current-index <=> root.source-choice; }
-            if !root.minimal && !root.configuring: Label { x: 447px; y: 222px; height: 28px; text: root.source-label; color: Theme.accent; }
-            ScrollView { x: 0; y: 260px; width: 680px; height: 150px;
-                viewport-width: 656px; viewport-height: max(150px,description.preferred-height);
-                description := Text { x: 0; y: 0; width: 650px; wrap: word-wrap; color: #33465b;
+            if !root.minimal: Label { x: parent.width - 335px; y: 222px; height: 28px; text: Ui.apt-source; }
+            if !root.minimal && root.configuring: LocalizedCombo { x: parent.width - 236px; y: 217px; width: 236px; height: 36px; english: [En.ustc,En.debian,En.keep-source]; chinese: [Zh.ustc,Zh.debian,Zh.keep-source]; current-index <=> root.source-choice; }
+            if !root.minimal && !root.configuring: Label { x: parent.width - 233px; y: 222px; height: 28px; text: root.source-label; color: Theme.accent; }
+            ScrollView { x: 0; y: 260px; width: root.work-width; height: parent.height - 454px;
+                viewport-width: self.width - 24px; viewport-height: max(self.height,description.preferred-height);
+                description := Text { x: 0; y: 0; width: root.work-width - 30px; wrap: word-wrap; color: #33465b;
                     text: root.minimal ? Ui.minimal-info : Ui.base-info + (root.source-choice == 0 ? Ui.mirror-delay : "") + root.message(root.summary) + root.service-summary; }
             }
-            Rectangle { y: 423px; height: 104px; background: #fff5e4; border-radius: 9px;
-                Note { x: 17px; width: 646px; height: parent.height; color: #844918;
+            Rectangle { y: parent.height - 181px; height: 104px; background: #fff5e4; border-radius: 9px;
+                Note { x: 17px; width: parent.width - 34px; height: parent.height; color: #844918;
                     text: root.problem ? root.message(root.notice) : (root.configuring ? Ui.configure-warning : Ui.install-warning) + (root.effects != "" ? "\n" + root.message(root.effects) : "") + Ui.network-effects; }
             }
         }
-        Button { x: 0; y: 555px; width: 130px; height: 40px; text: Ui.previous; clicked => {
+        Button { x: 0; y: parent.height - 49px; width: 130px; height: 40px; text: Ui.previous; clicked => {
             root.reset-notice();
             if root.setup == 1 && root.configuring { root.manage("apps"); }
             else if root.setup == 3 { root.setup = root.minimal ? 0 : root.has-options ? 2 : 1; }
             else {root.setup -= 1;}
         } }
-        if root.setup == 1 && root.can-update: Button { x: 142px; y: 555px; height: 40px; width: 192px; text: Ui.update-omz; enabled: !root.nat-locked; clicked => {root.update-omz();} }
-        if root.setup == 1 && root.configuring && root.gitea-installed: Button { x: 344px; y: 555px; height: 40px; width: 151px; text: Ui.gitea-access; enabled: !root.locked; clicked => {root.gitea-action("open");} }
-        Button { x: 506px; y: 555px; width: 174px; height: 40px; primary: true; enabled: !root.nat-locked && !root.locked && !root.invalid-user;
+        if root.setup == 1 && root.can-update: Button { x: 142px; y: parent.height - 49px; height: 40px; width: 192px; text: Ui.update-omz; enabled: !root.locked; clicked => {root.update-omz();} }
+        if root.setup == 1 && root.configuring && root.gitea-installed: Button { x: 344px; y: parent.height - 49px; height: 40px; width: 151px; text: Ui.gitea-access; enabled: !root.locked; clicked => {root.gitea-action("open");} }
+        Button { x: parent.width - 174px; y: parent.height - 49px; width: 174px; height: 40px; primary: true; enabled: !root.locked && !root.invalid-user;
             text: root.setup == 3 ? (root.configuring ? Ui.start-config : Ui.start-install) : root.setup == 1 && root.has-options ? Ui.next : Ui.review;
             clicked => { root.start(); }
         }
     }
     if root.page < 3 && !root.busy: Rectangle {
-        x: root.work-x + 91px; y: root.work-y + 23px; width: 498px; height: 558px;
+        x: root.work-x + 91px; y: root.work-y + 23px; width: root.work-width - 182px; height: root.form-height;
         if root.page == 0 && root.setup == 0 : Rectangle {
             if !root.resuming: Text { x: 0; y: 3px; text: Ui.step-three; font-size: 13px; font-weight: 600; color: Theme.accent; }
             Text { x: 0; y: 29px; text: root.resuming ? Ui.resume-setup : Ui.configure-debian; color: Theme.ink; font-size: 25px; font-weight: 700; }
-            if !root.resuming: Button { x: 358px; y: 29px; width: 140px; height: 35px; text: Ui.change-distro; enabled: !root.locked; clicked => {root.library("back");} }
+            if !root.resuming: Button { x: parent.width - 140px; y: 29px; width: 140px; height: 35px; text: Ui.change-distro; enabled: !root.locked; clicked => {root.library("back");} }
             Note { y: 70px; width: parent.width; height: 24px; overflow: elide;
                 text: root.resuming ? Ui.saved-step + root.message(root.saved-step) : Ui.online-selection + root.preferred + "    ·    WSL 2"; }
             Label { x: 0; y: 114px; height: 21px; text: Ui.instance-name; }
-            if !root.resuming: Button { x: 147px; y: 105px; width: 98px; height: 31px; text: Ui.regenerate; enabled: !root.scanning;
+            if !root.resuming: Button { x: parent.width / 2 - 102px; y: 105px; width: 98px; height: 31px; text: Ui.regenerate; enabled: !root.scanning;
                 clicked => { root.reset-notice(); root.refresh-name(); } }
             if !root.resuming && !root.invalid-name && root.distro != "": Text { x: 78px; y: 116px; text: Ui.available; font-size: 12px; color: Theme.accent; }
-            Label { x: 263px; y: 114px; height: 21px; text: Ui.debian-user; }
-            LineEdit { x: 0; y: 142px; height: 36px; width: 245px; text <=> root.distro; enabled: !root.resuming && !root.scanning; edited => { root.target-edited(); root.reset-notice(); root.validate-name(); } }
-            LineEdit { x: 263px; y: 142px; height: 36px; width: 235px; text <=> root.user; enabled: !root.minimal && !root.resuming && !root.scanning; edited => { root.user-edited(); } }
+            Label { x: parent.width / 2 + 14px; y: 114px; height: 21px; text: Ui.debian-user; }
+            LineEdit { x: 0; y: 142px; height: 36px; width: parent.width / 2 - 4px; text <=> root.distro; enabled: !root.resuming && !root.scanning; edited => { root.target-edited(); root.reset-notice(); root.validate-name(); } }
+            LineEdit { x: parent.width / 2 + 14px; y: 142px; height: 36px; width: parent.width - self.x; text <=> root.user; enabled: !root.minimal && !root.resuming && !root.scanning; edited => { root.user-edited(); } }
             Label { x: 0; y: 196px; height: 21px; text: Ui.install-folder; }
-            LineEdit { x: 0; y: 223px; height: 36px; width: root.resuming ? parent.width : 408px; text <=> root.location;
+            LineEdit { x: 0; y: 223px; height: 36px; width: root.resuming ? parent.width : parent.width - 90px; text <=> root.location;
                 placeholder-text: Ui.location-help; enabled: !root.resuming && !root.scanning;
                 edited => { root.custom-location = root.location != ""; root.reset-notice(); } }
-            if !root.resuming: Button { x: 418px; y: 223px; height: 36px; width: 80px; text: Ui.browse; enabled: !root.scanning; clicked => { root.browse-location(); } }
+            if !root.resuming: Button { x: parent.width - 80px; y: 223px; height: 36px; width: 80px; text: Ui.browse; enabled: !root.scanning; clicked => { root.browse-location(); } }
             CheckBox { x: 0; y: 279px; height: 26px; text: Ui.install-wsl-debian; checked <=> root.minimal; enabled: !root.resuming && !root.scanning; }
             if !root.minimal && !root.resuming: Label { x: 0; y: 313px; height: 36px; text: Ui.apt-source; }
             if !root.minimal && !root.resuming: LocalizedCombo { x: 102px; y: 313px; width: 183px; height: 36px; english: [En.ustc,En.debian]; chinese: [Zh.ustc,Zh.debian]; current-index <=> root.source-choice; enabled: !root.scanning; }
-            if !root.minimal && !root.resuming: Note { x: 301px; y: 310px; width: 197px; height: 45px; text: root.source-choice == 0 ? Ui.security-delay : Ui.security-official; }
+            if !root.minimal && !root.resuming: Note { x: 301px; y: 310px; width: parent.width - 301px; height: 45px; text: root.source-choice == 0 ? Ui.security-delay : Ui.security-official; }
             if root.minimal || root.resuming: Note { y: 310px; width: parent.width; height: 45px;
                 text: root.resuming && !root.minimal ? Ui.source-prefix + root.source-label + Ui.recheck-instance : Ui.skip-tools; }
             CheckBox { x: 0; y: 367px; height: 26px; text: Ui.auto-admin; checked <=> root.auto; enabled: !root.scanning; toggled => { root.reset-notice(); } }
@@ -1065,15 +1143,15 @@ export component Wizard inherits Window {
                 Output { x: 12px; width: parent.width - 24px; height: parent.height; color: root.invalid-name || root.invalid-user || root.problem ? Theme.danger : #325460;
                     text: root.invalid-name ? root.message(root.distro-error) : root.invalid-user ? root.message(root.user-error) : root.notice != "" ? root.message(root.notice) : root.auto ? Ui.keep-location : Ui.install-admin-info; }
             }
-            Button { x: 0; y: 487px; width: 130px; height: 39px; enabled: !root.scanning && !root.discard-modal;
+            Button { x: 0; y: parent.height - 71px; width: 130px; height: 39px; enabled: !root.scanning && !root.discard-modal;
                 text: root.resuming ? Ui.discard : root.scanning ? Ui.checking : Ui.check-install; clicked => { if root.resuming {root.discard-modal = true;} else {root.detect();} } }
-            Button { x: 142px; y: 487px; height: 39px; width: 123px; text: Ui.instances; enabled: !root.scanning; clicked => {root.manage("refresh");} }
-            Button { x: 334px; y: 487px; width: 164px; height: 39px; primary: true; enabled: !root.nat-locked && !root.scanning && !root.invalid-user && !root.invalid-name;
+            Button { x: 142px; y: parent.height - 71px; height: 39px; width: 123px; text: Ui.instances; enabled: !root.scanning; clicked => {root.manage("refresh");} }
+            Button { x: parent.width - 164px; y: parent.height - 71px; width: 164px; height: 39px; primary: true; enabled: !root.scanning && !root.invalid-user && !root.invalid-name;
                 text: root.resuming ? Ui.resume : root.minimal ? Ui.review : Ui.select-software; clicked => { root.start(); } }
         }
         if root.page != 0 : Rectangle {
             Text { x: 0; y: 14px; font-size: 12px; color: #507085; text: root.configuring ? Ui.software-breadcrumb : root.resuming ? Ui.resume-breadcrumb + root.distro : Ui.install-breadcrumb + root.distro; width: root.page == 2 && root.problem ? 186px : root.page == 2 && root.gitea-installed ? 342px : 498px; overflow: elide; }
-            if root.page == 2 && root.gitea-installed && !root.problem: Button { x: 350px; y: 3px; width: 148px; height: 31px; text: Ui.gitea-access; enabled: !root.locked; clicked => {root.gitea-action("open");} }
+            if root.page == 2 && root.gitea-installed && !root.problem: Button { x: parent.width - 148px; y: 3px; width: 148px; height: 31px; text: Ui.gitea-access; enabled: !root.locked; clicked => {root.gitea-action("open");} }
             Output { single-line: true; x: 0; y: 38px; height: 34px; width: parent.width; text: root.choosing-runtime ? Ui.choose-runtime : root.choosing-distribution ? Ui.choose-debian : root.message(root.headline); font-size: root.page == 1 ? 21px : 25px; color: root.reboot ? #a6590d : Theme.ink; font-weight: 700; }
             Output { y: 76px; width: parent.width; height: 96px; text: root.choosing-runtime ? root.message(root.runtime-message) : root.choosing-distribution ? root.message(root.distribution-guidance) : root.message(root.detail); color: root.problem ? Theme.danger : root.page == 1 && (root.choosing-distribution ? root.distribution-placeholder : root.quiet) ? #a6590d : #415769; font-size: 15px; }
             Meter { y: 178px; width: parent.width; value: root.fraction; active: root.page == 1 && !root.choosing-distribution && !root.choosing-runtime; failed: root.problem; reboot: root.reboot; }
@@ -1083,49 +1161,49 @@ export component Wizard inherits Window {
             if root.choosing-distribution: Rectangle {
                 x: 0; y: 246px; height: 143px; width: parent.width; background: #eff6fc; border-radius: 9px;
                 Label { x: 16px; y: 20px; height: 38px; text: Ui.online-distro; }
-                ComboBox { x: 108px; y: 20px; width: 374px; height: 38px; model: root.distribution-options; current-index <=> root.distribution-index; enabled: !root.pausing; }
+                ComboBox { x: 108px; y: 20px; width: parent.width - 124px; height: 38px; model: root.distribution-options; current-index <=> root.distribution-index; enabled: !root.pausing; }
                 Button { x: 16px; y: 83px; height: 40px; width: 131px; text: Ui.refresh; enabled: !root.pausing; clicked => { root.answer-distribution(true); } }
-                Button { x: 299px; y: 83px; height: 40px; width: 183px; text: Ui.confirm-and-install; primary: true;
+                Button { x: parent.width - 199px; y: 83px; height: 40px; width: 183px; text: Ui.confirm-and-install; primary: true;
                     enabled: !root.pausing && root.distribution-index >= (root.distribution-placeholder ? 1 : 0) && root.distribution-index < root.distribution-options.length;
                     clicked => { root.answer-distribution(false); } }
             }
             if root.choosing-runtime: Rectangle {
                 x: 0; y: 246px; height: 143px; width: parent.width; background: #eff6fc; border-radius: 9px;
-                Note { x: 15px; y: 9px; width: parent.width - 30px; height: 60px;
+                Note { x: 15px; y: 9px; width: parent.width - 30px; height: 42px;
                     text: Ui.msi-verification; }
-                Button { x: 13px; y: 83px; height: 40px; width: 130px; text: Ui.retry-channel; enabled: !root.pausing; clicked => { root.answer-runtime(0); } }
-                Button { x: 152px; y: 83px; height: 40px; width: 158px; text: Ui.download-github; enabled: !root.pausing; clicked => { root.answer-runtime(1); } }
-                Button { x: 319px; y: 83px; height: 40px; width: 166px; text: Ui.select-msi; enabled: !root.pausing; clicked => { root.answer-runtime(2); } }
-                Button { x: 495px; y: 83px; height: 40px; width: 157px; text: Ui.web-update; enabled: !root.pausing; clicked => { root.answer-runtime(3); } }
+                Button { x: 13px; y: 54px; height: 40px; width: parent.width / 2 - 18px; text: Ui.retry-channel; enabled: !root.pausing; clicked => { root.answer-runtime(0); } }
+                Button { x: parent.width / 2 + 5px; y: 54px; height: 40px; width: parent.width / 2 - 18px; text: Ui.download-github; enabled: !root.pausing; clicked => { root.answer-runtime(1); } }
+                Button { x: 13px; y: 99px; height: 40px; width: parent.width / 2 - 18px; text: Ui.select-msi; enabled: !root.pausing; clicked => { root.answer-runtime(2); } }
+                Button { x: parent.width / 2 + 5px; y: 99px; height: 40px; width: parent.width / 2 - 18px; text: Ui.web-update; enabled: !root.pausing; clicked => { root.answer-runtime(3); } }
             }
-            if !root.choosing-distribution && !root.choosing-runtime: Rectangle { x: 0; y: 246px; height: 143px; width: parent.width; background: #f3f7f9; border-radius: 9px;
-                if root.install-rows.length == 0: Output { x: 16px; y: 10px; width: parent.width - 32px; height: 120px; text: root.message(root.history); }
-                if root.install-rows.length > 0: ListView { x: 8px; y: 6px; width: parent.width - 16px; height: 131px;
+            if !root.choosing-distribution && !root.choosing-runtime: Rectangle { x: 0; y: 246px; height: parent.height - 415px; width: parent.width; background: #f3f7f9; border-radius: 9px;
+                if root.install-rows.length == 0: Output { x: 16px; y: 10px; width: parent.width - 32px; height: parent.height - 23px; text: root.message(root.history); }
+                if root.install-rows.length > 0: ListView { x: 8px; y: 6px; width: parent.width - 16px; height: parent.height - 12px;
                     for step in root.install-rows: Rectangle {
                         height: 26px;
-                        Text { x: 8px; width: 287px; text: root.message(step.name); color: #233d51; vertical-alignment: center; overflow: elide; }
-                        Label { x: 304px; width: 145px; text: root.message(step.state); horizontal-alignment: right; color: step.tone == 3 ? #ad392f : step.tone == 2 ? #648198 : #136a60; }
+                        Text { x: 8px; width: parent.width - 178px; text: root.message(step.name); color: #233d51; vertical-alignment: center; overflow: elide; }
+                        Label { x: parent.width - 161px; width: 145px; text: root.message(step.state); horizontal-alignment: right; color: step.tone == 3 ? #ad392f : step.tone == 2 ? #648198 : #136a60; }
                     }
                 }
             }
-            if root.page == 2 && root.problem && !root.blocked: Button { x: 362px; y: 3px; width: 136px; height: 31px; text: Ui.test-download; enabled: !root.locked; clicked => {root.network-probe();} }
-            if root.page == 2 && (root.can-rename || root.can-switch-source): Button { x: 194px; y: 3px; width: 154px; height: 31px; text: root.can-rename ? Ui.rename : Ui.switch-source; enabled: !root.nat-locked && !root.locked; clicked => {root.repair();} }
+            if root.page == 2 && root.problem && !root.blocked: Button { x: parent.width - 136px; y: 3px; width: 136px; height: 31px; text: Ui.test-download; enabled: !root.locked; clicked => {root.network-probe();} }
+            if root.page == 2 && (root.can-rename || root.can-switch-source): Button { x: parent.width - 304px; y: 3px; width: 154px; height: 31px; text: root.can-rename ? Ui.rename : Ui.switch-source; enabled: !root.locked; clicked => {root.repair();} }
             if !root.blocked: Rectangle {
-                x: 0; y: 397px; width: 498px; height: 74px; border-radius: 8px; background: #ecf7f4;
-                Label { x: 12px; y: 10px; height: 24px; width: 201px; overflow: elide; text: Ui.install-report; color: #125d54; }
-                Note { x: 12px; y: 35px; width: 202px; height: 32px; text: root.message(root.report-info); }
-                Button { x: 218px; y: 17px; width: 137px; height: 39px; enabled: !root.exporting && !root.restarting;
+                x: 0; y: parent.height - 161px; width: parent.width; height: 74px; border-radius: 8px; background: #ecf7f4;
+                Label { x: 12px; y: 10px; height: 24px; width: parent.width - 297px; overflow: elide; text: Ui.install-report; color: #125d54; }
+                Note { x: 12px; y: 35px; width: parent.width - 296px; height: 32px; text: root.message(root.report-info); }
+                Button { x: parent.width - 280px; y: 17px; width: 137px; height: 39px; enabled: !root.exporting && !root.restarting;
                     text: root.exporting ? Ui.generating : Ui.open-reports; clicked => {root.open-report();} }
-                Output { x: 364px; y: 17px; width: 122px; height: 39px; single-line: true; text: root.install-archive; }
+                Output { x: parent.width - 134px; y: 17px; width: 122px; height: 39px; single-line: true; text: root.install-archive; }
             }
-            if root.page == 1 && root.allow-switch: Button { x: 0; y: 487px; width: 213px; height: 39px; text: Ui.builtin-fnm; clicked => {root.use-builtin();root.allow-switch=false;} }
-            if root.page == 1 && !root.allow-switch: Note { x: 0; y: 488px; height: 38px; width: 348px; text: Ui.total-time + root.elapsed + (root.can-pause ? Ui.pause-resume : root.configuring ? Ui.wait-config : Ui.check-prompt); }
-            if root.page == 1 && root.can-pause: Button { x: 354px; y: 487px; width: 144px; height: 39px; text: root.pausing ? Ui.pausing : Ui.pause; enabled: !root.pausing; clicked => {root.pause-install();} }
-            if root.page == 2 && root.has-progress: Button { x: 0; y: 487px; width: 144px; height: 39px; enabled: !root.nat-locked && !root.busy && !root.restarting && !root.restart-modal; text: Ui.discard; clicked => {root.discard-modal = true;} }
-            if root.page == 2 && root.has-progress && !root.reboot: Button { x: 167px; y: 487px; width: 158px; height: 39px; enabled: !root.nat-locked && !root.busy && !root.exporting && !root.discard-modal; text: root.review-required ? Ui.recovery : root.online-failure ? Ui.retry-distros : root.problem ? Ui.retry-task : Ui.resume; primary: true; clicked => {if root.review-required {root.manage("recovery");} else {root.continue-progress();}} }
-            if root.page == 2 && !root.blocked && (!root.has-progress || root.reboot): Button { x: 167px; y: 487px; width: 158px; height: 39px; enabled: !root.locked; text: root.pending-list != "" && !root.administrator ? Ui.enter : Ui.instances; clicked => { root.manage(root.pending-list != "" && !root.administrator ? "enter" : "refresh"); } }
-            if root.page == 2 && !root.blocked && !root.has-progress: Button { x: 0; y: 487px; width: 144px; height: 39px; enabled: !root.locked; text: root.pending-list != "" ? Ui.add-pending : root.problem ? Ui.recovery : Ui.reports; clicked => {root.manage(root.pending-list != "" ? "deferred" : root.problem ? "recovery" : "reports");} }
-            if root.page == 2: Button { enabled: !root.busy; x: 354px; y: 487px; width: 144px; height: 39px; primary: !root.waiting && !root.has-progress; text: Ui.close; clicked => { root.leave(); } }
+            if root.page == 1 && root.allow-switch: Button { x: 0; y: parent.height - 71px; width: 213px; height: 39px; text: Ui.builtin-fnm; clicked => {root.use-builtin();root.allow-switch=false;} }
+            if root.page == 1 && !root.allow-switch: Note { x: 0; y: parent.height - 70px; height: 38px; width: 348px; text: Ui.total-time + root.elapsed + (root.can-pause ? Ui.pause-resume : root.configuring ? Ui.wait-config : Ui.check-prompt); }
+            if root.page == 1 && root.can-pause: Button { x: parent.width - 144px; y: parent.height - 71px; width: 144px; height: 39px; text: root.pausing ? Ui.pausing : Ui.pause; enabled: !root.pausing; clicked => {root.pause-install();} }
+            if root.page == 2 && root.has-progress: Button { x: 0; y: parent.height - 71px; width: 144px; height: 39px; enabled: !root.busy && !root.restarting && !root.restart-modal; text: Ui.discard; clicked => {root.discard-modal = true;} }
+            if root.page == 2 && root.has-progress && !root.reboot: Button { x: parent.width - 331px; y: parent.height - 71px; width: 158px; height: 39px; enabled: !root.busy && !root.exporting && !root.discard-modal; text: root.review-required ? Ui.recovery : root.online-failure ? Ui.retry-distros : root.problem ? Ui.retry-task : Ui.resume; primary: true; clicked => {if root.review-required {root.manage("recovery");} else {root.continue-progress();}} }
+            if root.page == 2 && !root.blocked && (!root.has-progress || root.reboot): Button { x: parent.width - 331px; y: parent.height - 71px; width: 158px; height: 39px; enabled: !root.locked; text: root.pending-list != "" && !root.administrator ? Ui.enter : Ui.instances; clicked => { root.manage(root.pending-list != "" && !root.administrator ? "enter" : "refresh"); } }
+            if root.page == 2 && !root.blocked && !root.has-progress: Button { x: 0; y: parent.height - 71px; width: 144px; height: 39px; enabled: !root.locked; text: root.pending-list != "" ? Ui.add-pending : root.problem ? Ui.recovery : Ui.reports; clicked => {root.manage(root.pending-list != "" ? "deferred" : root.problem ? "recovery" : "reports");} }
+            if root.page == 2: Button { enabled: !root.busy; x: parent.width - 144px; y: parent.height - 71px; width: 144px; height: 39px; primary: !root.waiting && !root.has-progress; text: Ui.close; clicked => { root.leave(); } }
         }
     }
         }
@@ -1165,7 +1243,7 @@ export component Wizard inherits Window {
     if root.panel == "instance": Rectangle {
         background: #26354a88;
         private property <InstanceRow> item: root.rows[root.active-instance];
-        private property <bool> write: item.allowed && item.keys && !root.nat-locked && root.may-write;
+        private property <bool> write: item.allowed && item.keys && root.may-write;
         init => { close-details.focus(); }
         FocusScope {
             TouchArea { clicked => {root.panel="";} }
@@ -1174,26 +1252,36 @@ export component Wizard inherits Window {
                 return reject;
             }
             Rectangle {
-                width: min(parent.width,548px); height: 406px; background: white; border-radius: 16px;
+                private property <bool> compact: root.height < 494px;
+                width: min(parent.width - 16px,548px); height: compact ? 282px : 406px;
+                y: max(Theme.toolbar, (parent.height - self.height) / 2); background: white; border-radius: 16px;
                 TouchArea {}
-                TextInput { x: 24px; y: 20px; height: 34px; width: 500px; text: item.name; read-only: true; single-line: true; font-size: 22px; font-weight: 700; color: Theme.ink; }
-                TextInput { x: 24px; y: 62px; height: 28px; width: 500px; text: root.message(item.description); read-only: true; font-size: 14px; color: item.allowed ? Theme.accent : Theme.danger; }
-                LineEdit { x: 24px; y: 98px; width: 500px; height: 36px; read-only: true; text: item.location; }
-                Button { x: 24px; y: 154px; width: 242px; height: 40px; text: item.keys ? Ui.ssh-keys : Ui.need-wsl-two; enabled: write;
+                TextInput { x: 24px; y: parent.compact ? 7px : 20px; height: 34px; width: parent.width - 48px; text: item.name; read-only: true; single-line: true; font-size: 22px; font-weight: 700; color: Theme.ink; }
+                TextInput { x: 24px; y: parent.compact ? 37px : 62px; height: 28px; width: parent.width - 48px; text: root.message(item.description); read-only: true; font-size: 14px; color: item.allowed ? Theme.accent : Theme.danger; }
+                LineEdit { x: 24px; y: parent.compact ? 65px : 98px; width: parent.width - 48px; height: 36px; read-only: true; text: item.location; }
+                Button { x: 24px; y: parent.compact ? 107px : 154px; width: parent.width / 2 - 32px; height: parent.compact ? 34px : 40px; text: item.keys ? Ui.ssh-keys : Ui.need-wsl-two; enabled: write;
                     clicked => {root.panel="";root.ssh-open(item.name);} }
-                Button { x: 282px; y: 154px; width: 242px; height: 40px; text: Ui.software; enabled: write && root.software-ready;
+                Button { x: parent.width / 2 + 8px; y: parent.compact ? 107px : 154px; width: parent.width / 2 - 32px; height: parent.compact ? 34px : 40px; text: Ui.software; enabled: write && root.software-ready;
                     clicked => {root.panel="";root.manage("software");} }
-                Button { x: 24px; y: 209px; width: 242px; height: 40px; text: item.is-default ? Ui.default-badge : Ui.set-default;
+                Button { x: 24px; y: parent.compact ? 148px : 209px; width: parent.width / 2 - 32px; height: parent.compact ? 34px : 40px; text: item.is-default ? Ui.default-badge : Ui.set-default;
                     enabled: write && !item.is-default && !root.pending-remove;
                     clicked => {root.default-target=item.name;root.panel="";root.manage("set-default");root.default-target="";} }
-                Button { x: 282px; y: 209px; width: 242px; height: 40px; text: root.startup-unavailable ? Ui.startup-unknown : item.autostart ? Ui.startup-off : Ui.startup-on;
+                Button { x: parent.width / 2 + 8px; y: parent.compact ? 148px : 209px; width: parent.width / 2 - 32px; height: parent.compact ? 34px : 40px; text: root.startup-unavailable ? Ui.startup-unknown : item.autostart ? Ui.startup-off : Ui.startup-on;
                     enabled: write && !root.startup-unavailable;
                     clicked => {root.panel="";root.startup(item.name,!item.autostart);} }
-                Button { x: 24px; y: 264px; width: 242px; height: 40px; text: Ui.backup-one; enabled: item.allowed && root.may-write;
+                Button { x: 24px; y: parent.compact ? 189px : 264px; width: parent.width / 2 - 32px; height: parent.compact ? 34px : 40px; text: Ui.backup-one; enabled: item.allowed && root.may-write;
                     clicked => {root.panel="";root.ask("backup",item.name);} }
-                Button { x: 282px; y: 264px; width: 242px; height: 40px; text: Ui.uninstall; enabled: !root.nat-locked && root.may-write;
+                Button { x: parent.width / 2 + 8px; y: parent.compact ? 189px : 264px; width: parent.width / 2 - 32px; height: parent.compact ? 34px : 40px; text: Ui.uninstall; enabled: root.may-write;
                     clicked => {root.panel="";root.manage("review-instance");} }
-                close-details := Button { x: 362px; y: 340px; width: 162px; height: 40px; primary: true; text: Ui.back-instances; clicked => {root.panel="";} }
+                Button { x: 24px; y: parent.compact ? 235px : 340px; width: 162px; height: parent.compact ? 34px : 40px;
+                    text: item.running ? Ui.stop : Ui.instance-start;
+                    enabled: write;
+                    clicked => {
+                        root.panel="";
+                        if item.running { root.ask("stop",item.name); } else { root.start-instance(item.name); }
+                    }
+                }
+                close-details := Button { x: parent.width - 186px; y: parent.compact ? 235px : 340px; width: 162px; height: parent.compact ? 34px : 40px; primary: true; text: Ui.back-instances; clicked => {root.panel="";} }
             }
         }
     }
@@ -1248,7 +1336,6 @@ export component Wizard inherits Window {
             }
         }
     }
-    changed elevation-modal => { if root.elevation-modal { cancel-elevation.focus(); } }
     Rectangle {
         visible: root.elevation-modal; background: #26354a88;
         FocusScope {
@@ -1272,7 +1359,6 @@ export component Wizard inherits Window {
             }
         }
     }
-    changed support-op => { if root.support-op != "" { cancel-support.focus(); } }
     Rectangle {
         visible: root.support-op != ""; background: #26354a88;
         FocusScope {
@@ -1286,24 +1372,28 @@ export component Wizard inherits Window {
                 return reject;
             }
             Rectangle {
-                width: 460px; height: 250px; background: white; border-radius: 14px;
+                width: 460px; height: root.support-op == "restart-instances" ? min(parent.height - 2 * Theme.toolbar, 350px) : 250px; background: white; border-radius: 14px;
                 TouchArea {}
-                Text { x: 26px; y: 25px; text: root.support-op == "backup" ? Ui.backup-ask : root.support-op == "stop" ? Ui.confirm-stop : root.support-op == "abandon" ? Ui.confirm-discard : Ui.confirm-change; font-size: 21px; font-weight: 700; color: Theme.ink; }
-                Output { x: 26px; y: 60px; width: 408px; height: 28px; text: root.support-name; single-line:true; }
-                Note { x: 26px; y: 90px; width: 408px; height: 85px; font-size: root.chinese ? 15px : 14px; text:
-                    root.support-op == "backup" ? Ui.backup-affects : root.support-op == "stop" ? Ui.stop-info :
+                Text { x: 26px; y: 25px; text: root.support-op == "restart-instances" ? Ui.restart-instances : root.support-op == "backup" ? Ui.backup-ask : root.support-op == "stop" ? Ui.confirm-stop : root.support-op == "abandon" ? Ui.confirm-discard : Ui.confirm-change; font-size: 21px; font-weight: 700; color: Theme.ink; }
+                ScrollView {
+                    x: 26px; y: 58px; width: 408px; height: parent.height - 222px;
+                    viewport-width: 380px; viewport-height: max(self.height, targets.preferred-height);
+                    targets := Output { x: 0; width: 380px; height: max(self.preferred-height, parent.height);
+                        text: root.support-name; wrap: char-wrap; }
+                }
+                Note { x: 26px; y: parent.height - 160px; width: 408px; height: 85px; font-size: root.chinese ? 15px : 14px; text:
+                    root.support-op == "restart-instances" ? Ui.restart-instances-warning : root.support-op == "backup" ? Ui.backup-affects : root.support-op == "stop" ? Ui.stop-info :
                     root.support-op == "abandon" ? Ui.abandon-info :
                     root.support-op == "skip" ? Ui.skip-info :
                     root.support-op == "rename" ? Ui.rename-prefix + root.new-user + Ui.rename-suffix :
                     root.support-op == "release" ? Ui.release-info :
                     root.support-op == "dpkg" ? Ui.dpkg-info :
                     Ui.apt-info; }
-                cancel-support := Button { x: 134px; y: 184px; width: 144px; height: 39px; text: Ui.cancel; primary: true; clicked => {root.support-op = "";} }
-                apply-support := Button { destructive: root.support-op == "abandon"; x: 290px; y: 184px; width: 144px; height: 39px; text: root.support-op == "stop" ? Ui.stop-confirmed : Ui.confirm-change; enabled: root.support-op != ""; clicked => {if root.support-op == "backup" {root.support-op = "";root.manage("backup");} else {root.support(root.support-op,root.support-name);root.support-op = "";}} }
+                cancel-support := Button { x: 134px; y: parent.height - 66px; width: 144px; height: 39px; text: Ui.cancel; primary: true; clicked => {root.support-op = "";} }
+                apply-support := Button { destructive: root.support-op == "abandon"; x: 290px; y: parent.height - 66px; width: 144px; height: 39px; text: root.support-op == "stop" ? Ui.stop-confirmed : Ui.confirm-change; enabled: root.support-op != ""; clicked => {if root.support-op == "restart-instances" {root.support-op = "";root.manage("restart-instances");} else if root.support-op == "backup" {root.support-op = "";root.manage("backup");} else {root.support(root.support-op,root.support-name);root.support-op = "";}} }
             }
         }
     }
-    changed discard-modal => { if root.discard-modal { keep.focus(); } }
     Rectangle {
         visible: root.discard-modal; background: #26354a88;
         FocusScope {
@@ -1327,23 +1417,6 @@ export component Wizard inherits Window {
             }
         }
     }
-    in property <string> restart-hint;
-    in property <string> restart-error;
-    in-out property <bool> restart-modal;
-    in-out property <bool> restarting;
-    in property <bool> restart-sent;
-    property <bool> waiting: root.restart-hint != "";
-    property <bool> can-restart: root.waiting && !root.locked && root.workspace-view == "";
-    callback restart-windows();
-    function ask-restart() {
-        if root.can-restart { root.restart-modal = true; }
-    }
-    function defer-restart() {
-        if !root.restarting { root.restart-modal = false; }
-    }
-    changed restart-modal => {
-        if root.restart-modal { later.focus(); }
-    }
     Rectangle {
         visible: root.restart-modal;
         background: #26354a88;
@@ -1358,7 +1431,7 @@ export component Wizard inherits Window {
                 return reject;
             }
             Rectangle {
-                width: 460px; height: 302px; background: white; border-radius: 14px;
+                width: 460px; height: 302px; y: max(min(Theme.toolbar, parent.height - self.height), (parent.height - self.height) / 2); background: white; border-radius: 14px;
                 TouchArea {}
                 Rectangle { x: 26px; y: 26px; width: 37px; height: 37px; background: #fff0d6; border-radius: 19px;
                     Text { text: "!"; color: #a6590d; font-size: 23px; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
@@ -1393,4 +1466,5 @@ export component Wizard inherits Window {
             root.language-changed(value);
         }
     }
+    } // shortcuts
 }

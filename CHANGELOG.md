@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.0-rc.9 — Unreleased / 尚未发布
+
+- All WSL network modes allow installation, updates and removal. Auto prefers Mirrored and displays the mode WSL actually uses after fallback.
+- Start or stop an instance in Manage, or restart the confirmed running instances together. The main pane resizes with the window. F11 toggles full screen and Esc exits it.
+- Configure task-specific HTTP, HTTPS, SOCKS4 or SOCKS5 proxies and test mirrors from this PC or a running instance.
+- 所有 WSL 网络模式均可安装、更新和卸载。自动模式首选 Mirrored，WSL 回退后显示实际模式。
+- 启停操作移入「管理」，支持一键重启已确认的运行中实例。主内容区随窗口缩放，F11 切换全屏，Esc 退出全屏。
+- 工具任务支持 HTTP、HTTPS、SOCKS V4 和 SOCKS V5 代理，可从本机或运行中的实例测速并比较镜像。
+
 ## 0.1.0-rc.8 — Unreleased / 尚未发布
 
 - Choose a [WSL 2 network mode](docs/guide/instances.md) and check the active mode. Auto prefers Mirrored on supported systems and selects NAT otherwise.
