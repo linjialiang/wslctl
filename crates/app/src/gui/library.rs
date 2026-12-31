@@ -284,11 +284,15 @@ fn finished(ui: &Wizard, result: Result<serde_json::Value>) {
             format!("已关联 {name}。启动前请检查默认用户和服务配置。可到「我的实例」设置自启。")
         } else {
             if let Some(id) = v["registration"].as_str() {
-                super::keys::open(ui, &name, id, true);
+                super::keys::finish(
+                    ui,
+                    &name,
+                    id,
+                    v["target"]["location"].as_str().unwrap_or(""),
+                    true,
+                );
             }
-            format!(
-                "已安装 {name}。请在终端运行 wsl -d {name} 完成首次初始化，可在「我的实例」补配 SSH 密钥。"
-            )
+            format!("已安装 {name}。请在「我的实例」中管理账号和 SSH。")
         };
         message(ui, &text, false);
         ui.set_distro_error("".into());
@@ -424,6 +428,9 @@ fn action(ui: &Wizard, op: &str) -> Result<()> {
                     ui.set_install_root(root);
                     ui.invoke_manage("debian-settings".into());
                 } else {
+                    if super::keys::offer(ui, &target, Some(&choice)) {
+                        return Ok(());
+                    }
                     work(
                         ui,
                         Request::Native {

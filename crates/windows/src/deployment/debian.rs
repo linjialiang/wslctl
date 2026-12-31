@@ -79,8 +79,13 @@ pub(crate) fn decode_elevated(code: u8) -> Option<Failure> {
 
 /// WSL prints a localized introduction before its NAME / FRIENDLY NAME table.
 /// Accept only identifiers in column one, never examples or a friendly name.
-pub(crate) fn online_names(code: i32, stdout: &str) -> super::Result<Vec<String>> {
-    let names: Vec<_> = online_catalog(code, stdout)?
+#[cfg(test)]
+fn online_names(code: i32, stdout: &str) -> super::Result<Vec<String>> {
+    debian_only(online_catalog(code, stdout)?)
+}
+
+pub(crate) fn debian_only(all: Vec<String>) -> super::Result<Vec<String>> {
+    let names: Vec<_> = all
         .into_iter()
         .filter(|n| wslctl_storage::valid_distribution(n))
         .collect();

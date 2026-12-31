@@ -10,7 +10,7 @@ Enable the hooks once per clone from the repository root. They require Git, Bash
 git config --local core.hooksPath .githooks
 ~~~
 
-Stage changes with `git add`, then run `git commit`. The hook examines the staged changes to decide whether to advance the version, for example from `0.1.0-rc.3` to `0.1.0-rc.4`. All three hosts use the version in that commit.
+Stage changes with `git add`, then run `git commit`. The hook examines the staged changes to decide whether to advance the version. All three hosts use the version in that commit.
 
 - Changes to `crates/`, `assets/`, `catalog/`, `locales/`, `templates/`, `.cargo/` or the root `Cargo.toml`, `Cargo.lock` or `rust-toolchain.toml` trigger an increment.
 - Changes to GitHub workflows in `.github/workflows/`, CNB's `.cnb.yml`, Gitee workflows in `.workflow/`, scripts and assets in `scripts/ci/`, `.githooks/` or `scripts/release-version.sh` also trigger an increment. Each commit advances the RC only once.
@@ -21,7 +21,7 @@ Stage changes with `git add`, then run `git commit`. The hook examines the stage
 
 ## Publish a stable release
 
-1. Complete the [one-time setup](index.md) on all three hosts and confirm the RC passed [acceptance](../development/testing.md). Create a release branch from the reviewed RC commit with a clean working tree. From the repository root, promote the candidate, for example `0.1.0-rc.3` to `0.1.0`.
+1. Complete the [one-time setup](index.md) on all three hosts and confirm the RC passed [acceptance](../development/testing.md). Create a release branch from the reviewed RC commit with a clean working tree. From the repository root, promote the candidate.
 
 ~~~sh
 bash scripts/release-version.sh stable
@@ -34,13 +34,14 @@ git diff
 cargo metadata --locked --format-version 1 > /dev/null
 git add Cargo.toml Cargo.lock crates/engine/src/compatible-releases.txt CHANGELOG.md
 git diff --cached
-git commit -m "release: v0.1.0"
+version=$(sed -n 's/^version = "\([^"]*\)".*/\1/p' Cargo.toml | head -1)
+git commit -m "release: v$version"
 ~~~
 
-3. Merge the PR into [GitHub](github.md) `main`. PR runs only validate the build. After merging, verify the stable tag `v0.1.0` and all four attachments. Confirm the release has no prerelease flag. Merging can change the SHA. Sync the resulting GitHub `main` commit to [CNB](cnb.md) and [Gitee](gitee.md).
+3. Merge the PR into [GitHub](github.md) `main`. PR runs only validate the build. After merging, verify the stable tag `vX.Y.Z` and all four attachments. Confirm the release has no prerelease flag. Merging can change the SHA. Sync the resulting GitHub `main` commit to [CNB](cnb.md) and [Gitee](gitee.md).
 4. Wait for all three hosts to finish before advancing `main`. Record the tag, commit, release URL and digests for each host. Tags must resolve to the same commit. Independent builds can have different checksums.
 
-Only RC numbers advance automatically. Select stable, alpha and beta versions manually. To start the next cycle, set a new version such as `0.1.1-rc.1`, run `cargo metadata --format-version 1 > /dev/null` to update the lockfile and review compatibility again.
+Only RC numbers advance automatically. Select stable, alpha and beta versions manually. To start the next cycle, set a new version such as `X.Y.Z-rc.1`, run `cargo metadata --format-version 1 > /dev/null` to update the lockfile and review compatibility again.
 
 The compatibility list covers completed installation receipts, Linux agent markers and diagnostic snapshots. Review the list and add migration tests when changing these formats. Unfinished installations still follow their own migration rules.
 
@@ -53,12 +54,12 @@ The compatibility list covers completed installation receipts, Linux agent marke
 
 ## Check the downloads
 
-For the example stable release `v0.1.0`, download `wslctl.exe`, `wslctl-cli.exe`, `wslctl-0.1.0-windows-x64.zip` and `SHA256SUMS` from the same release into an empty directory. The ZIP contains both unsigned programs, the bilingual handbook, the MIT license, third-party notices, the corresponding fnm source and `BUILD.txt`.
+Download `wslctl.exe`, `wslctl-cli.exe`, `wslctl-<version>-windows-x64.zip` and `SHA256SUMS` from the same release into an empty directory. The ZIP contains both unsigned programs, the bilingual handbook, the MIT license, third-party notices, the corresponding fnm source and `BUILD.txt`.
 
 ~~~sh
 sha256sum --check SHA256SUMS
-unzip -t wslctl-0.1.0-windows-x64.zip
-unzip -p wslctl-0.1.0-windows-x64.zip BUILD.txt
+unzip -t wslctl-*-windows-x64.zip
+unzip -p wslctl-*-windows-x64.zip BUILD.txt
 ~~~
 
 Compare the version and source SHA with the approved commit. Verify the extracted programs again using the [Windows instructions](../guide/installation.md). Record hardware acceptance separately from build and download checks.

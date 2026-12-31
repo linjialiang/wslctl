@@ -1,6 +1,6 @@
 # Software and developer tools
 
-The managed Debian base prepares a daily account, `~/project`, sudo group membership, systemd and the WSL default user. A new password starts locked. Set it interactively in the distribution if needed. Account setup may restart the selected instance.
+The managed Debian base prepares a daily account, `~/project`, sudo group membership, systemd and the WSL default user. The base installer locks the password until [account setup](ssh.md) assigns one. Account setup may restart the selected instance.
 
 ## Choose components
 
@@ -16,7 +16,7 @@ Use `list --json` to see component IDs, groups and recommendations. The wizard s
 | --- | --- |
 | Oh My Zsh | Pulls in Git and Zsh. Suggestions and highlighting require Zsh |
 | Git | Prompts for commit name and email. Use `--git-identity-stdin` for one JSON line with `name` and `email` in automation |
-| SSH | Installs the service. Authorize [Windows login keys](ssh.md) separately |
+| SSH | Installs the service. See [Accounts and SSH access](ssh.md) to set the port and manage keys |
 | Docker Engine | Grants the daily account root-equivalent access via the docker group. Choose a [Docker Hub source](network.md) for the entire instance |
 | Compose, Buildx or Gitea | Each selects the local Docker Engine automatically. Gitea runs in its own container |
 | pnpm | Requires Node.js LTS, which in turn requires fnm |
@@ -71,7 +71,7 @@ LAN mode publishes both ports on all guest IPv4 interfaces. Review [WSL networki
 
 ## Add missing components
 
-Select one managed instance in software management. For a compatible older installation such as 0.1.0-rc.1, confirm the helper upgrade when prompted or use `upgrade-agent --distro Debian-work --yes` after checking the target. Upgrading alone preserves existing Git and Docker settings.
+Select one managed instance in software management. For a compatible older installation, confirm the helper upgrade when prompted or use `upgrade-agent --distro Debian-work --yes` after checking the target. Upgrading alone preserves existing Git and Docker settings.
 
 Review installed, deferred and newly requested components. Verified components stay selected. You can change Git credential storage and the Docker mirror separately. Enter the Git identity again if requested. Inspect with `check --distro Debian-work --profile base --user dev --json`.
 

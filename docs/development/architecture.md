@@ -36,3 +36,9 @@ Git credential preferences and Docker sources are per-instance settings. Missing
 Identify each distribution by registration ID and location. The manager checks for protected application distributions, original linked disks, managed receipts and restored registrations. A linked disk marker reserves its directory before registration. Preserve the corresponding protection from the previous product. Recheck current state on destructive actions, including when a batch continues after an earlier item.
 
 See [security requirements](security.md), [diagnostic fields](../reference/diagnostics.md) and [acceptance cases](testing.md).
+
+## Network and identity checks
+
+The wizard checks the current user's `.wslconfig` and probes a running WSL 2 distribution with `wslinfo --networking-mode` in the background. An explicit verification can start a stopped distribution. The Windows layer checks the mode again before a write. Platform recovery can finish a pending WSL update before probes become available.
+
+Account requests are bound to a distribution registration ID and a local UID. The host checks the user, home directory and current account snapshot before writing. Per-instance ports and managed SSH entries stay separate from external keys. Windows protects the pending credential summary using DPAPI until the user acknowledges it. Clipboard copies and CSV exports contain plaintext and are outside this protection.

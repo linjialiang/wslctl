@@ -1,0 +1,47 @@
+import { Ui } from "labels.slint";
+import { Theme, ActionButton as Button } from "theme.slint";
+export component NatDialog inherits Rectangle {
+    in property <string> configured;
+    in property <string> actual;
+    in property <string> candidate;
+    in property <string> state;
+    in property <bool> busy;
+    in property <string> error;
+    callback action(string);
+    private property <bool> wake: (root.state == "stopped" || root.state == "idle" || (root.state == "restart" && root.actual == "")) && root.candidate != "";
+    private property <bool> offer: root.state == "unsupported" && root.configured != "nat";
+    background: #26354a88;
+    init => { dismiss.focus(); }
+    FocusScope {
+        TouchArea { clicked => {root.action("close");} }
+        key-pressed(e) => {
+            if e.text == Key.Escape {root.action("close"); return accept;}
+            return reject;
+        }
+        Rectangle {
+            width: min(parent.width, 562px); height: 334px; background: white; border-radius: 15px;
+            TouchArea {}
+            Text { x: 26px; y: 22px; height: 34px; font-size: 22px; font-weight: 700; color: Theme.ink;
+                text: Ui.nat-heading; }
+            Rectangle { x: 26px; y: 72px; width: parent.width - 52px; height: 44px; border-radius: 8px; background: #edf5f7;
+                Text { x: 14px; width: parent.width - 28px; font-size: 15px; color: Theme.ink; vertical-alignment: center;
+                    text: Ui.nat-config + (root.configured == "default" ? Ui.nat-default : root.configured)
+                        + Ui.nat-actual + (root.actual == "" ? "—" : root.actual); }
+            }
+            Text { x: 26px; y: 126px; height: 130px; width: parent.width - 52px; wrap: word-wrap; font-size: 15px; color: Theme.muted;
+                text: root.busy ? Ui.nat-check :
+                    root.error != "" ? root.error :
+                    root.state == "platform" ? Ui.nat-platform :
+                    root.wake ? (root.state == "idle" ? Ui.nat-idle : Ui.nat-wake) + root.candidate :
+                    root.offer ? Ui.nat-switch-hint :
+                    root.state == "verified" ? Ui.nat-ok :
+                    root.state == "bootstrap" ? Ui.nat-bootstrap :
+                    Ui.nat-unknown; }
+            dismiss := Button { x: 26px; y: 267px; width: min(132px, parent.width - 380px); height: 40px; text: Ui.close; enabled: !root.busy; clicked => {root.action("close");} }
+            Button { x: parent.width - (root.offer || root.wake ? 346px : 176px); y: 267px; width: 150px; height: 40px; text: Ui.check-again; enabled: !root.busy; clicked => {root.action("refresh");} }
+            if root.offer || root.wake: Button { x: parent.width - 182px; y: 267px; width: 156px; height: 40px; primary: true; enabled: !root.busy;
+                text: root.wake ? Ui.nat-start : Ui.nat-switch;
+                clicked => {root.action(root.wake ? "verify" : "switch");} }
+        }
+    }
+}

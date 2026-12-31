@@ -27,6 +27,75 @@ pub const APT_ARGS: &[&str] = &[
     "Dpkg::Options::=--force-confold",
 ];
 
+/// Never inherit an APT proxy detector or a conflicting route for a managed host.
+/// The flags apply to just this invocation, including recovery and native SSH setup.
+pub fn apt_proxy_args(proxy: Option<&str>) -> Vec<String> {
+    let route = proxy.unwrap_or("DIRECT");
+    let mut args = Vec::new();
+    for scheme in ["http", "https"] {
+        for option in ["Proxy-Auto-Detect", "ProxyAutoDetect"] {
+            args.extend(["-o".to_owned(), format!("Acquire::{scheme}::{option}=")]);
+        }
+        for host in [
+            "",
+            "::deb.debian.org",
+            "::security.debian.org",
+            "::mirrors.ustc.edu.cn",
+        ] {
+            args.extend([
+                "-o".to_owned(),
+                format!("Acquire::{scheme}::Proxy{host}={route}"),
+            ]);
+        }
+    }
+    args
+}
+
+/// apt-config lists key names only. Do not accept unscoped host exceptions
+/// that would take precedence over the generic HTTP route on third-party sources.
+pub fn apt_routes_supported(keys: &str) -> bool {
+    keys.lines().all(|name| {
+        let name = name.trim().to_ascii_lowercase();
+        let Some((_, rest)) = name.split_once("acquire::") else {
+            return true;
+        };
+        let Some((scheme, option)) = rest.split_once("::") else {
+            return true;
+        };
+        if !matches!(scheme, "http" | "https") {
+            return true;
+        }
+        let Some(host) = option.strip_prefix("proxy::") else {
+            return true;
+        };
+        matches!(
+            host,
+            "deb.debian.org" | "security.debian.org" | "mirrors.ustc.edu.cn"
+        )
+    })
+}
+
+#[test]
+fn specific_apt_host_cannot_override_route() {
+    assert!(apt_routes_supported(
+        "Acquire::HTTP::Proxy::deb.debian.org\nAcquire::https::Proxy"
+    ));
+    assert!(!apt_routes_supported(
+        "Acquire::https::Proxy::example.invalid"
+    ));
+    let flags = apt_proxy_args(Some("http://proxy:1080"));
+    assert!(
+        flags
+            .iter()
+            .any(|s| s == "Acquire::https::Proxy::deb.debian.org=http://proxy:1080")
+    );
+    assert!(
+        flags
+            .iter()
+            .any(|s| s == "Acquire::http::Proxy-Auto-Detect=")
+    );
+}
+
 /// apt(8) lacks a check subcommand. Simulate an install with no targets or fixes.
 pub const APT_CHECK: &[&str] = &["--simulate", "--no-remove", "install"];
 

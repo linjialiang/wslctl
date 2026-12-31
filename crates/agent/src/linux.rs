@@ -10,6 +10,7 @@ use wslctl_catalog::{Catalog, Component};
 use wslctl_protocol::{Action, ComponentIssue, Receipt, Request, VERSION};
 mod accounts;
 mod apt;
+pub(crate) mod manage;
 mod omz;
 mod tools;
 

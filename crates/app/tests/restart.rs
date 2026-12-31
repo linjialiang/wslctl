@@ -15,6 +15,8 @@ mod catalog;
 mod cleanup;
 #[path = "../src/gui/distribution.rs"]
 mod distribution;
+#[path = "../src/gui/paths.rs"]
+mod paths;
 #[path = "../src/gui/preferences.rs"]
 mod preferences;
 #[path = "../src/gui/software.rs"]
@@ -237,7 +239,9 @@ fn install_library_single_debian_offline_link_and_login_toggle() {
             }]
             .as_slice(),
         ));
-        click(&ui, 742., 326.);
+        click(&ui, 855., 198.);
+        assert_eq!(ui.get_panel(), "instance");
+        click(&ui, 605., 365.);
         assert_eq!(
             rx.try_recv().unwrap(),
             ("Ubuntu-lab".to_string(), !autostart)
@@ -249,21 +253,27 @@ fn install_library_single_debian_offline_link_and_login_toggle() {
     let action_tx = key_tx.clone();
     ui.on_ssh_open(move |name| key_tx.send(name.to_string()).unwrap());
     ui.on_ssh_action(move |op| action_tx.send(op.to_string()).unwrap());
-    click(&ui, 550., 326.);
+    click(&ui, 855., 198.);
+    click(&ui, 344., 312.);
     assert_eq!(key_rx.try_recv().unwrap(), "Ubuntu-lab");
+    ui.set_key_mode("plan".into());
+    ui.set_panel("account-plan".into());
+    click(&ui, 16., 250.);
+    assert_eq!(key_rx.try_recv().unwrap(), "close");
+    ui.set_key_mode("inspect".into());
     ui.set_panel("keys".into());
-    click(&ui, 685., 575.);
-    assert!(key_rx.try_recv().is_err());
-    click(&ui, 505., 575.);
-    assert_eq!(key_rx.try_recv().unwrap(), "inspect");
-    ui.set_key_binding("opaque".into());
-    click(&ui, 685., 575.);
+    click(&ui, 16., 250.);
+    assert_eq!(key_rx.try_recv().unwrap(), "close");
+    click(&ui, 732., 596.);
     assert_eq!(key_rx.try_recv().unwrap(), "apply");
-    ui.set_key_authorized(true);
-    click(&ui, 685., 575.);
+    ui.set_panel("credentials".into());
+    click(&ui, 16., 250.);
+    key(&ui, Key::Escape);
     assert!(key_rx.try_recv().is_err());
+    click(&ui, 732., 596.);
+    assert_eq!(key_rx.try_recv().unwrap(), "ack");
     ui.set_panel("".into());
-    for (page, x, y) in [(3, 675., 326.), (8, 801., 300.)] {
+    for (page, x, y) in [(3, 570., 198.), (8, 801., 300.)] {
         ui.set_page(page);
         click(&ui, x, y);
         assert_eq!(ui.get_support_op(), "stop");
@@ -316,6 +326,7 @@ fn default_button_targets_only_the_clicked_eligible_instance() {
         allowed: true,
         checked: true,
         is_default: true,
+        keys: true,
         ..Default::default()
     };
     for chinese in [false, true] {
@@ -324,24 +335,33 @@ fn default_button_targets_only_the_clicked_eligible_instance() {
             let mut target = InstanceRow {
                 name: "Ubuntu-work".into(),
                 allowed: true,
+                keys: true,
                 running,
                 ..Default::default()
             };
             ui.set_rows(slint::ModelRc::from(
                 [current.clone(), target.clone()].as_slice(),
             ));
-            click(&ui, 411., 326.);
+            click(&ui, 855., 198.);
+            click(&ui, 344., 365.);
+            click(&ui, 42., 199.);
+            assert!(ui.get_panel().is_empty());
             assert!(rx.try_recv().is_err(), "the default badge is read-only");
             ui.set_saved_token("pending".into());
-            click(&ui, 411., 422.);
+            click(&ui, 855., 262.);
+            click(&ui, 344., 365.);
+            click(&ui, 42., 199.);
             assert!(rx.try_recv().is_err());
             ui.set_saved_token("".into());
-            click(&ui, 411., 422.);
+            click(&ui, 855., 262.);
+            click(&ui, 344., 365.);
             assert_eq!(rx.try_recv().unwrap(), "Ubuntu-work");
             assert!(ui.get_default_target().is_empty());
             target.allowed = false;
             ui.set_rows(slint::ModelRc::from([current.clone(), target].as_slice()));
-            click(&ui, 411., 422.);
+            click(&ui, 855., 262.);
+            click(&ui, 344., 365.);
+            click(&ui, 42., 199.);
             assert!(rx.try_recv().is_err());
         }
     }
@@ -576,7 +596,7 @@ fn navigation_and_permission_switch_keep_the_same_destinations() {
         ] {
             ui.set_page(page);
             assert_eq!(ui.get_active_tab(), tab);
-            for y in [132., 168., 203., 238., 302., 396., 431., 466.] {
+            for y in [132., 168., 203., 238., 302., 366., 401., 436.] {
                 click(&ui, 72., y);
             }
             assert_eq!(
@@ -585,7 +605,7 @@ fn navigation_and_permission_switch_keep_the_same_destinations() {
                 "page {page} admin {administrator}"
             );
             actions.borrow_mut().clear();
-            click(&ui, 70., 337.);
+            click(&ui, 70., 501.);
             assert_eq!(ui.get_workspace_view(), "prefs");
             assert_eq!(ui.get_active_tab(), 8);
             click(&ui, 70., 538.);
@@ -643,9 +663,24 @@ fn navigation_and_permission_switch_keep_the_same_destinations() {
     ui.set_page(3);
     ui.set_checked_count(1);
     ui.set_software_ready(true);
+    ui.set_rows(slint::ModelRc::from(
+        [InstanceRow {
+            name: "Debian".into(),
+            keys: true,
+            allowed: true,
+            ..Default::default()
+        }]
+        .as_slice(),
+    ));
+    click(&ui, 855., 198.);
+    click(&ui, 610., 312.);
+    ui.set_page(4);
     click(&ui, 569., 587.);
+    ui.set_page(16);
     click(&ui, 759., 587.);
-    assert_eq!(actions.borrow().as_slice(), ["software", "backup"]);
+    assert_eq!(ui.get_support_op(), "backup");
+    click(&ui, 615., 417.);
+    assert_eq!(actions.borrow().as_slice(), ["software", "bulk", "backup"]);
     actions.borrow_mut().clear();
     ui.set_page(8);
     ui.set_snapshot("[]".into());
@@ -939,7 +974,10 @@ fn language_menu_only_commits_a_new_selection_and_keeps_confirmation_open() {
     assert!(ui.get_elevation_modal());
     click(&ui, 866., 22.);
     click(&ui, 530., 30.);
-    click(&ui, 866., 106.);
+    assert!(
+        ui.get_elevation_modal(),
+        "outside click dismisses only the language menu"
+    );
     assert!(!ui.get_chinese());
     assert!(rx.try_recv().is_err());
 
@@ -955,6 +993,9 @@ fn language_menu_only_commits_a_new_selection_and_keeps_confirmation_open() {
     assert!(ui.get_elevation_modal());
     key(&ui, Key::Escape);
     assert!(!ui.get_elevation_modal());
+    ui.set_elevation_modal(true);
+    click(&ui, 866., 106.);
+    assert!(!ui.get_elevation_modal(), "outside the confirmation card");
 }
 
 #[test]
@@ -970,7 +1011,7 @@ fn network_pages_isolate_drafts_and_discard_obsolete_measurements() {
     ui.set_return_page(9);
     ui.set_git_name("working copy".into());
     ui.set_docker_source(1);
-    click(&ui, 70., 337.);
+    click(&ui, 70., 501.);
     ui.set_connection(2);
     ui.set_endpoint("invalid".into());
     click(&ui, 845., 626.);
@@ -1009,7 +1050,7 @@ fn network_pages_isolate_drafts_and_discard_obsolete_measurements() {
     assert!(!initial.is_empty());
     i_slint_core::tests::slint_mock_elapsed_time(150);
     assert_eq!(ui.get_comparison(), initial);
-    click(&ui, 70., 337.);
+    click(&ui, 70., 501.);
     click(&ui, 705., 626.);
     assert!(ui.get_endpoint().is_empty() && ui.get_workspace_view().is_empty());
     assert_eq!(ui.get_docker_source(), 1);
@@ -1020,7 +1061,7 @@ fn network_pages_isolate_drafts_and_discard_obsolete_measurements() {
 
     let (tx, rx) = std::sync::mpsc::channel();
     ui.on_manage(move |action| tx.send(action.to_string()).unwrap());
-    click(&ui, 70., 337.);
+    click(&ui, 70., 501.);
     click(&ui, 450., 626.);
     click(&ui, 310., 205.);
     click(&ui, 70., 132.);
@@ -1319,4 +1360,103 @@ fn removal_summary_keeps_identifiers_independent_of_the_language() {
     }
     ui.set_report("失败".into());
     assert_eq!(ui.get_management_summary(), "Failed");
+}
+
+#[test]
+fn settings_test_buttons_validate_routes_and_reset_clears_stale_results() {
+    use slint::Model;
+    let win = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    slint::platform::set_platform(Box::new(Headless(win.clone()))).unwrap();
+    let ui = Wizard::new().unwrap();
+    win.set_size(slint::PhysicalSize::new(960, 680));
+    preferences::connect(&ui);
+    ui.show().unwrap();
+    ui.invoke_preferences("open".into());
+    assert_eq!(ui.get_workspace_view(), "prefs");
+    assert_eq!(ui.get_readings().row_count(), 7);
+    assert!(ui.get_endpoint().is_empty());
+    ui.set_connection(2);
+    ui.set_endpoint("invalid".into());
+    ui.invoke_preferences("host-test".into());
+    assert!(!ui.get_testing());
+    assert_eq!(ui.get_readings().row_data(0).unwrap(), "✕");
+    // Direct mode ignores both old fields, even if they held an invalid draft.
+    ui.set_guest_proxy("invalid".into());
+    ui.set_connection(1);
+    ui.invoke_preferences("route-changed".into());
+    assert!(ui.get_readings().row_data(0).unwrap().is_empty());
+    ui.invoke_preferences("node-test".into());
+    assert!(ui.get_testing());
+    ui.invoke_preferences("node-changed".into());
+    assert!(!ui.get_testing());
+    assert!(ui.get_readings().row_data(4).unwrap().is_empty());
+    ui.set_apt_choice(1);
+    ui.invoke_preferences("reset".into());
+    assert_eq!(ui.get_apt_choice(), 0);
+    assert!(ui.get_guest_proxy().is_empty());
+    assert!(ui.get_readings().iter().all(|r| r.is_empty()));
+    assert_eq!(ui.get_connection(), 0);
+    ui.invoke_preferences("close".into());
+    assert!(ui.get_system_endpoint().is_empty());
+}
+
+#[test]
+fn restricted_mode_retains_backup_but_prevents_install_and_mutations() {
+    let win = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    slint::platform::set_platform(Box::new(Headless(win.clone()))).unwrap();
+    let ui = Wizard::new().unwrap();
+    win.set_size(slint::PhysicalSize::new(960, 680));
+    ui.show().unwrap();
+    ui.set_nat_locked(true);
+    ui.set_nat_state("unsupported".into());
+    ui.set_nat_configured("mirrored".into());
+    ui.set_nat_actual("mirrored".into());
+    ui.set_page(3);
+    ui.set_rows(slint::ModelRc::from(
+        [InstanceRow {
+            allowed: true,
+            keys: true,
+            name: "Work".into(),
+            ..Default::default()
+        }]
+        .as_slice(),
+    ));
+    let (tx, rx) = std::sync::mpsc::channel();
+    ui.on_manage(move |op| tx.send(op.to_string()).unwrap());
+    ui.on_start_instance(|_| panic!("start must be disabled"));
+    ui.on_ssh_open(|_| panic!("account editing must be disabled"));
+    for y in [167., 237.] {
+        click(&ui, 70., y);
+    }
+    assert!(rx.try_recv().is_err());
+    click(&ui, 573., 198.);
+    click(&ui, 855., 198.);
+    click(&ui, 344., 312.);
+    assert_eq!(ui.get_panel(), "instance");
+    click(&ui, 344., 420.);
+    assert_eq!(ui.get_support_op(), "backup");
+    click(&ui, 540., 355.);
+    assert_eq!(
+        ui.get_support_op(),
+        "backup",
+        "clicking inside a modal should not dismiss it"
+    );
+    click(&ui, 55., 100.);
+    assert!(ui.get_support_op().is_empty());
+    assert!(rx.try_recv().is_err());
+    click(&ui, 70., 201.);
+    assert_eq!(rx.try_recv().unwrap(), "archives");
+    let (cmd, ops) = std::sync::mpsc::channel();
+    ui.on_nat_action(move |op| cmd.send(op.to_string()).unwrap());
+    ui.set_panel("nat".into());
+    click(&ui, 650., 458.);
+    assert_eq!(ops.try_recv().unwrap(), "switch");
+    ui.set_nat_state("stopped".into());
+    ui.set_nat_actual("".into());
+    ui.set_nat_configured("default".into());
+    ui.set_nat_candidate("Work".into());
+    click(&ui, 650., 458.);
+    assert_eq!(ops.try_recv().unwrap(), "verify");
+    click(&ui, 40., 175.);
+    assert_eq!(ops.try_recv().unwrap(), "close");
 }

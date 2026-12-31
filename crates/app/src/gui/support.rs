@@ -83,7 +83,7 @@ fn display(ui: &Wizard, v: Value) {
     }
     let hint = if !write {
         if ui.get_can_migrate() {
-            "请返回故障恢复，先备份并迁移旧任务，再重新检查。"
+            "请返回修复与续装，先备份并迁移旧任务，再重新检查。"
         } else {
             "请先返回并继续核验发行版身份。"
         }
@@ -106,7 +106,7 @@ fn display(ui: &Wizard, v: Value) {
     {
         "发现包管理异常。只有证据明确时才会提供修复。若未提供，请保留进度并导出报告。"
     } else {
-        "检查完成。可返回故障恢复继续上次安装。源配置匹配不代表网络可达。"
+        "检查完成。可返回修复与续装继续上次安装。源配置匹配不代表网络可达。"
     };
     ui.set_guest_hint(hint.into());
 }
@@ -199,7 +199,7 @@ fn complete(ui: &Wizard, result: Result<Option<Value>>, op: &str, id: String, na
         Ok(Some(v)) => {
             display(ui, v);
             if op != "inspect" {
-                ui.set_guest_hint("包管理器修复和复检已完成，可返回故障恢复继续安装。".into());
+                ui.set_guest_hint("包管理器修复和复检已完成，可返回修复与续装继续安装。".into());
             }
         }
         Ok(None) if op == "stop" => {

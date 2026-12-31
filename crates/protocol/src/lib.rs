@@ -2,6 +2,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use wslctl_catalog::Catalog;
+pub mod accounts;
 mod components;
 pub mod ssh;
 pub use components::{ComponentIssue, package_owner};
@@ -113,7 +114,10 @@ pub enum AptStage {
     PackageError,
 }
 mod apt;
-pub use apt::{APT_ARGS, APT_CHECK, AptCause, AptFrontend, AptPhase, AptResult, AptScriptFailure};
+pub use apt::{
+    APT_ARGS, APT_CHECK, AptCause, AptFrontend, AptPhase, AptResult, AptScriptFailure,
+    apt_proxy_args, apt_routes_supported,
+};
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Receipt {

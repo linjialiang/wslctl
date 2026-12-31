@@ -45,8 +45,7 @@ fn online(notify: impl FnOnce(crate::runtime::Action)) -> Result<Vec<String>> {
 fn query_after_check() -> Result<Vec<String>> {
     install::default_manifest()?;
     progress::send(Event::Stage("从微软 WSL 查询可安装发行版"));
-    let out = online_output()?;
-    debian::online_catalog(out.code, &out.text)
+    online_catalog()
 }
 pub(crate) fn catalog(notify: impl FnOnce(crate::runtime::Action)) -> Result<Value> {
     progress::probe(|| online(notify)).map(group_catalog)
@@ -313,7 +312,7 @@ fn register(
         install::vacant(&task)?;
         install::default_manifest()?;
         progress::send(Event::Stage("通过 WSL 安装所选发行版"));
-        run("wsl.exe", &debian::install_args(t, source), 0)?
+        install::register(&task, source)?
     };
     if out.code != 0 {
         return Err(REGISTRATION);
@@ -446,6 +445,7 @@ fn startup(
     Ok(json!({"name":i.name,"autostart":enable,"dryRun":dry,"scope":"current-user-logon"}))
 }
 pub(crate) fn login(t: &str) -> Result<()> {
+    crate::nat::require_start()?;
     if t.len() != 64 || !t.bytes().all(|c| c.is_ascii_hexdigit()) {
         return Err(STARTUP);
     }
@@ -469,10 +469,30 @@ pub(crate) fn login(t: &str) -> Result<()> {
     if current(&k, i)? != Some(command(&executable()?, t)?) {
         return Err(STARTUP);
     }
+    start_session(&h, i)
+}
+pub(crate) fn start(name: &str, id: &str) -> Result<()> {
+    crate::nat::require_start()?;
+    let h = manager()?;
+    path_check(&h.state.join("task.lock"))?;
+    let _guard = Store::lock(&h.state).map_err(|_| busy())?;
+    if h.pending()? {
+        return Err(busy());
+    }
+    ready(|_| {})?;
+    let all = h.snapshot()?;
+    validate_snapshot(&all)?;
+    let i = select(&all, name, Some(id))?;
+    start_session(&h, i)
+}
+fn start_session(h: &WindowsManager, i: &Instance) -> Result<()> {
+    if i.version != 2 {
+        return Err(STARTUP);
+    }
     if !i.running {
         // The foreground sleep keeps this one WSL session alive. No terminal,
         // shell, forced root, or global shutdown on opt-out.
-        Command::new(native::system()?.join("wsl.exe"))
+        let mut child = Command::new(native::system()?.join("wsl.exe"))
             .args([
                 "--distribution-id",
                 &i.id,
@@ -486,6 +506,24 @@ pub(crate) fn login(t: &str) -> Result<()> {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|_| STARTUP)?;
+        for _ in 0..20 {
+            thread::sleep(Duration::from_millis(150));
+            if child.try_wait().map_err(|_| STARTUP)?.is_some() {
+                return Err(STARTUP);
+            }
+            if h.snapshot()?
+                .iter()
+                .any(|row| row.id == i.id && row.name == i.name && row.running)
+            {
+                if let Err(e) = crate::nat::require_running(&i.id) {
+                    let _ = child.kill();
+                    return Err(e);
+                }
+                return Ok(());
+            }
+        }
+        let _ = child.kill();
+        return Err(STARTUP);
     }
     Ok(())
 }
@@ -494,6 +532,13 @@ pub(crate) fn execute(req: Request, dry: bool) -> Result<Value> {
         Request::Online => return catalog(|_| {}),
         Request::Scan { root } => return scan(root),
         _ => (),
+    }
+    if !dry {
+        if matches!(req, Request::Prepare { .. }) {
+            crate::nat::require_setup()?;
+        } else {
+            crate::nat::require()?;
+        }
     }
     let h = manager()?;
     let lock = h.state.join("task.lock");

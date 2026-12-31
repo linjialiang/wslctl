@@ -29,8 +29,10 @@ Run `wslctl-cli.exe [--lang en|zh-CN] <command> [options]` from a Windows termin
 | `set-default` | [Set the default instance](../guide/instances.md#set-the-default-instance) for the current Windows account with `--distro <exact-name>`. Use `--dry-run` for a preview or `--yes` for a non-interactive change |
 | `backup`, `backups`, `verify-backup`, `restore`, `uninstall` | [Export, scan, validate, restore or remove](../guide/backup.md) |
 | `cleanup-stale` | Preview one missing folder with `--distro <name> --dry-run`. [Cleaning up a stale registration](../guide/backup.md#clean-up-a-stale-registration) requires `--registration-id`, `--confirm-name` and `--no-backup` |
-| `ssh-keys` | [Inspect or authorize a key](../guide/ssh.md) for a verified instance and user |
-| `network show`, `network set`, `network test` | [Inspect or configure proxies and mirrors](../guide/network.md) |
+| `accounts` | [Manage accounts](../guide/ssh.md) with `list`, `create`, `shell`, `default`, `password`, `disable-password`, `delete` and `ssh` |
+| `ssh-keys` | [Manage keys](../guide/ssh.md) with `--uid` or `--root` and one of `--apply`, `--rotate`, `--bind` or `--clear` |
+| `network set-nat`, `network verify-nat` | [Switch and check WSL 2 NAT](../guide/instances.md) |
+| `network show`, `network set`, `network test` | [Inspect or configure proxies and mirrors](../guide/network.md). Use `set --mode system\|direct\|manual --yes` and optional `--wsl-address` for System or Manual. Manual requires `--address`. Testing with `--distro` starts a managed Debian instance |
 | `diagnostics` | Write a [diagnostic report](diagnostics.md). `--snapshot` reads only saved events and local task data |
 
 `set-default --distro Debian-work --yes --json` returns the original and target instance names as `previousDefault` and `newDefault` under `management`. The `wouldChange` flag indicates whether the names differ. The `changed` flag indicates whether this run applied and verified a change. It is always `false` in a preview.

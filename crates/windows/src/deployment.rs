@@ -4,6 +4,8 @@ use crate::runtime::Outcome;
 use wslctl_storage::{Phase, RuntimeUpdate, Task};
 #[cfg(any(test, all(windows, target_arch = "x86_64")))]
 pub(crate) mod debian;
+#[cfg(any(test, all(windows, target_arch = "x86_64")))]
+pub(crate) mod distributions;
 #[derive(Debug, Clone, Copy)]
 pub struct Failure {
     pub stage: &'static str,
@@ -96,7 +98,20 @@ mod flow {
         program == "wsl.exe"
             && (matches!(
                 args,
-                ["--install", "--no-distribution"] | ["--import-in-place", _, _]
+                ["--install", "--no-distribution"]
+                    | ["--import-in-place", _, _]
+                    | [
+                        "--install",
+                        "--from-file",
+                        _,
+                        "--name",
+                        _,
+                        "--location",
+                        _,
+                        "--version",
+                        "2",
+                        "--no-launch"
+                    ]
             ) || matches!(args, ["--install", "-d", name, "--name", _, "--location", _, "--version", "2", "--no-launch"] if crate::library::official_name(name)))
     }
 
@@ -252,7 +267,7 @@ mod flow {
             return Err(Failure::new(
                 "verify",
                 "windows.release-confirm",
-                "检测到其他 Debian 版本，请到故障恢复核对版本和代号后确认继续。",
+                "检测到其他 Debian 版本，请到修复与续装核对版本和代号后确认继续。",
             ));
         }
         if t.guest_step.is_none()

@@ -1,5 +1,4 @@
-//! Install via the system WSL client. No alternate downloader or adoption of
-//! unrecorded registrations, even if their name and location happen to match.
+//! Register through the WSL client. Never adopt an unrecorded installation.
 use super::*;
 
 const LXSS: &str = r"Software\Microsoft\Windows\CurrentVersion\Lxss";
@@ -119,7 +118,7 @@ pub(super) fn install(t: &Task) -> Result<String> {
     vacant(t)?;
     default_manifest()?;
     progress::send(Event::Stage("使用 WSL 下载并安装 Debian"));
-    let result = run("wsl.exe", &debian::install_args(&t.target, distribution), 0);
+    let result = register(t, distribution);
     if !matches!(&result, Ok(out) if out.code == 0) {
         // A nonzero exit may still have created resources. Never retry the
         // external command, even on a transient network or transport error.
@@ -306,4 +305,71 @@ pub(super) fn check_uid(t: &Task) -> Result<()> {
         }
     }
     Ok(())
+}
+
+pub(super) fn catalog(
+    settings: &crate::preferences::Settings,
+) -> Result<std::collections::BTreeMap<String, (String, String)>> {
+    let url = crate::preferences::MANIFEST;
+    default_manifest()?;
+    let raw = https::metadata(
+        settings.proxy_for(url)?.as_deref(),
+        url,
+        downloaded,
+        attempt,
+        native::stopped,
+    )
+    .map_err(|e| download_err("wslCatalog", e))?;
+    distributions::parse(&raw)
+}
+
+pub(super) fn register(task: &Task, source: &str) -> Result<Output> {
+    use sha2::{Digest, Sha256};
+    let settings = crate::preferences::load()?;
+    let mut args = debian::install_args(&task.target, source);
+    if !settings.controlled()? {
+        return run("wsl.exe", &args, 0);
+    }
+    // The CLI cannot inherit an explicit route reliably. Keep registration
+    // local, and never fall back to the Store on a network or digest error.
+    let (url, digest) = catalog(&settings)?
+        .remove(source)
+        .ok_or(debian::UNAVAILABLE)?;
+    let file = https::distribution(
+        settings.proxy_for(&url)?.as_deref(),
+        &url,
+        downloaded,
+        attempt,
+        native::stopped,
+    )
+    .map_err(|e| download_err("wslDistribution", e))?
+    .into_temp_path();
+    path_check(&file)?;
+    let mut guard = File::options()
+        .read(true)
+        .share_mode(1)
+        .open(&file)
+        .map_err(|_| STATE)?;
+    let mut hash = Sha256::new();
+    let mut buf = vec![0; 256 * 1024];
+    loop {
+        native::checkpoint()?;
+        let n = guard.read(&mut buf).map_err(|_| STATE)?;
+        if n == 0 {
+            break;
+        }
+        hash.update(&buf[..n]);
+    }
+    if format!("{:x}", hash.finalize()) != digest {
+        return Err(error(
+            "import",
+            "windows.distribution-hash",
+            "发行版文件与微软清单摘要不符，已停止安装",
+        ));
+    }
+    vacant(task)?;
+    default_manifest()?;
+    args[1] = "--from-file";
+    args[2] = file.to_str().ok_or(STATE)?;
+    run("wsl.exe", &args, 0)
 }

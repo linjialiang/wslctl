@@ -27,7 +27,7 @@ If all mirrors remain slow, preinstall dependencies on disposable Linux x64 work
 
 ## Publish and verify
 
-If Gitee is missing `v0.1.0-rc.2`, [recover it first](#recover-historical-prereleases). For a new version, push the [reviewed commit](release.md) to `main`. Open **wslctl Windows release** in Gitee Go and follow the `[gitee/release]` lines.
+If Gitee is missing a historical prerelease, [recover it first](#recover-historical-prereleases). For a new version, push the [reviewed commit](release.md) to `main`. Open **wslctl Windows release** in Gitee Go and follow the `[gitee/release]` lines.
 
 1. The job checks for both variables, prepares the Linux toolchain and verifies the checkout. The full `GITEE_COMMIT` must match `HEAD`, and `origin` must match the configured Gitee repository even when `GITEE_REPO` is a display name. The publisher rejects PRs because `GITEE_BRANCH` and `GITEE_COMMIT` can describe their target.
 2. Tests, Windows cross-compilation and ZIP checks must pass before the job reaches `Publish Windows release`.
@@ -36,32 +36,12 @@ If Gitee is missing `v0.1.0-rc.2`, [recover it first](#recover-historical-prerel
 
 ## Recover historical prereleases
 
-Gitee's `main` has advanced past both release commits. If `v0.1.0-rc.2` is missing, pause the release trigger before syncing or rerunning the pipeline. Recover the original tag and files before resuming publication. Never tag the latest commit with a historical version.
-
-| GitHub release | Original commit | Local directory |
-| --- | --- | --- |
-| [v0.1.0-rc.1](https://github.com/linjialiang/wslctl/releases/tag/v0.1.0-rc.1) | `0a78d778f41d5fbd9e4f3fe43d40086227698989` | `dist/gitee-rc1/` |
-| [v0.1.0-rc.2](https://github.com/linjialiang/wslctl/releases/tag/v0.1.0-rc.2) | `6a85152e7f97bed9009de07435b880b6e705a3e1` | `dist/gitee-rc2/` |
-
-1. Check that the GitHub tag and the release notes' `Source` line match the original commit in the table. Verify that this exact commit exists on Gitee. Stop on any mismatch.
-2. Save both original EXEs, the Windows x64 ZIP and `SHA256SUMS` from that GitHub release in the indicated directory. Run the checks from the repository root with `rc=2` or `rc=1`. Verify the version and commit in `BUILD.txt` before continuing.
+Pause release triggers. Check the tag, release notes and original commit in the [GitHub releases](https://github.com/linjialiang/wslctl/releases). Confirm the commit also exists on Gitee. Download the original executables, ZIP and checksum manifest from that release into an empty folder. Verify the manifest against a trusted copy before checking the files.
 
 ~~~sh
-(
-  set -e
-  rc=2
-  case "$rc" in
-    1) manifest=fb59036e369e7b5ba76d49b3944a5c9579d8094616a05c679c5efb0159f48234 ;;
-    2) manifest=38f9934df8b40c494605516bf4a1ccea76592f44ec04cf543f2ef896f8757033 ;;
-    *) exit 1 ;;
-  esac
-  cd "dist/gitee-rc$rc"
-  echo "$manifest  SHA256SUMS" | sha256sum -c -
-  sha256sum -c SHA256SUMS
-  unzip -tq "wslctl-0.1.0-rc.$rc-windows-x64.zip"
-  unzip -p "wslctl-0.1.0-rc.$rc-windows-x64.zip" BUILD.txt
-)
+sha256sum -c SHA256SUMS
+unzip -tq wslctl-*-windows-x64.zip
+unzip -p wslctl-*-windows-x64.zip BUILD.txt
 ~~~
 
-3. After approval, inspect Gitee's [tags](https://gitee.com/linjialiang/wslctl/tags) and [releases](https://gitee.com/linjialiang/wslctl/releases). Create the tag at the original SHA only if missing and verify the resulting commit. Stop and preserve existing data if the tag, release notes or bytes of any same-named file conflict.
-4. If the release is missing, [create a prerelease](https://help.gitee.com/repository/release/create) for the verified tag. Preserve the original `Source` line and full checksum manifest. Upload only missing files, with `SHA256SUMS` last. Download all four to an empty directory, repeat the checks and verify the tag still points to the original commit.
+Verify the original commit and version in `BUILD.txt`. After approval, create a missing tag at the original SHA and publish only the missing files. Stop on any conflicts. Upload `SHA256SUMS` last, download and verify all four files again before resuming triggers.

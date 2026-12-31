@@ -80,6 +80,17 @@ impl Windows<'_> {
             native::checkpoint()?;
             let result = match step {
                 RuntimeUpdate::Verify => policy::update_result(0, verify_updated),
+                _ if crate::preferences::load()?.controlled()? => {
+                    let local = if let Source::Local(path) = &source {
+                        Some(path.as_str())
+                    } else {
+                        None
+                    };
+                    self.install_msi(local, true).and_then(|out| match out {
+                        Outcome::Ready(_) => policy::update_result(0, verify_updated),
+                        _ => Ok(Outcome::UpdateRestart),
+                    })
+                }
                 RuntimeUpdate::Required => run_update(UpdateCommand::Native),
                 RuntimeUpdate::Retry => match &source {
                     Source::Native => run_update(UpdateCommand::Native),
@@ -142,6 +153,11 @@ impl Windows<'_> {
                 return Ok(Outcome::Ready(v));
             }
             let result = match source {
+                Source::Native
+                    if action == Action::Install && crate::preferences::load()?.controlled()? =>
+                {
+                    self.install_msi(None, false)
+                }
                 Source::Native if action == Action::Install => install_native(),
                 // Once an update is needed, retries must not skip it by
                 // falling back through the compatible-version reuse check.
@@ -193,7 +209,9 @@ impl Windows<'_> {
             let asset = self.latest_msi()?;
             stage("从 GitHub 下载 Microsoft WSL x64 MSI");
             let file = https::msi(
-                crate::preferences::load()?.endpoint(false)?.as_deref(),
+                crate::preferences::load()?
+                    .proxy_for(&asset.url)?
+                    .as_deref(),
                 &asset.url,
                 downloaded,
                 attempt,

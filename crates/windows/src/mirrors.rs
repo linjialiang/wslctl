@@ -126,8 +126,14 @@ pub fn compare(settings: &Settings, distro: Option<&str>) -> Result<Comparison> 
     }
     #[cfg(windows)]
     {
-        let endpoint = settings.endpoint(distro.is_some())?;
         let task = distro.map(crate::host::probe_target).transpose()?;
+        let endpoint = if let Some(t) = &task {
+            let guid = t.registration.as_deref().ok_or(UNAVAILABLE)?;
+            crate::nat::require_running(guid)?;
+            settings.for_guest(guid)?
+        } else {
+            None
+        };
         run(
             if task.is_some() {
                 "Debian 实测"
@@ -138,7 +144,12 @@ pub fn compare(settings: &Settings, distro: Option<&str>) -> Result<Comparison> 
                 if let Some(t) = task.as_ref() {
                     crate::host::probe_file(t, endpoint.as_deref(), url, archive)
                 } else {
-                    wslctl_download::https::sample(endpoint.as_deref(), url, archive).ok()
+                    wslctl_download::https::sample(
+                        settings.proxy_for(url).ok()?.as_deref(),
+                        url,
+                        archive,
+                    )
+                    .ok()
                 }
             },
         )
@@ -697,4 +708,194 @@ mod fixtures {
         assert_eq!(r.0, "11.24.0");
         assert!(r.2.is_none());
     }
+}
+
+/// Test just one selection from the draft. No ranking or changes to installed software.
+pub fn sample(settings: &Settings, item: &str, distro: &str) -> Result<String> {
+    settings.validate()?;
+    #[cfg(not(windows))]
+    {
+        let _ = (item, distro);
+        Err(UNAVAILABLE)
+    }
+    #[cfg(windows)]
+    {
+        use crate::{host, preferences::MANIFEST};
+        use wslctl_download::https;
+        if matches!(item, "host-test" | "guest-test") {
+            let sample = if item == "guest-test" {
+                crate::nat::require_start()?;
+                let targets = host::manager::network_targets()?;
+                let mut matches = targets.iter().filter(|t| {
+                    t.name == distro
+                        && t.version == 2
+                        && t.backup()
+                        && t.kind != crate::management::Kind::Linked
+                });
+                let target = matches.next().ok_or(UNAVAILABLE)?;
+                if matches.next().is_some() {
+                    return Err(UNAVAILABLE);
+                }
+                crate::nat::require_running(&target.id)?;
+                let endpoint = settings.for_guest(&target.id)?;
+                host::guest_sample(&target.id, None, endpoint.as_deref(), MANIFEST, false)
+                    .ok_or(UNAVAILABLE)?
+            } else {
+                https::sample(settings.proxy_for(MANIFEST)?.as_deref(), MANIFEST, false)
+                    .map_err(|_| UNAVAILABLE)?
+            };
+            crate::deployment::distributions::parse(&sample)?;
+            return Ok("✓".into());
+        }
+        let token = if item == "docker-test" && settings.sources.docker_mirror().is_none() {
+            let url = "https://auth.docker.io/token?service=registry.docker.io&scope=repository:gitea/gitea:pull";
+            let body = https::sample(settings.proxy_for(url)?.as_deref(), url, false)
+                .map_err(|_| UNAVAILABLE)?;
+            let v: Value = serde_json::from_slice(&body).map_err(|_| UNAVAILABLE)?;
+            Some(
+                v["token"]
+                    .as_str()
+                    .filter(|s| !s.is_empty() && s.len() <= 16384)
+                    .ok_or(UNAVAILABLE)?
+                    .to_owned(),
+            )
+        } else {
+            None
+        };
+        row_speed(settings, item, &|url, archive| {
+            https::registry_sample(
+                settings.proxy_for(url).ok()?.as_deref(),
+                url,
+                archive,
+                token.as_deref(),
+            )
+            .ok()
+        })
+    }
+}
+
+#[cfg(any(test, windows))]
+fn row_speed(settings: &Settings, item: &str, get: &Read<'_>) -> Result<String> {
+    use sha2::{Digest, Sha256};
+    let sources = &settings.sources;
+    let catalog = wslctl_catalog::Catalog::embedded().map_err(|_| UNAVAILABLE)?;
+    let versions = &catalog
+        .base
+        .items
+        .iter()
+        .find(|i| i.id == "fnm")
+        .ok_or(UNAVAILABLE)?
+        .versions;
+    let (url, signature): (String, &[u8]) = match item {
+        "apt-test" => {
+            let root = if settings.apt_official {
+                "deb.debian.org"
+            } else {
+                "mirrors.ustc.edu.cn"
+            };
+            (
+                format!("https://{root}/debian/dists/stable/main/binary-amd64/Packages.xz"),
+                b"\xfd7zXZ\0",
+            )
+        }
+        "fnm-test" if sources.fnm.as_deref() != Some("builtin") => (
+            format!(
+                "https://github.com/Schniz/fnm/releases/download/v{}/fnm-linux.zip",
+                versions["fnm"]
+            ),
+            b"PK\x03\x04",
+        ),
+        "node-test" => {
+            let v = &versions["node"];
+            (
+                format!("{}/v{v}/node-v{v}-linux-x64.tar.gz", sources.node_url()),
+                b"\x1f\x8b\x08",
+            )
+        }
+        "pnpm-test" => (
+            format!(
+                "{}/pnpm/-/pnpm-{}.tgz",
+                sources.pnpm_url(),
+                versions["pnpm"]
+            ),
+            b"\x1f\x8b\x08",
+        ),
+        "docker-test" => {
+            let root = sources
+                .docker_mirror()
+                .unwrap_or("https://registry-1.docker.io");
+            let digest = &catalog
+                .base
+                .items
+                .iter()
+                .find(|i| i.id == "docker")
+                .ok_or(UNAVAILABLE)?
+                .sha256["gitea"];
+            let manifest = get(
+                &format!("{root}/v2/gitea/gitea/manifests/sha256:{digest}"),
+                false,
+            )
+            .ok_or(UNAVAILABLE)?;
+            if format!("{:x}", Sha256::digest(&manifest)) != *digest {
+                return Err(UNAVAILABLE);
+            }
+            let manifest: Value = serde_json::from_slice(&manifest).map_err(|_| UNAVAILABLE)?;
+            let layer = manifest["layers"]
+                .as_array()
+                .and_then(|layers| {
+                    layers.iter().find(|l| {
+                        l["size"].as_u64().unwrap_or(0) > 524288
+                            && l["mediaType"].as_str().is_some_and(|s| s.ends_with("gzip"))
+                    })
+                })
+                .ok_or(UNAVAILABLE)?;
+            let hash = layer["digest"]
+                .as_str()
+                .and_then(|s| s.strip_prefix("sha256:"))
+                .filter(|s| s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit()))
+                .ok_or(UNAVAILABLE)?;
+            (
+                format!("{root}/v2/gitea/gitea/blobs/sha256:{hash}"),
+                b"\x1f\x8b\x08",
+            )
+        }
+        _ => return Err(UNAVAILABLE),
+    };
+    let start = std::time::Instant::now();
+    let data = get(&url, true)
+        .filter(|d| (1024..=524288).contains(&d.len()) && d.starts_with(signature))
+        .ok_or(UNAVAILABLE)?;
+    let speed = data.len() as f64 / start.elapsed().as_secs_f64().max(0.001) / 1024.0;
+    Ok(if speed >= 1024.0 {
+        format!("{:.2} MiB/s", speed / 1024.0)
+    } else {
+        format!("{speed:.1} KiB/s")
+    })
+}
+
+#[test]
+fn single_source_does_not_visit_alternates_or_time_a_login_page() {
+    let mut prefs = Settings::default();
+    prefs.sources.node = Some("npmmirror".into());
+    let check = |url: &str, archive: bool| {
+        assert!(archive && url.starts_with("https://npmmirror.com/mirrors/node/"));
+        let mut sample = vec![0; 4096];
+        sample[..3].copy_from_slice(&[31, 139, 8]);
+        Some(sample)
+    };
+    assert!(
+        row_speed(&prefs, "node-test", &check)
+            .unwrap()
+            .ends_with("iB/s")
+    );
+    assert!(row_speed(&prefs, "pnpm-test", &|_, _| Some(vec![65; 4096])).is_err());
+    assert!(
+        row_speed(&prefs, "docker-test", &|_, archive| {
+            assert!(!archive);
+            Some(vec![0; 4096])
+        })
+        .is_err()
+    );
+    prefs.sources.fnm = Some("builtin".into());
+    assert!(row_speed(&prefs, "fnm-test", &|_, _| panic!()).is_err());
 }

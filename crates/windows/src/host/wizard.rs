@@ -295,6 +295,7 @@ pub fn migration_source(status: &Status) -> Option<AptSource> {
 }
 
 pub fn migrate_pending(expected: &str, source: AptSource) -> Result<Job> {
+    crate::nat::require()?;
     crate::diagnostics::trace(
         "recovery",
         || {
@@ -340,6 +341,7 @@ pub fn pending_changes(token: &str) -> Result<(bool, bool)> {
 }
 
 pub fn revise_pending(token: &str, source: Option<AptSource>, user: Option<&str>) -> Result<Job> {
+    crate::nat::require()?;
     crate::diagnostics::trace(
         "recovery",
         || {
@@ -472,6 +474,11 @@ pub fn run(job: Job, caller: Option<String>) -> Result<Outcome> {
     )
 }
 fn run_job(job: Job, caller: Option<String>) -> Result<Outcome> {
+    if job.resume.is_some() {
+        crate::nat::require_setup()?;
+    } else {
+        crate::nat::require()?;
+    }
     progress::send(Event::Stage("核对安装计划与 Windows 权限"));
     let c = Catalog::embedded().map_err(|_| STATE)?;
     crate::diagnostics::mark("elevation.check", Some(native::admin() as u64));
@@ -600,6 +607,7 @@ fn run_job(job: Job, caller: Option<String>) -> Result<Outcome> {
 
 /// Explicit user action only. Do not pass an elevated Windows token to an interactive session.
 pub fn open_terminal(task: &Task) -> Result<()> {
+    crate::nat::require()?;
     platform::gate()?;
     if native::admin() || task.phase != Phase::Complete {
         return Err(invalid());
@@ -658,6 +666,7 @@ pub fn settings(name: &str) -> Result<(Task, Option<String>)> {
 
 /// Upgrade only the agent. Never run Prepare, Finish or a system upgrade.
 pub fn upgrade_agent(name: &str, expected: Option<&str>) -> Result<Value> {
+    crate::nat::require()?;
     crate::diagnostics::trace(
         "upgrade-agent",
         || {
@@ -689,6 +698,7 @@ pub fn upgrade_agent(name: &str, expected: Option<&str>) -> Result<Value> {
             manager::ensure_managed(&task)?;
             task.version_id = Some(host.verify(&task)?.version_id);
             store.probe().map_err(storage)?;
+            crate::nat::require_running(task.registration.as_deref().ok_or_else(invalid)?)?;
             guest::install_for_check(&task, &user)?;
             let result = guest::base(&c, &mut task, &user, "check", None, None)?;
             let (latest, still_old) = settings(name)?;
@@ -890,6 +900,7 @@ pub fn inspect_progress() -> Result<Status> {
     Ok(state)
 }
 pub fn reset_progress(token: &str) -> Result<&'static str> {
+    crate::nat::require()?;
     crate::diagnostics::trace(
         "recovery",
         || {
@@ -901,6 +912,7 @@ pub fn reset_progress(token: &str) -> Result<&'static str> {
     )
 }
 pub fn discard(token: &str) -> Result<&'static str> {
+    crate::nat::require()?;
     let state = inspect_progress()?;
     if !state.resumable() || fingerprint(state.task.as_ref().ok_or(STATE)?)? != token {
         return Err(failure("state.changed"));

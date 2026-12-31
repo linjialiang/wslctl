@@ -1,6 +1,8 @@
 # Testing and acceptance
 
-Run automated checks in isolation. Only an authorized, recoverable Windows test machine can supply hardware results. The user's successful Windows 11 LTSC install was WSL DevKit 3.0.0-alpha.26. Record wslctl acceptance independently.
+Exercise NAT, mirrored, fallback and stopped distributions. Check that restricted actions fail at both entry points and that backups still work. Verify folder selection, live proxy resolution, per-source throughput and stale responses. Test account replacement, disabled login shells, port collisions, root public-key access, key rotation, one-time CSV export and recovery after interruption. Verify that the firewall, third-party SSH entries and other instances are preserved.
+
+Run automated checks in isolation. Only an authorized, recoverable Windows test machine can supply hardware results. The user's successful Windows 11 LTSC install was WSL DevKit. Record wslctl acceptance independently.
 
 ## Required automated checks
 
@@ -40,7 +42,7 @@ Prepare disposable Windows 10 LTSC 2021 and Windows 11 LTSC 2024 x64 machines wi
 | Git credentials | Check the daily user's default and opt-out with disposable credentials. Preserve root and pre-existing helpers, including URL-specific entries. Check backup exposure |
 | Docker mirrors | Exercise official → DaoCloud → 1ms → official. Check active settings, unrelated daemon options, unmanaged conflicts, interrupted reload and rollback |
 | Gitea | Confirm opt-in and Docker dependency. Test port and container conflicts, digest mismatch, SQLite persistence, interrupted creation, single retrieval across GUI and CLI, mandatory password change, local access, LAN certificate and both ports from a second device |
-| Compatibility | Upgrade a compatible 0.1.0-rc.1 receipt. Verify that old settings persist until changed explicitly. Resume a supported pending task without adding Gitea |
+| Compatibility | Upgrade a compatible prior receipt. Verify that old settings persist until changed explicitly. Resume a supported pending task without adding Gitea |
 | APT and recovery | Inspect account conflict, occupied lock, partial transaction, certificate package script failure, declined fallback, deferred dependency and later configuration. Confirm a clean audit and dependency recheck after any approved repair |
 | Coexistence | Check original DevKit data, external and protected registrations, SSH identities, linked VHDX protection and other running instances before and after operations |
 | Default instance | Select running and stopped targets in My instances and the CLI. Check the green badge against the asterisk in `wsl -l -v` and verify running and sign-in states stay intact. Test preview, cancellation, repeat selection, protected or unverified targets and rejection of registration changes during confirmation |

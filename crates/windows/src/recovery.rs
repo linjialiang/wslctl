@@ -12,9 +12,9 @@ use wslctl_storage::{Error, Phase, Store, Task};
 
 pub(crate) fn failure(code: &'static str) -> Failure {
     let msg = match code {
-        "state.pending" => "已有未完成安装。请到「故障恢复」继续或重置进度。",
+        "state.pending" => "已有未完成安装。请到「修复与续装」继续或重置进度。",
         "state.corrupted" => "进度记录损坏或不完整。请先导出报告，再重置进度。",
-        "state.version" => "记录版本不兼容。请使用原版续装，或从故障恢复重置待安装进度。",
+        "state.version" => "记录版本不兼容。请使用原版续装，或从修复与续装重置待安装进度。",
         "state.owner" => "任务属于其他 Windows 账号，请切回原账号。",
         "state.locked" => "任务正在运行。请等待结束或暂停安装，再重新检测。",
         "state.permission" => "无法访问任务目录，请检查当前账号的目录权限。",

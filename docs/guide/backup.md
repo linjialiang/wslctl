@@ -1,5 +1,7 @@
 # Backup, restore and removal
 
+To export one instance, choose **My instances → Manage → Back up instance**. For several instances open **Backup and restore → Back up instances**, select targets, and review the stop warning. Set the backup folder in **Settings**. Changing it does not move existing archives.
+
 ## Export selected instances
 
 Save work, stop application writes and take application-specific database backups. Close terminals and IDE sessions. The backup stops selected instances one at a time and leaves them stopped. Mounted Windows drives, other volumes and host configuration need separate backups.

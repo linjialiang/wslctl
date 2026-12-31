@@ -16,12 +16,28 @@ use wslctl_windows::{
     preferences::{self as prefs, Mode, Settings},
 };
 
+fn system_display(ui: &Wizard, route: Result<prefs::Routing>) {
+    use prefs::Routing::*;
+    let (source, address) = match route {
+        Ok(Static(addr)) => ("windows", addr),
+        Ok(Environment(addr)) => ("env", addr),
+        Ok(Script(addr)) => ("pac", addr.unwrap_or_default()),
+        Ok(Dynamic) => ("dynamic", String::new()),
+        Ok(Direct) => ("none", String::new()),
+        Err(_) => ("invalid", String::new()),
+    };
+    ui.set_system_source(source.into());
+    ui.set_system_endpoint(address.into());
+}
+
 fn show(ui: &Wizard, s: Settings) {
+    system_display(ui, prefs::system_preview(false));
     ui.set_connection(match s.mode {
         Mode::Manual => 2,
         Mode::Direct => 1,
         Mode::System => 0,
     });
+    ui.set_apt_choice(i32::from(s.apt_official));
     ui.set_endpoint(s.windows.into());
     ui.set_guest_proxy(s.guest.into());
     ui.set_fnm_choice(i32::from(s.sources.fnm.as_deref() == Some("builtin")));
@@ -55,6 +71,7 @@ fn read(ui: &Wizard) -> Result<Settings> {
         } else {
             String::new()
         },
+        apt_official: ui.get_apt_choice() == 1,
         sources: Sources {
             fnm: Some(
                 if ui.get_fnm_choice() == 1 {
@@ -78,11 +95,90 @@ struct MirrorTest {
     timer: slint::Timer,
     generation: Cell<u64>,
     recommendation: RefCell<Sources>,
+    results: RefCell<[slint::SharedString; 7]>,
+    active: Cell<Option<usize>>,
 }
 
+const PROBES: [&str; 7] = ["host", "guest", "apt", "fnm", "node", "pnpm", "docker"];
+
 impl MirrorTest {
+    fn update(&self, ui: &Wizard, index: Option<usize>, value: &str) {
+        let mut results = self.results.borrow_mut();
+        match index {
+            Some(i) => results[i] = value.into(),
+            None => results.fill(slint::SharedString::default()),
+        }
+        ui.set_readings(slint::ModelRc::new(slint::VecModel::from(results.to_vec())));
+    }
+
+    fn probe(self: &Rc<Self>, ui: &Wizard, index: usize) {
+        self.invalidate(ui);
+        let settings = match read(ui) {
+            Ok(s) => s,
+            Err(e) => {
+                self.update(ui, Some(index), "✕");
+                ui.set_network_message(e.message.into());
+                return;
+            }
+        };
+        let action = format!("{}-test", PROBES[index]);
+        let distro = ui.get_test_instance().trim().to_owned();
+        self.active.set(Some(index));
+        self.update(ui, Some(index), "…");
+        ui.set_network_message("".into());
+        ui.set_testing(true);
+        let token = self.generation.get();
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let result = mirrors::sample(&settings, &action, &distro);
+            let preview =
+                (settings.mode == Mode::System && index == 0).then(|| prefs::system_preview(true));
+            let _ = tx.send((result, preview));
+        });
+        let weak = ui.as_weak();
+        let test = Rc::downgrade(self);
+        self.timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(120),
+            move || {
+                let (Some(test), Some(ui)) = (test.upgrade(), weak.upgrade()) else {
+                    return;
+                };
+                if token != test.generation.get() {
+                    return;
+                }
+                if ui.get_workspace_view() != "prefs" {
+                    test.invalidate(&ui);
+                    return;
+                }
+                let (result, preview) = match rx.try_recv() {
+                    Ok(value) => value,
+                    Err(mpsc::TryRecvError::Empty) => return,
+                    Err(mpsc::TryRecvError::Disconnected) => (Err(mirrors::UNAVAILABLE), None),
+                };
+                test.active.set(None);
+                test.timer.stop();
+                ui.set_testing(false);
+                if let Some(route) = preview {
+                    system_display(&ui, route)
+                }
+                if let Err(e) = result {
+                    let message = if index == 1 && e.reason == mirrors::UNAVAILABLE.reason {
+                        "WSL 测试失败，请核对实例名、curl、代理监听和防火墙。可另填 WSL 代理地址。"
+                    } else {
+                        e.message
+                    };
+                    ui.set_network_message(message.into());
+                }
+                test.update(&ui, Some(index), result.as_deref().unwrap_or("✕"));
+            },
+        );
+    }
     fn invalidate(&self, ui: &Wizard) {
         self.timer.stop();
+        if let Some(index) = self.active.take() {
+            self.update(ui, Some(index), "");
+        }
         self.generation.set(self.generation.get().wrapping_add(1));
         self.recommendation.take();
         ui.set_testing(false);
@@ -150,11 +246,17 @@ fn open(ui: &Wizard) {
             ui.set_network_message(e.message.into());
         }
     }
+    super::paths::show(ui, false);
     ui.set_workspace_view("prefs".into());
 }
 
 fn save(ui: &Wizard) -> Result<()> {
-    prefs::save(&read(ui)?)?;
+    super::paths::save(ui, &read(ui)?)?;
+    if !ui.get_resuming() && !ui.get_configuring() && ui.get_source_choice() == ui.get_apt_default()
+    {
+        ui.set_source_choice(ui.get_apt_choice());
+    }
+    ui.set_apt_default(ui.get_apt_choice());
     if !ui.get_docker_installed() && ui.get_docker_source() == ui.get_docker_default() {
         ui.set_docker_source(ui.get_docker_choice());
     }
@@ -164,6 +266,10 @@ fn save(ui: &Wizard) -> Result<()> {
 
 pub(super) fn connect(ui: &Wizard) {
     if let Ok(s) = prefs::load() {
+        ui.set_apt_default(i32::from(s.apt_official));
+        if !ui.get_resuming() && !ui.get_configuring() {
+            ui.set_source_choice(ui.get_apt_default());
+        }
         ui.set_docker_default(docker_choice(s.sources.docker.as_deref()));
     }
     let weak = ui.as_weak();
@@ -173,6 +279,8 @@ pub(super) fn connect(ui: &Wizard) {
         let view = ui.get_workspace_view();
         let close = || {
             test.invalidate(&ui);
+            test.update(&ui,None,"");
+            ui.set_system_endpoint("".into());
             ui.set_workspace_view("".into());
             ui.set_network_message("".into());
             ui.set_endpoint("".into());
@@ -188,12 +296,34 @@ pub(super) fn connect(ui: &Wizard) {
         }
         // Keep page, setup and the installer's pending response channel intact.
         match (view.as_str(), action.as_str()) {
-            ("" | "about", "open") => open(&ui),
+            ("" | "about", "open") => {
+                test.update(&ui,None,"");
+                open(&ui);
+            }
+            ("prefs","route-changed")=>{
+                test.invalidate(&ui);
+                test.update(&ui,None,"");
+                if ui.get_connection()==0{system_display(&ui,prefs::system_preview(false));}
+            }
+            ("prefs",op) if op.ends_with("-changed")=>{
+                if let Some(index)=PROBES.iter().position(|id|Some(*id)==op.strip_suffix("-changed")){
+                    if test.active.get()==Some(index){test.invalidate(&ui);}
+                    test.update(&ui,Some(index),"");
+                }
+            }
+            ("prefs",op) if !ui.get_testing() && op.ends_with("-test")=>{
+                if let Some(index)=PROBES.iter().position(|id|Some(*id)==op.strip_suffix("-test")){
+                    test.probe(&ui,index);
+                }
+            }
             (_, "about") if !ui.get_software_question() => {
                 close();
                 ui.set_workspace_view("about".into());
             }
             ("prefs", "reset") => {
+                test.invalidate(&ui);
+                test.update(&ui,None,"");
+                super::paths::show(&ui,true);
                 show(&ui, Settings::default());
                 ui.set_network_message("点击保存后生效。".into());
             }
@@ -203,6 +333,7 @@ pub(super) fn connect(ui: &Wizard) {
             },
             ("prefs", "scores") => match read(&ui) {
                 Ok(_) => {
+                    test.invalidate(&ui);
                     ui.set_workspace_view("scores".into());
                     ui.set_comparison("点击 Windows 预检，或填写受管实例名进行 Debian 实测。检测不会安装软件。".into());
                 }

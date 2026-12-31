@@ -10,7 +10,7 @@
 git config --local core.hooksPath .githooks
 ~~~
 
-先用 `git add` 暂存改动，再用 `git commit` 提交。钩子根据暂存内容决定是否递增，例如从 `0.1.0-rc.3` 升至 `0.1.0-rc.4`。三个平台共用提交中的版本号。
+先用 `git add` 暂存改动，再用 `git commit` 提交。钩子根据暂存内容决定是否递增。三个平台共用提交中的版本号。
 
 - 修改 `crates/`、`assets/`、`catalog/`、`locales/`、`templates/`、`.cargo/` 或根目录的 `Cargo.toml`、`Cargo.lock`、`rust-toolchain.toml` 会触发递增。
 - 仅修改 GitHub 的 `.github/workflows/`、CNB 的 `.cnb.yml`、Gitee 的 `.workflow/`、`scripts/ci/` 下的构建脚本和资源、`.githooks/` 或 `scripts/release-version.sh` 也会触发递增。同一提交只递增一次。
@@ -21,7 +21,7 @@ git config --local core.hooksPath .githooks
 
 ## 发布正式版
 
-1. 按[首次启用步骤](index.md)配置三个平台，确认候选版已通过[验收](../development/testing.md)。从已审核的 RC 提交创建发布分支，确保工作区干净。在仓库根目录运行以下命令，将 `0.1.0-rc.3` 转为 `0.1.0`。
+1. 按[首次启用步骤](index.md)配置三个平台，确认候选版已通过[验收](../development/testing.md)。从已审核的 RC 提交创建发布分支，确保工作区干净。在仓库根目录运行以下命令，将候选版转为正式版。
 
 ~~~sh
 bash scripts/release-version.sh stable
@@ -34,13 +34,14 @@ git diff
 cargo metadata --locked --format-version 1 > /dev/null
 git add Cargo.toml Cargo.lock crates/engine/src/compatible-releases.txt CHANGELOG.md
 git diff --cached
-git commit -m "release: v0.1.0"
+version=$(sed -n 's/^version = "\([^"]*\)".*/\1/p' Cargo.toml | head -1)
+git commit -m "release: v$version"
 ~~~
 
-3. 通过 PR 合并到 [GitHub](github.md) 的 `main`。PR 阶段仅验证构建。合并后核对正式标签 `v0.1.0` 和发行版，确认未标为预发布且四个附件齐全。合并可能改变提交 SHA，将合并后 GitHub `main` 的同一提交同步到 [CNB](cnb.md) 和 [Gitee](gitee.md)。
+3. 通过 PR 合并到 [GitHub](github.md) 的 `main`。PR 阶段仅验证构建。合并后核对正式标签 `vX.Y.Z` 和发行版，确认未标为预发布且四个附件齐全。合并可能改变提交 SHA，将合并后 GitHub `main` 的同一提交同步到 [CNB](cnb.md) 和 [Gitee](gitee.md)。
 4. 等三站发布完成再推进 `main`。登记各站的标签、提交、发行地址和摘要。标签应指向同一提交，各站独立构建的文件摘要可能不同。
 
-钩子只递增 RC 序号，正式版、alpha 和 beta 均需人工选择。开始下一轮开发时，显式设置新版本（如 `0.1.1-rc.1`），运行 `cargo metadata --format-version 1 > /dev/null` 同步锁文件，并重新审核兼容名单。
+钩子只递增 RC 序号，正式版、alpha 和 beta 均需人工选择。开始下一轮开发时，显式设置新版本（如 `X.Y.Z-rc.1`），运行 `cargo metadata --format-version 1 > /dev/null` 同步锁文件，并重新审核兼容名单。
 
 兼容名单用于识别格式兼容的已完成实例、Linux 助手标记和诊断快照。更改这些格式时，需同时审核兼容规则并补充迁移测试。未完成的安装任务仍按原有迁移条件检查。
 
@@ -53,12 +54,12 @@ git commit -m "release: v0.1.0"
 
 ## 下载校验
 
-以正式版 `v0.1.0` 为例，从同一个发行版下载 `wslctl.exe`、`wslctl-cli.exe`、`wslctl-0.1.0-windows-x64.zip` 和 `SHA256SUMS` 到空目录。ZIP 包含两个未签名程序、双语手册、MIT 许可证、第三方声明、fnm 对应源码及 `BUILD.txt`。
+从同一个发行版下载 `wslctl.exe`、`wslctl-cli.exe`、`wslctl-<version>-windows-x64.zip` 和 `SHA256SUMS` 到空目录。ZIP 包含两个未签名程序、双语手册、MIT 许可证、第三方声明、fnm 对应源码及 `BUILD.txt`。
 
 ~~~sh
 sha256sum --check SHA256SUMS
-unzip -t wslctl-0.1.0-windows-x64.zip
-unzip -p wslctl-0.1.0-windows-x64.zip BUILD.txt
+unzip -t wslctl-*-windows-x64.zip
+unzip -p wslctl-*-windows-x64.zip BUILD.txt
 ~~~
 
 核对包内版本和源码 SHA 与已批准的提交是否一致。按 [Windows 校验步骤](../guide/installation.md)再次检查解压后的程序。单独记录实机验收情况、构建结果和下载校验结果。

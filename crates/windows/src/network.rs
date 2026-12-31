@@ -59,13 +59,22 @@ fn run(choice: Option<(Option<AptSource>, Selection, bool)>) -> crate::Result<Va
         .map_err(|_| crate::Failure::new("catalog", "catalog.invalid", "网络检测清单无效"))?;
     let context = checks::context(&catalog, choice);
     let runtime = crate::host::runtime().unwrap_or(crate::Runtime::Unknown);
-    let proxy = crate::preferences::load()?.endpoint(false)?;
+    let settings = crate::preferences::load()?;
     Ok(checks::inspect(
         &catalog,
         context.as_ref(),
         runtime,
         crate::host::online_distributions,
-        |url, kind| download::https::probe(proxy.as_deref(), url, kind),
+        |url, kind| {
+            download::https::probe(
+                settings
+                    .proxy_for(url)
+                    .map_err(|_| download::Error::Metadata)?
+                    .as_deref(),
+                url,
+                kind,
+            )
+        },
     ))
 }
 

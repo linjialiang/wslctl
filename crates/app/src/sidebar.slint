@@ -66,6 +66,7 @@ component SidebarAction inherits Rectangle {
 export component Sidebar inherits Rectangle {
     in property <int> active-tab;
     in property <bool> locked;
+    in property <bool> restricted;
     in property <bool> administrator;
     in property <bool> can-elevate;
     in property <bool> resuming;
@@ -83,11 +84,11 @@ export component Sidebar inherits Rectangle {
         x: 76px; y: 48px; height: 17px; vertical-alignment: center;
         text: "Windows  ·  x64"; font-size: 12px; color: #a6bfd2;
     }
-    for offset in [81px, root.height - 169px]: Rectangle {
+    for offset in [81px, root.height - 204px]: Rectangle {
         x: 22px; y: offset; width: parent.width - 44px; height: 1px; background: #31495d;
     }
     for group[index] in [Ui.instances, Ui.development, Ui.maintenance]: Text {
-        x: 24px; y: [91px, 260px, 354px][index]; height: 21px; vertical-alignment: center;
+        x: 24px; y: [91px, 260px, 324px][index]; height: 21px; vertical-alignment: center;
         text: group; color: #99b6cb; font-size: 12px; font-weight: 600;
     }
     // Keep keyboard order aligned with the visible groups, independent of the route IDs.
@@ -97,16 +98,16 @@ export component Sidebar inherits Rectangle {
         { route: 2, top: 186px, label: Ui.backup, icon: @image-url("../assets/navigation/backup.svg") },
         { route: 3, top: 221px, label: Ui.uninstall, icon: @image-url("../assets/navigation/uninstall.svg") },
         { route: 4, top: 285px, label: Ui.software, icon: @image-url("../assets/navigation/software.svg") },
-        { route: 8, top: 320px, label: Ui.proxy, icon: @image-url("../assets/navigation/proxy.svg") },
-        { route: 5, top: 379px, label: Ui.doctor, icon: @image-url("../assets/navigation/doctor.svg") },
-        { route: 6, top: 414px, label: Ui.reports, icon: @image-url("../assets/navigation/reports.svg") },
-        { route: 7, top: 449px, label: Ui.recovery, icon: @image-url("../assets/navigation/recovery.svg") },
+        { route: 5, top: 349px, label: Ui.doctor, icon: @image-url("../assets/navigation/doctor.svg") },
+        { route: 6, top: 384px, label: Ui.reports, icon: @image-url("../assets/navigation/reports.svg") },
+        { route: 7, top: 419px, label: Ui.recovery, icon: @image-url("../assets/navigation/recovery.svg") },
+        { route: 8, top: root.height - 194px, label: Ui.proxy, icon: @image-url("../assets/navigation/settings.svg") },
         { route: 9, top: root.height - 159px, label: Ui.about, icon: @image-url("../assets/navigation/about.svg") },
     ]: SidebarAction {
         x: 12px; y: item.top; width: parent.width - 24px;
         icon: item.icon; label: item.label;
         active: item.route == root.active-tab;
-        enabled: !root.locked;
+        enabled: !root.locked && (!root.restricted || (item.route != 1 && item.route != 3));
         activated => { root.navigate(item.route); }
     }
     if !root.administrator: SidebarAction {

@@ -208,7 +208,7 @@ pub(crate) fn resume(
         return Err(crate::Failure::new(
             "guest",
             "base.apt.inspect",
-            "无法核实 dpkg 软件包状态或审计结果。请到「故障恢复」检查原实例。",
+            "无法核实 dpkg 软件包状态或审计结果。请到「修复与续装」检查原实例。",
         ));
     };
     if !clean || p.pending || p.damaged {
@@ -216,9 +216,9 @@ pub(crate) fn resume(
             "guest",
             "base.apt.interrupted",
             if p.ca.pending() {
-                "ca-certificates 尚未配置完成。请到「故障恢复」检查原实例，确认完成待配置的软件包并复检后再继续。"
+                "ca-certificates 尚未配置完成。请到「修复与续装」检查原实例，确认完成待配置的软件包并复检后再继续。"
             } else {
-                "dpkg 软件包状态异常。请到「故障恢复」检查原实例，复检通过后再继续。"
+                "dpkg 软件包状态异常。请到「修复与续装」检查原实例，复检通过后再继续。"
             },
         ));
     }

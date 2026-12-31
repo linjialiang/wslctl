@@ -105,6 +105,10 @@ pub fn execute(req: Request, dry: bool) -> Result<Value> {
 }
 
 #[cfg(all(windows, target_arch = "x86_64"))]
+pub fn start(name: &str, id: &str) -> Result<()> {
+    crate::host::manager::library::start(name, id)
+}
+#[cfg(all(windows, target_arch = "x86_64"))]
 pub fn login(token: &str) -> Result<()> {
     crate::host::manager::library::login(token)
 }

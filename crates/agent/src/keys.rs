@@ -93,7 +93,11 @@ fn unchanged(a: &Metadata, b: &Metadata) -> bool {
         && a.len() == b.len()
 }
 
+#[cfg(test)]
 fn install(parent: &File, uid: u32, public: &str) -> io::Result<()> {
+    update(parent, uid, public, false)
+}
+fn update(parent: &File, uid: u32, public: &str, revoke: bool) -> io::Result<()> {
     require(ssh::payload(public).is_some())?;
     check_home(parent, uid)?;
     match fs::mkdirat(parent, ".ssh", Mode::RWXU) {
@@ -111,15 +115,29 @@ fn install(parent: &File, uid: u32, public: &str) -> io::Result<()> {
             .read_to_end(&mut bytes)?;
         require(unchanged(snapshot, &fd.metadata()?))?;
     }
-    match ssh::authorized(&bytes, public) {
-        Some(true) => return Ok(()),
-        Some(false) => (),
-        None => return Err(io::ErrorKind::InvalidData.into()),
+    let found = ssh::authorized(&bytes, public).ok_or(io::ErrorKind::InvalidData)?;
+    if revoke {
+        if !found {
+            return Ok(());
+        }
+        let owned = format!("{public} wslctl");
+        let mut next = Vec::new();
+        for line in bytes.split_inclusive(|b| *b == b'\n') {
+            if line.strip_suffix(b"\n").unwrap_or(line) != owned.as_bytes() {
+                next.extend_from_slice(line);
+            }
+        }
+        require(ssh::authorized(&next, public) == Some(false))?;
+        bytes = next;
+    } else {
+        if found {
+            return Ok(());
+        }
+        if !bytes.is_empty() && bytes.last() != Some(&b'\n') {
+            bytes.push(b'\n');
+        }
+        writeln!(&mut bytes, "{public} wslctl")?;
     }
-    if !bytes.is_empty() && bytes.last() != Some(&b'\n') {
-        bytes.push(b'\n');
-    }
-    writeln!(&mut bytes, "{public} wslctl")?;
     require(bytes.len() <= ssh::MAX_AUTHORIZED)?;
     // The directory stays pinned even if an ancestor is renamed. Never stage
     // the updated file in a shared or cross-filesystem temporary directory.
@@ -150,7 +168,7 @@ fn install(parent: &File, uid: u32, public: &str) -> io::Result<()> {
     require(result == bytes)
 }
 
-fn apply() -> io::Result<()> {
+fn apply(revoke: bool) -> io::Result<()> {
     require(
         std::env::args_os().len() == 2
             && std::fs::read_to_string("/proc/sys/kernel/osrelease")?
@@ -158,22 +176,37 @@ fn apply() -> io::Result<()> {
                 .contains("microsoft"),
     )?;
     let mut input = Vec::new();
-    io::stdin().lock().take(1025).read_to_end(&mut input)?;
-    require(input.len() <= 1024)?;
+    io::stdin().lock().take(4097).read_to_end(&mut input)?;
+    require(input.len() <= 4096)?;
     let req: Authorization = serde_json::from_slice(&input)?;
     require(getuid() == geteuid() && getuid().as_raw() == req.uid)?;
     let mut passwd = String::new();
     File::open("/etc/passwd")?
         .take(ssh::MAX_PASSWD as u64 + 1)
         .read_to_string(&mut passwd)?;
-    let path = ssh::home(&passwd, &req.user, req.uid).ok_or(io::ErrorKind::InvalidData)?;
-    let parent = home(Path::new(path), req.uid)?;
-    install(&parent, req.uid, &req.public)
+    let user = wslctl_protocol::accounts::users(&passwd)
+        .and_then(|users| {
+            users
+                .into_iter()
+                .find(|u| u.uid == req.uid && u.name == req.user)
+        })
+        .ok_or(io::ErrorKind::InvalidData)?;
+    let parent = home(Path::new(&user.home), req.uid)?;
+    update(&parent, req.uid, &req.public, revoke)
 }
 
 pub(super) fn entry() -> ExitCode {
-    if apply().is_ok() {
+    if apply(false).is_ok() {
         println!("authorized");
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+pub(super) fn revoke() -> ExitCode {
+    if apply(true).is_ok() {
+        println!("revoked");
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
@@ -250,6 +283,22 @@ mod tests {
         stdfs::set_permissions(&path, stdfs::Permissions::from_mode(0o600)).unwrap();
         stdfs::set_permissions(&dir, stdfs::Permissions::from_mode(0o750)).unwrap();
         assert!(install(&parent, uid, KEY).is_err());
+    }
+    #[test]
+    fn revoke_preserves_unrelated_and_refuses_unowned() {
+        let _guard = crate::TEST_FORK_BARRIER.read().unwrap();
+        let (t, parent, uid) = fixture();
+        install(&parent, uid, KEY).unwrap();
+        let file = t.path().join(".ssh/authorized_keys");
+        stdfs::write(&file, format!("# example\n{KEY} wslctl\n# other")).unwrap();
+        update(&parent, uid, KEY, true).unwrap();
+        assert_eq!(stdfs::read(&file).unwrap(), b"# example\n# other");
+        stdfs::write(&file, format!("{KEY} outside")).unwrap();
+        assert!(update(&parent, uid, KEY, true).is_err());
+        assert_eq!(
+            stdfs::read_to_string(&file).unwrap(),
+            format!("{KEY} outside")
+        );
     }
     #[test]
     fn concurrent_installer_does_not_truncate() {

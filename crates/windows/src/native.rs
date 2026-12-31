@@ -1,5 +1,6 @@
 //! Win32 boundary. Caller supplies validated paths and a fixed command vocabulary.
 #![allow(unsafe_code)]
+pub(crate) mod proxy;
 use super::{Failure, Result};
 use std::{
     mem::size_of,
@@ -421,7 +422,11 @@ pub fn checkpoint() -> Result<()> {
 }
 
 pub fn dpapi(input: &[u8], protect: bool) -> Result<Vec<u8>> {
-    if input.is_empty() || input.len() > 4096 {
+    dpapi_bounded(input, protect, 4096)
+}
+
+pub(super) fn dpapi_bounded(input: &[u8], protect: bool, limit: usize) -> Result<Vec<u8>> {
+    if input.is_empty() || input.len() > limit {
         return Err(err());
     }
     let data = CRYPT_INTEGER_BLOB {
@@ -506,80 +511,52 @@ pub fn window_icons(handle: isize) -> bool {
     }
 }
 pub fn select_directory(owner: isize) -> Result<Option<String>> {
-    use windows_sys::Win32::System::Com::{
-        COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize,
-    };
-    let mut path = vec![0u16; 32768];
-    let mut display = [0u16; 260];
-    // SAFETY: modal call on the GUI thread. The buffers remain live until
-    // return, the PIDL is shell allocated and COM calls are balanced.
-    unsafe {
-        let sta = CoInitializeEx(null_mut(), COINIT_APARTMENTTHREADED as u32) >= 0;
-        let info = BROWSEINFOW {
-            hwndOwner: owner as HWND,
-            pszDisplayName: display.as_mut_ptr(),
-            lpszTitle: windows_sys::core::w!("请选择本地磁盘上的空目录"),
-            ulFlags: BIF_RETURNONLYFSDIRS
-                | BIF_NONEWFOLDERBUTTON
-                | if sta { BIF_NEWDIALOGSTYLE } else { 0 },
-            ..Default::default()
-        };
-        let pidl = SHBrowseForFolderW(&info);
-        let result = if pidl.is_null() {
-            Ok(None)
-        } else {
-            let ok =
-                SHGetPathFromIDListEx(pidl, path.as_mut_ptr(), path.len() as u32, GPFIDL_DEFAULT);
-            CoTaskMemFree(pidl.cast());
-            if ok == 0 {
-                Err(err())
-            } else {
-                path.iter()
-                    .position(|ch| *ch == 0)
-                    .and_then(|i| String::from_utf16(&path[..i]).ok())
-                    .map(Some)
-                    .ok_or_else(err)
-            }
-        };
-        if sta {
-            CoUninitialize();
-        }
-        result
-    }
+    pick(owner, true)
 }
 pub fn select_msi(owner: isize) -> Result<Option<String>> {
-    use windows_sys::Win32::UI::Controls::Dialogs::*;
-    let mut buffer = vec![0u16; 32768];
-    let mut dialog = OPENFILENAMEW {
-        lStructSize: size_of::<OPENFILENAMEW>() as u32,
-        hwndOwner: owner as HWND,
-        lpstrFilter: windows_sys::core::w!("WSL x64 MSI\0*.msi\0"),
-        lpstrTitle: windows_sys::core::w!("选择 Microsoft WSL x64 安装包"),
-        lpstrFile: buffer.as_mut_ptr(),
-        nMaxFile: buffer.len() as u32,
-        Flags: OFN_EXPLORER
-            | OFN_FILEMUSTEXIST
-            | OFN_PATHMUSTEXIST
-            | OFN_NOCHANGEDIR
-            | OFN_DONTADDTORECENT
-            | OFN_HIDEREADONLY,
-        ..Default::default()
-    };
-    // SAFETY: synchronous call on the owning GUI thread. The writable buffer
-    // and double-NUL-terminated filter outlive the native file dialog.
+    pick(owner, false)
+}
+fn pick(owner: isize, folder: bool) -> Result<Option<String>> {
+    use windows::Win32::{Foundation::HWND, System::Com::*, UI::Shell::*};
+    use windows::core::w;
+    // SAFETY: this synchronous IFileOpenDialog is created and released on the
+    // owning UI thread. All COM interfaces drop before CoUninitialize.
     unsafe {
-        if GetOpenFileNameW(&mut dialog) == 0 {
-            return if CommDlgExtendedError() == 0 {
-                Ok(None)
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED)
+            .ok()
+            .map_err(|_| err())?;
+        let result = (|| -> windows::core::Result<Option<String>> {
+            let dialog: IFileOpenDialog =
+                CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+            let common = dialog.GetOptions()?
+                | FOS_FORCEFILESYSTEM
+                | FOS_FORCESHOWHIDDEN
+                | FOS_NOCHANGEDIR
+                | FOS_DONTADDTORECENT
+                | FOS_PATHMUSTEXIST;
+            if folder {
+                dialog.SetOptions(common | FOS_PICKFOLDERS)?;
             } else {
-                Err(err())
-            };
-        }
+                dialog.SetOptions(common | FOS_FILEMUSTEXIST)?;
+                dialog.SetFileTypes(&[Common::COMDLG_FILTERSPEC {
+                    pszName: w!("Microsoft WSL x64 MSI"),
+                    pszSpec: w!("*.msi"),
+                }])?;
+            }
+            if let Err(e) = dialog.Show(Some(HWND(owner as _))) {
+                if e.code().0 as u32 == 0x800704c7 {
+                    return Ok(None);
+                }
+                return Err(e);
+            }
+            let path = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+            let result = path.to_string();
+            CoTaskMemFree(Some(path.0.cast()));
+            Ok(Some(result?))
+        })();
+        CoUninitialize();
+        result.map_err(|_| err())
     }
-    let len = buffer.iter().position(|n| *n == 0).ok_or_else(err)?;
-    String::from_utf16(&buffer[..len])
-        .map(Some)
-        .map_err(|_| err())
 }
 pub fn open_folder(dir: &Path) -> Result<()> {
     let path = wide(dir.as_os_str());

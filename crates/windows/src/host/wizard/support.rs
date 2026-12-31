@@ -50,6 +50,7 @@ fn write_pending(token: &str) -> Result<(Store, Task)> {
         return Err(changed());
     }
     install::verify(&t)?;
+    crate::nat::require_running(t.registration.as_deref().ok_or_else(invalid)?)?;
     Ok((store, t))
 }
 pub fn registered_progress(token: &str) -> Result<(Target, String)> {
@@ -57,6 +58,7 @@ pub fn registered_progress(token: &str) -> Result<(Target, String)> {
     Ok((t.target, t.registration.ok_or_else(invalid)?))
 }
 pub fn abandon_for_removal(token: &str, id: &str) -> Result<()> {
+    crate::nat::require()?;
     if registered_progress(token)?.1 != id {
         return Err(changed());
     }
@@ -64,6 +66,7 @@ pub fn abandon_for_removal(token: &str, id: &str) -> Result<()> {
     reset_progress(token).map(drop)
 }
 pub fn confirm_release(token: &str) -> Result<()> {
+    crate::nat::require()?;
     let (store, mut t) = write_pending(token)?;
     if t.release_confirmed || t.codename.as_deref() == Some("trixie") || t.base_user.is_none() {
         return Err(changed());
@@ -163,6 +166,7 @@ fn move_marker(t: &Task, from: &str, to: &str) -> Result<()> {
     Ok(())
 }
 pub(super) fn resolve_locked(store: &Store, t: &Task, user: Option<&str>) -> Result<()> {
+    crate::nat::require_running(t.registration.as_deref().ok_or_else(invalid)?)?;
     let binding = check_markers(t)?;
     if collision(t, &binding)?.is_none() {
         return Err(changed());
@@ -198,6 +202,7 @@ pub(super) fn resolve_locked(store: &Store, t: &Task, user: Option<&str>) -> Res
     Ok(())
 }
 pub fn resolve_account(token: &str, user: Option<&str>) -> Result<()> {
+    crate::nat::require()?;
     let (store, t) = write_pending(token)?;
     resolve_locked(&store, &t, user)
 }
@@ -471,6 +476,7 @@ fn inspect_health(t: &Task, repair_result: Option<(i32, bool)>) -> Result<Inspec
     })
 }
 pub fn inspect_guest(token: Option<&str>, name: &str) -> Result<Value> {
+    crate::nat::require()?;
     crate::diagnostics::trace(
         "inspect-guest",
         || {
@@ -485,6 +491,7 @@ pub fn inspect_guest(token: Option<&str>, name: &str) -> Result<Value> {
     )
 }
 pub fn repair_guest(token: &str, kind: &str) -> Result<Value> {
+    crate::nat::require()?;
     crate::diagnostics::trace(
         "repair-guest",
         || {
@@ -495,7 +502,30 @@ pub fn repair_guest(token: &str, kind: &str) -> Result<Value> {
                 return Err(repair_error());
             }
             progress::send(Event::Stage("修复目标实例包管理器"));
-            let write = repair_args(kind, false)?;
+            let mut write = repair_args(kind, false)?;
+            let flags;
+            if kind == "dependencies" {
+                let keys = install::probe(
+                    &t,
+                    &[
+                        "/usr/bin/env",
+                        "-i",
+                        "PATH=/usr/bin:/bin",
+                        "/usr/bin/apt-config",
+                        "dump",
+                        "--format",
+                        "%f%n",
+                    ],
+                )?;
+                if keys.code != 0 || !wslctl_protocol::apt_routes_supported(&keys.text) {
+                    return Err(repair_error());
+                }
+                let route = crate::preferences::guest_endpoint(
+                    t.registration.as_deref().ok_or_else(repair_error)?,
+                )?;
+                flags = wslctl_protocol::apt_proxy_args(route.as_deref());
+                write.extend(flags.iter().map(String::as_str));
+            }
             let code = install::probe_timeout(&t, &write, 0)?.code;
             // Even on a failed repair retain both native exit and fresh health.
             crate::diagnostics::repair_exit(code);

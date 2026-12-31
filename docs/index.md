@@ -10,7 +10,7 @@ Install and manage Windows Subsystem for Linux on Windows x64. Use the wizard fo
 | Prepare WSL only | [Platform setup and restart](guide/platform.md) |
 | Bring back an existing system | [Link a VHDX](guide/instances.md) or [restore a TAR backup](guide/backup.md) |
 | Configure an instance | [Software](guide/software.md), [SSH](guide/ssh.md) or [network](guide/network.md) |
-| Resume after an interruption | [Recovery](guide/recovery.md) and [diagnostics](reference/diagnostics.md) |
+| Resume after an interruption | [Repair & resume](guide/recovery.md) and [diagnostics](reference/diagnostics.md) |
 | Automate a workflow | [CLI reference](reference/cli.md) |
 
 ## Work on wslctl

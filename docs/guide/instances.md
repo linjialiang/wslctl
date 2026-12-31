@@ -1,6 +1,22 @@
 # Manage instances
 
-Use the instance list to match the full name, folder, management status and current state. A name can be reused by Windows after removal. wslctl also checks the registration ID, version, account and location before changing an instance.
+## Check WSL 2 networking
+
+Use the network badge in the title bar to check the configured mode and the mode reported by WSL. Opening the wizard leaves stopped distributions alone. **Start and verify** explicitly starts the named distribution. After explicit verification, a stopped distribution can reuse the result until Windows restarts. A running distribution is checked again before changes. New systems can prepare WSL before the first guest check.
+
+When a different mode is detected, you can inspect instances, export diagnostics, change app preferences and back up data. Save open work first. **Switch to NAT** backs up an existing `%USERPROFILE%\.wslconfig` alongside it and sets `networkingMode=nat`. This affects all your WSL 2 distributions. Restart WSL or Windows manually and check again. A policy, unsupported WSL version or fallback to VirtioProxy can prevent NAT from taking effect.
+
+~~~powershell
+.\wslctl-cli.exe network show --json
+.\wslctl-cli.exe network set-nat --dry-run
+.\wslctl-cli.exe network set-nat --yes
+# After restarting WSL or Windows
+.\wslctl-cli.exe network verify-nat --distro Debian-work
+~~~
+
+## Inspect an instance
+
+Use **My instances** to start or stop an instance. Open **Manage** to inspect details, manage accounts, toggle sign-in startup and back up an instance. A name can be reused by Windows after removal. wslctl also checks the registration ID, version, account and location before changing an instance.
 
 | Status | Available workflow |
 | --- | --- |
@@ -10,11 +26,11 @@ Use the instance list to match the full name, folder, management status and curr
 | Linked | Back up the original disk. Individual removal is blocked, bulk removal skips it and platform purge is blocked |
 | Protected or unknown | Investigate ownership before attempting changes |
 
-WSL DevKit 3.0.0-alpha.26 has a separate state directory. Continue its pending tasks and manage its keys with that program. Ordinary DevKit distributions appear as external. Preserve DevKit's original disk protection records so wslctl can recognize previously linked disks. If identity or protection is uncertain, stop and verify the original disk.
+WSL DevKit has a separate state directory. Continue its pending tasks and manage its keys with that program. Ordinary DevKit distributions appear as external. Preserve DevKit's original disk protection records so wslctl can recognize previously linked disks. If identity or protection is uncertain, stop and verify the original disk.
 
 ## Set the default instance
 
-Running `wsl` opens the default instance for the current Windows account. In **My instances**, a green **Default** badge marks the current choice. Select **Set as default** on the target row and wait for the list to refresh.
+Running `wsl` opens the default instance for the current Windows account. In **My instances**, a green **Default** badge marks the current choice. Open **Manage** and select **Set as default** on the target row and wait for the list to refresh.
 
 You can select a verified managed, external, restored or linked instance whether it is running or stopped. Changing the default leaves all instances in their current state and preserves sign-in settings. App-internal and unverified instances are ineligible.
 

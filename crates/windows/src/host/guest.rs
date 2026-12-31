@@ -129,6 +129,12 @@ impl Guest<'_> {
         req: &mut Request,
     ) -> Result<Receipt> {
         loop {
+            if action != Action::Check {
+                self.identity()?;
+                req.proxy = crate::preferences::guest_endpoint(
+                    self.0.registration.as_deref().ok_or_else(invalid)?,
+                )?;
+            }
             let result = self.invoke_once(c, action, user, req);
             req.refresh = false;
             match result {
@@ -242,7 +248,7 @@ impl Guest<'_> {
             let (code, message) = match issue {
                 AptIssue::Lock => (
                     "base.apt.lock",
-                    "其他进程占用包管理器锁。等待其完成，在故障恢复中复检，勿删除锁文件。",
+                    "其他进程占用包管理器锁。等待其完成，在修复与续装中复检，勿删除锁文件。",
                 ),
                 AptIssue::Disk => (
                     "base.apt.disk",
@@ -250,19 +256,19 @@ impl Guest<'_> {
                 ),
                 AptIssue::Interrupted => (
                     "base.apt.interrupted",
-                    "dpkg 存在未配置的软件包。请到故障恢复检查并确认修复。",
+                    "dpkg 存在未配置的软件包。请到修复与续装检查并确认修复。",
                 ),
                 AptIssue::Dependency => (
                     "base.apt.dependency",
-                    "软件包依赖损坏。请到故障恢复检查可用的修复方案。",
+                    "软件包依赖损坏。请到修复与续装检查可用的修复方案。",
                 ),
                 AptIssue::RemovalRequired => (
                     "base.apt.removal-required",
-                    "操作需要移除已安装的软件，已停止。请在故障恢复检查依赖，工具不会自动移除软件包。",
+                    "操作需要移除已安装的软件，已停止。请在修复与续装检查依赖，工具不会自动移除软件包。",
                 ),
                 AptIssue::Configure => (
                     "base.apt.configure",
-                    "dpkg 配置失败。请到「故障恢复」检查目标实例，确认修复并复检后再继续。",
+                    "dpkg 配置失败。请到「修复与续装」检查目标实例，确认修复并复检后再继续。",
                 ),
                 AptIssue::Timeout => (
                     "base.apt.timeout",
@@ -270,7 +276,7 @@ impl Guest<'_> {
                 ),
                 AptIssue::Unknown => (
                     "base.apt.unknown",
-                    "无法可靠判断 APT 失败原因。请在故障恢复检查目标实例，保留报告。",
+                    "无法可靠判断 APT 失败原因。请在修复与续装检查目标实例，保留报告。",
                 ),
                 AptIssue::AccountUid => (
                     "account.uid",
@@ -342,7 +348,7 @@ impl Guest<'_> {
             };
             let message = match id {
                 "docker" if req.gitea.is_some() => {
-                    "Docker 或 Gitea 核验失败，请检查镜像源、端口占用、同名容器和持久化目录。"
+                    "Docker 或 Gitea 核验失败。请检查端口和容器，确认 Docker 服务的 HTTPS 代理与 WSL 代理一致且未绕行，或预先导入已核验的镜像。"
                 }
                 "docker" => "Docker 核验失败，请检查服务、镜像源和现有 daemon.json 配置。",
                 _ => "基础组件未通过，请核对失败组件、网络和实例状态",
@@ -490,7 +496,6 @@ fn request(task: &Task, sw: &Software, mode: &str, refresh: bool) -> Result<Requ
     };
     if mode != "check" {
         req.sources = crate::preferences::resolve(&sw.sources)?;
-        req.proxy = crate::preferences::guest_proxy()?;
         crate::diagnostics::software_route(&req.sources);
     }
     req.sources.docker = sw
@@ -520,6 +525,9 @@ pub(super) fn base(
     previous: Option<&Software>,
 ) -> Result<Value> {
     available()?;
+    if mode != "check" {
+        crate::nat::require_running(task.registration.as_deref().ok_or_else(invalid)?)?;
+    }
     crate::diagnostics::apt_source(task.software.apt_source);
     if mode == "resume"
         && matches!(

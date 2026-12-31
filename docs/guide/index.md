@@ -1,5 +1,13 @@
 # Getting started
 
+## Find a task
+
+- **Preflight checks** checks virtualization, disk space and WSL prerequisites. Check the [NAT indicator](instances.md) before making changes.
+- **Export diagnostics** saves a local snapshot or diagnostic archive to help investigate failures. Review it before sharing.
+- **Repair & resume** inspects pending setup and offers the appropriate recovery action.
+- **Settings** lets you browse for the installation root and backup folder. Paste a path in the address bar to jump to a hidden folder. Defaults are `%LOCALAPPDATA%\wslctl\instances` and `%LOCALAPPDATA%\wslctl\backups`. **Restore defaults** changes the draft. **Save** applies the folders and network settings to subsequent work.
+- Select text and press **Ctrl+C** to copy. Use **Ctrl+V** to paste in editable fields. Dismiss dialogs with Esc or a click outside. The [one-time account summary](ssh.md) needs explicit acknowledgment.
+
 Use a regular Windows account to [verify and open the application](installation.md). The wizard starts in English. Open the language menu in the upper right and select **简体中文** to switch languages. The wizard keeps the current form and task and remembers your choice. The CLI defaults to English independently. Use `--lang zh-CN` for one command.
 
 ## Inspect before changing anything
@@ -21,6 +29,6 @@ A successful diagnostic means the report was collected. Check `prerequisitesMet`
 - After reinstalling Windows, [link an existing VHDX](instances.md) or [restore an archive](backup.md). Preserve the source first.
 - For an interrupted job, [resume it](recovery.md) under the original user.
 
-Select [**Proxy settings**](network.md) in the sidebar to configure downloads. **About & credits** near the bottom of the sidebar shows the version, author and acknowledgments. Both pages open in the right pane.
+Select [**Settings**](network.md) in the sidebar to configure downloads. **About & credits** near the bottom of the sidebar shows the version, author and acknowledgments. Both pages open in the right pane.
 
 If you need administrator privileges, save your work and select **Run as admin** at the bottom of the sidebar. Verify the program path in UAC and use the same account. Select the intended instance again in the new window. A green **Administrator** indicator replaces the button.

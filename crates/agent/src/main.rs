@@ -14,6 +14,18 @@ fn main() -> std::process::ExitCode {
     {
         return keys::entry();
     }
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|v| v == wslctl_protocol::accounts::REVOKE)
+    {
+        return keys::revoke();
+    }
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|v| v == wslctl_protocol::accounts::MANAGE)
+    {
+        return linux::manage::entry();
+    }
     linux::entry()
 }
 #[cfg(not(target_os = "linux"))]

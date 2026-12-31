@@ -1036,3 +1036,114 @@ fn component_names_follow_the_language_without_changing_ids() {
         assert!(en[group].to_string().contains("Zsh autosuggestions"));
     }
 }
+
+#[test]
+fn accounts_require_explicit_id_and_protect_secrets_and_destructive_operations() {
+    for args in [
+        &[
+            "accounts", "password", "--distro", "Demo", "--uid", "1000", "--yes",
+        ][..],
+        &[
+            "accounts",
+            "password",
+            "--distro",
+            "Demo",
+            "--uid",
+            "1000",
+            "--password",
+            "test-invalid-input",
+        ],
+        &[
+            "accounts",
+            "delete",
+            "--distro",
+            "Demo",
+            "--uid",
+            "0",
+            "--confirm-user",
+            "root",
+            "--yes",
+        ],
+        &[
+            "accounts",
+            "shell",
+            "--distro",
+            "Demo",
+            "--uid",
+            "0",
+            "--shell",
+            "/bin/bash",
+        ],
+        &[
+            "accounts", "delete", "--distro", "Demo", "--uid", "1010", "--yes",
+        ],
+        &[
+            "accounts", "ssh", "--distro", "Demo", "--port", "0", "--yes",
+        ],
+        &["ssh-keys", "--distro", "Demo", "--root", "--uid", "1000"],
+        &[
+            "ssh-keys", "--distro", "Demo", "--clear", "--rotate", "--yes",
+        ],
+        &["ssh-keys", "--distro", "Demo", "--delete-files", "--yes"],
+        &["ssh-keys", "--distro", "Demo", "--bind", "a.pub"],
+        &[
+            "ssh-keys",
+            "--distro",
+            "Demo",
+            "--clear",
+            "--passphrase-stdin",
+            "--yes",
+        ],
+    ] {
+        let mut args = args.to_vec();
+        args.push("--json");
+        let receipt = invoke(&args, 2);
+        assert_eq!(receipt["errorCode"], "cli.invalid");
+        assert!(!receipt.to_string().contains("test-invalid-input"));
+    }
+    #[cfg(not(windows))]
+    for args in [
+        &["accounts", "list", "--distro", "Demo", "--json"][..],
+        &[
+            "accounts",
+            "ssh",
+            "--distro",
+            "Demo",
+            "--port",
+            "2223",
+            "--dry-run",
+            "--json",
+        ],
+        &[
+            "accounts",
+            "create",
+            "--distro",
+            "Demo",
+            "--user",
+            "dev",
+            "--shell",
+            "/bin/bash",
+            "--dry-run",
+            "--json",
+        ],
+        &[
+            "ssh-keys", "--distro", "Demo", "--uid", "1001", "--rotate", "--yes", "--json",
+        ],
+    ] {
+        assert_eq!(invoke(args, 1)["errorCode"], "windows.unsupported");
+    }
+}
+
+#[test]
+fn nat_switch_requires_explicit_consent_and_verification_requires_one_target() {
+    for options in [
+        &["set-nat"][..],
+        &["set-nat", "--yes", "--dry-run"],
+        &["verify-nat"],
+        &["verify-nat", "--distro", "A", "--distro", "B"],
+    ] {
+        let mut args = vec!["network", "--json"];
+        args.extend_from_slice(options);
+        assert_eq!(invoke(&args, 2)["errorCode"], "cli.invalid");
+    }
+}

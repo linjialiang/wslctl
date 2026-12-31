@@ -2,16 +2,17 @@
 
 [简体中文](README-CN.md) · [User guide](docs/guide/index.md) · [CLI reference](docs/reference/cli.md) · [Build from source](docs/development/index.md)
 
-Manage Windows Subsystem for Linux from a Windows x64 wizard or the command line. Install WSL, create a managed Debian development environment, register another distribution, or reconnect a backed-up WSL 2 disk. Manage each instance's software, startup, SSH keys and backups separately.
+Manage Windows Subsystem for Linux from a Windows x64 wizard or the command line. Install WSL, create a managed Debian development environment, register another distribution, or reconnect a backed-up WSL 2 disk. Manage each instance's software, startup, users, SSH access and backups separately.
 
 ## Download and verify
 
-Open **Releases** in the wslctl repository on GitHub, Gitee or CNB. For a release candidate, look for the prerelease tag (for example, `v0.1.0-rc.2`). Download `wslctl-<version>-windows-x64.zip` and `SHA256SUMS` from the same release. The ZIP includes both programs, which must stay together for the CLI to configure sign-in startup. The local Gitea repository stores source only.
+Open **Releases** in the wslctl repository on GitHub, Gitee or CNB. For a release candidate, look for the prerelease tag. Download `wslctl-<version>-windows-x64.zip` and `SHA256SUMS` from the same release. The ZIP includes both programs, which must stay together for the CLI to configure sign-in startup. The local Gitea repository stores source only.
 
-For version 0.1.0-rc.2, run these commands from the download folder. Compare the first hash with the ZIP entry before extraction, then run the other two from the extracted folder and compare both executable hashes. Stop on a mismatch. The initial build is unsigned.
+Run these commands from the download folder. Compare the first hash with the ZIP entry before extraction, then run the other two from the extracted folder and compare both executable hashes. Stop on a mismatch. Check the signing status in the release notes.
 
 ~~~powershell
-certutil -hashfile wslctl-0.1.0-rc.2-windows-x64.zip SHA256
+$archive = Read-Host "ZIP"
+certutil -hashfile "$archive" SHA256
 certutil -hashfile wslctl.exe SHA256
 certutil -hashfile wslctl-cli.exe SHA256
 ~~~
@@ -21,8 +22,10 @@ certutil -hashfile wslctl-cli.exe SHA256
 Use Windows 10/11 x64 (build 19041 or later) with hardware virtualization, Internet access and at least 4 GiB free for the target. Save your work before changing Windows features. Feature activation and platform updates can require an administrator and a reboot.
 
 1. Open `wslctl.exe`. Choose **English** or **简体中文** from the language menu in the upper right. The wizard remembers your choice for your Windows account.
-2. Select **System check** in the sidebar. Prepare the WSL platform if required, then select a distribution, an unused name and a local folder.
-3. For managed Debian, review the Linux account, package source and selected tools before confirming. Keep the program in place through any restart.
+2. Select **Preflight checks** in the sidebar. Prepare the WSL platform if required, then select a distribution, an unused name and a local folder.
+3. Check **Settings** for storage folders, proxy and download sources. The application checks [WSL 2 NAT](docs/guide/instances.md) before setup.
+4. For managed Debian, review the Linux account, package source and selected tools before confirming. Keep the program in place through any restart.
+5. Choose your [accounts and SSH access](docs/guide/ssh.md). SSH defaults to port 22. Choose an available port per instance. Save the one-time credentials before acknowledging. An exported CSV contains plaintext passwords.
 
 When installing Git, the daily account defaults to saving HTTPS credentials in **plaintext**. Clear that option to opt out. You can also [host Gitea](docs/guide/software.md) in a local Docker container. Select it explicitly to enable the server. [Docker Hub downloads](docs/guide/network.md) use the official source by default, with DaoCloud and 1ms available per instance.
 
@@ -38,7 +41,7 @@ For automation, use `wslctl-cli.exe`. It defaults to English on every invocation
 
 ## Project
 
-wslctl starts a separate product line from WSL DevKit 3.0.0-alpha.26. Existing DevKit installations remain under their original manager. The reported Windows 11 LTSC installation success concerns that earlier build. See the [acceptance procedure](docs/development/testing.md) for wslctl.
+wslctl starts a separate product line from WSL DevKit. Existing DevKit installations remain under their original manager. The reported Windows 11 LTSC installation success concerns that earlier build. See the [acceptance procedure](docs/development/testing.md) for wslctl.
 
 [Contributing](AGENTS.md) · [Publishing](docs/ci/release.md) · [Changelog](CHANGELOG.md)
 

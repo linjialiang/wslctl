@@ -27,7 +27,7 @@ PR 验证和发布流水线的 `build@gcc` 任务均默认申请 **2C4G**。两�
 
 ## 发布与验证
 
-如 Gitee 缺少 `v0.1.0-rc.2`，请[先补发该版本](#补发历史预发布版本)。发布新版本时，把[已审核的提交](release.md)推送到 `main`。在 Gitee Go 中打开 **wslctl Windows release**，查看带有 `[gitee/release]` 前缀的日志。
+如 Gitee 缺少历史版本，请[先补发该版本](#补发历史预发布版本)。发布新版本时，把[已审核的提交](release.md)推送到 `main`。在 Gitee Go 中打开 **wslctl Windows release**，查看带有 `[gitee/release]` 前缀的日志。
 
 1. 流水线检查两个变量是否已设置，准备 Linux 工具链并核对检出信息。`GITEE_COMMIT` 必须是与 `HEAD` 一致的完整提交 SHA。即使 `GITEE_REPO` 是显示名称，`origin` 仍须与配置的 Gitee 仓库匹配。由于 PR 的 `GITEE_BRANCH` 和 `GITEE_COMMIT` 可能指向目标分支和提交，发布脚本会额外检查并拒绝 PR。
 2. 测试、Windows 交叉编译和 ZIP 校验均通过后，流水线才会进入 `Publish Windows release` 阶段。
@@ -36,32 +36,12 @@ PR 验证和发布流水线的 `build@gcc` 任务均默认申请 **2C4G**。两�
 
 ## 补发历史预发布版本
 
-Gitee 的 `main` 已越过这两个版本的原始提交。如缺少 `v0.1.0-rc.2`，请先暂停发布触发器，待原标签和附件补齐后再同步代码或重新运行发布流水线。禁止将历史版本标在最新提交上。
-
-| GitHub 原始发行版 | 原始提交 | 本地目录 |
-| --- | --- | --- |
-| [v0.1.0-rc.1](https://github.com/linjialiang/wslctl/releases/tag/v0.1.0-rc.1) | `0a78d778f41d5fbd9e4f3fe43d40086227698989` | `dist/gitee-rc1/` |
-| [v0.1.0-rc.2](https://github.com/linjialiang/wslctl/releases/tag/v0.1.0-rc.2) | `6a85152e7f97bed9009de07435b880b6e705a3e1` | `dist/gitee-rc2/` |
-
-1. 核对 GitHub 标签和发行说明中的 `Source`，确认两者均与表中的完整提交 SHA 一致，且 Gitee 仓库已有该提交。任何一项不符就停止。
-2. 将 GitHub 该版本的两个 EXE、Windows x64 ZIP 和 `SHA256SUMS` 原样保存到对应目录。从仓库根目录执行以下检查，按版本选择 `rc=2` 或 `rc=1`。确认 `BUILD.txt` 中的版本和提交均一致后再继续。
+暂停发布触发器，在 [GitHub 发行版](https://github.com/linjialiang/wslctl/releases)中核实原标签、发布记录和原始提交，确认该提交也存在于 Gitee。从同一个发行版下载两个 EXE、ZIP 和摘要清单至空目录。先与可信副本核对清单，再验证附件。
 
 ~~~sh
-(
-  set -e
-  rc=2
-  case "$rc" in
-    1) manifest=fb59036e369e7b5ba76d49b3944a5c9579d8094616a05c679c5efb0159f48234 ;;
-    2) manifest=38f9934df8b40c494605516bf4a1ccea76592f44ec04cf543f2ef896f8757033 ;;
-    *) exit 1 ;;
-  esac
-  cd "dist/gitee-rc$rc"
-  echo "$manifest  SHA256SUMS" | sha256sum -c -
-  sha256sum -c SHA256SUMS
-  unzip -tq "wslctl-0.1.0-rc.$rc-windows-x64.zip"
-  unzip -p "wslctl-0.1.0-rc.$rc-windows-x64.zip" BUILD.txt
-)
+sha256sum -c SHA256SUMS
+unzip -tq wslctl-*-windows-x64.zip
+unzip -p wslctl-*-windows-x64.zip BUILD.txt
 ~~~
 
-3. 获得补发授权后，先核对 Gitee 的[标签](https://gitee.com/linjialiang/wslctl/tags)和[发行版](https://gitee.com/linjialiang/wslctl/releases)。仅在标签缺失时按原提交创建并回读标签。若已有标签指向其他提交、发行说明不匹配或同名附件的内容不同，立即停止，保留原有内容。
-4. 如缺少发行版，使用已核对的标签[创建预发布版本](https://help.gitee.com/repository/release/create)，保留原发行说明的 `Source` 行和完整校验清单。只补传缺失附件，最后传 `SHA256SUMS`。将四个附件重新下载到空目录并重复校验，确认标签仍指向原提交。
+核对 `BUILD.txt` 中的原始提交和版本。获批后只在原始提交上补建缺少的标签，创建对应的预发布记录并补齐缺失附件。遇到冲突立即停止。最后上传 `SHA256SUMS`，重新下载并验证四个附件后再恢复触发器。

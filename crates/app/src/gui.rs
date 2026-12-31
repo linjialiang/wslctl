@@ -4,6 +4,8 @@ mod gitea;
 mod keys;
 mod library;
 mod manager;
+mod nat;
+mod paths;
 mod pause;
 mod preferences;
 mod recovery;
@@ -25,7 +27,7 @@ use wslctl_windows::{
     progress::{self, Event},
     wizard::{self, Job, Outcome},
 };
-slint::slint! {export {Wizard,OptionRow,InstanceRow,ArchiveRow,TaskRow,PlatformState} from "src/wizard.slint";}
+slint::slint! {export {Wizard,OptionRow,InstanceRow,ArchiveRow,TaskRow,PlatformState,AccountRow} from "src/wizard.slint";}
 
 fn language(chinese: bool) -> Language {
     if chinese {
@@ -397,6 +399,9 @@ fn finish(ui: &Wizard, out: Result<Outcome>, auto: bool) {
     }
     distribution::clear(ui);
     runtime::clear(ui);
+    if matches!(&out, Err(e) if e.reason == "network.nat-required") {
+        ui.invoke_nat_action("blocked".into());
+    }
     ui.set_online_failure(matches!(&out, Err(e) if e.reason.starts_with("windows.wsl-online-")));
     ui.invoke_poll();
     ui.invoke_end_steps(
@@ -430,13 +435,6 @@ fn finish(ui: &Wizard, out: Result<Outcome>, auto: bool) {
         }
         Ok(Outcome::Done(data)) => {
             result_rows(ui, &data);
-            if !ui.get_selected_registration().is_empty()
-                && data["passed"]
-                    .as_array()
-                    .is_some_and(|items| items.iter().any(|id| id == "ssh"))
-            {
-                keys::open(ui, &ui.get_distro(), &ui.get_selected_registration(), false);
-            }
             let missing = data["deferredComponents"]
                 .as_array()
                 .into_iter()
@@ -640,7 +638,7 @@ fn launch(ui: &Wizard, job: Job, owner: Option<String>) {
     let auto = job.auto;
     thread::spawn(move || {
         let target = job.target.clone();
-        let install = !job.configure;
+        let install = !job.configure && !job.update;
         let picker = weak.clone();
         let recovery = weak.clone();
         let chooser = weak.clone();
@@ -663,7 +661,8 @@ fn launch(ui: &Wizard, job: Job, owner: Option<String>) {
         );
         let completed_task = match &out {
             Ok(Outcome::Done(v))
-                if v["verified"] == false
+                if install
+                    || v["verified"] == false
                     || v["gitea"].is_object()
                     || v["passed"].as_array().is_some_and(|items| {
                         items.iter().any(|id| id == "ssh" || id == "gitea")
@@ -761,7 +760,17 @@ fn launch(ui: &Wizard, job: Job, owner: Option<String>) {
                 Err(e) => log(&ui, e.message),
                 _ => (),
             }
+            let installed = install && matches!(&out, Ok(Outcome::Done(_)));
             finish(&ui, out, auto);
+            if installed {
+                keys::finish(
+                    &ui,
+                    &target.distro,
+                    &ui.get_selected_registration(),
+                    &target.location,
+                    false,
+                );
+            }
             if let Some(c) = cause
                 && ui.get_problem()
             {
@@ -791,6 +800,100 @@ fn initial(flag: Option<&str>, arg: Option<String>) -> Result<(Option<Job>, Opti
         _ => Err(super::bad("启动参数无效")),
     }
 }
+fn start_route(ui: &Wizard, flag: Option<&str>, arg: Option<String>) -> bool {
+    if !ui.get_nat_locked()
+        && matches!(flag, None | Some("--wizard-manager"))
+        && wizard::purge_waiting()
+    {
+        restart::show(ui, restart::PURGE, false);
+    }
+
+    if ui.get_nat_locked() {
+        ui.set_page(3);
+        ui.invoke_manage("refresh".into());
+    } else if matches!(flag, Some("--wizard-platform" | "--wizard-update")) {
+        // Only a bound platform token may request UAC on the next boot.
+        if flag == Some("--wizard-update") && !ui.get_administrator() {
+            return false;
+        }
+        let Some(saved) = arg
+            .as_deref()
+            .filter(|_| matches!(wizard::pending(None), Ok(None)))
+            .and_then(|token| wizard::restore_platform(Some(token)))
+        else {
+            return false;
+        };
+        library::restore(ui, saved, arg);
+    } else if flag == Some("--wizard-manager") {
+        use wizard::ManagerPage;
+        let request = wizard::manager_page(arg.as_deref().unwrap_or_default());
+        match request {
+            Ok(_) if !matches!(wizard::pending(None), Ok(None)) => recovery::show(ui),
+            Ok(page) => {
+                ui.set_page(3);
+                ui.invoke_manage(
+                    match page {
+                        ManagerPage::Home => "refresh",
+                        ManagerPage::Software => "apps",
+                        ManagerPage::Archives => "archives",
+                        ManagerPage::Install => "install",
+                        ManagerPage::Doctor => "doctor",
+                        ManagerPage::Reports => "reports",
+                        ManagerPage::Removals => "removals",
+                        ManagerPage::Review => "refresh-review",
+                        ManagerPage::Recovery => "recovery",
+                    }
+                    .into(),
+                )
+            }
+            Err(e) => {
+                ui.set_blocked(true);
+                ui.set_page(2);
+                ui.set_problem(true);
+                ui.set_headline("未切换到管理员模式".into());
+                ui.set_detail(e.message.into());
+                ui.set_status(e.reason.into());
+            }
+        }
+    } else {
+        match initial(flag, arg) {
+            Err(_) if flag.is_none() || flag == Some("--wizard-login") => recovery::show(ui),
+            Err(e) => finish(ui, Err(e), false),
+            Ok((None, _)) => {
+                if let Some(saved) = wizard::restore_platform(None) {
+                    library::restore(ui, saved, None);
+                } else {
+                    ui.invoke_manage("refresh".into());
+                }
+            }
+            Ok((Some(job), owner)) => {
+                ui.set_source_choice(repair::choice(job.software.apt_source));
+                ui.set_resuming(job.resume.is_some());
+                ui.set_distro(job.target.distro.clone().into());
+                ui.set_user(job.user.clone().unwrap_or_default().into());
+                ui.set_location(job.target.location.clone().into());
+                ui.set_minimal(job.user.is_none());
+                ui.set_auto(job.auto);
+
+                if flag.is_some() {
+                    launch(ui, job, owner)
+                } else if let Some(token) = job.resume.as_deref() {
+                    pause::remember(ui, token);
+                    match wizard::waiting_install(token) {
+                        Ok(Some(registered)) => restart::install(ui, registered, false, false),
+                        Ok(None) => (),
+                        Err(_) if flag.is_none() || flag == Some("--wizard-login") => {
+                            recovery::show(ui)
+                        }
+                        Err(e) => finish(ui, Err(e), false),
+                    }
+                }
+            }
+        }
+    }
+    true
+}
+
 pub fn open(flag: Option<&str>, arg: Option<String>) -> ExitCode {
     wizard::prepare_window();
     let Ok(ui) = Wizard::new() else {
@@ -798,6 +901,7 @@ pub fn open(flag: Option<&str>, arg: Option<String>) -> ExitCode {
     };
     setup_language(&ui);
     ui.set_administrator(wizard::is_administrator());
+    paths::connect(&ui);
     preferences::connect(&ui);
     let selected = software::connect(&ui);
     keys::connect(&ui);
@@ -1059,11 +1163,18 @@ pub fn open(flag: Option<&str>, arg: Option<String>) -> ExitCode {
                 ui.invoke_preferences("close".into());
                 return CloseRequestResponse::KeepWindowShown;
             }
+            if matches!(ui.get_panel().as_str(), "nat" | "instance") {
+                ui.set_panel("".into());
+                return CloseRequestResponse::KeepWindowShown;
+            }
             if ui.get_panel() == "gitea" {
                 ui.invoke_gitea_action("close".into());
                 return CloseRequestResponse::KeepWindowShown;
             }
-            if ui.get_panel() == "keys" {
+            if ui.get_panel() == "credentials" {
+                return CloseRequestResponse::KeepWindowShown;
+            }
+            if matches!(ui.get_panel().as_str(), "keys" | "account-plan") {
                 ui.invoke_ssh_action("close".into());
                 return CloseRequestResponse::KeepWindowShown;
             }
@@ -1157,93 +1268,18 @@ pub fn open(flag: Option<&str>, arg: Option<String>) -> ExitCode {
     restart::connect(&ui);
     library::connect(&ui);
     manager::connect(&ui, selected.clone());
-    if matches!(flag, None | Some("--wizard-manager")) && wizard::purge_waiting() {
-        restart::show(&ui, restart::PURGE, false);
-    }
-
-    if matches!(flag, Some("--wizard-platform" | "--wizard-update")) {
-        // Only a bound platform token may request UAC on the next boot.
-        if flag == Some("--wizard-update") && !ui.get_administrator() {
-            return ExitCode::FAILURE;
-        }
-        let Some(saved) = arg
-            .as_deref()
-            .filter(|_| matches!(wizard::pending(None), Ok(None)))
-            .and_then(|token| wizard::restore_platform(Some(token)))
-        else {
-            return ExitCode::FAILURE;
-        };
-        library::restore(&ui, saved, arg);
-    } else if flag == Some("--wizard-manager") {
-        use wizard::ManagerPage;
-        let request = wizard::manager_page(arg.as_deref().unwrap_or_default());
-        match request {
-            Ok(_) if !matches!(wizard::pending(None), Ok(None)) => recovery::show(&ui),
-            Ok(page) => {
-                ui.set_page(3);
-                ui.invoke_manage(
-                    match page {
-                        ManagerPage::Home => "refresh",
-                        ManagerPage::Software => "apps",
-                        ManagerPage::Archives => "archives",
-                        ManagerPage::Install => "install",
-                        ManagerPage::Doctor => "doctor",
-                        ManagerPage::Reports => "reports",
-                        ManagerPage::Removals => "removals",
-                        ManagerPage::Review => "refresh-review",
-                        ManagerPage::Recovery => "recovery",
-                    }
-                    .into(),
-                )
-            }
-            Err(e) => {
-                ui.set_blocked(true);
-                ui.set_page(2);
-                ui.set_problem(true);
-                ui.set_headline("未切换到管理员模式".into());
-                ui.set_detail(e.message.into());
-                ui.set_status(e.reason.into());
-            }
-        }
-    } else {
-        match initial(flag, arg) {
-            Err(_) if flag.is_none() || flag == Some("--wizard-login") => recovery::show(&ui),
-            Err(e) => finish(&ui, Err(e), false),
-            Ok((None, _)) => {
-                if let Some(saved) = wizard::restore_platform(None) {
-                    library::restore(&ui, saved, None);
-                } else {
-                    ui.invoke_manage("refresh".into());
-                }
-            }
-            Ok((Some(job), owner)) => {
-                ui.set_source_choice(repair::choice(job.software.apt_source));
-                ui.set_resuming(job.resume.is_some());
-                ui.set_distro(job.target.distro.clone().into());
-                ui.set_user(job.user.clone().unwrap_or_default().into());
-                ui.set_location(job.target.location.clone().into());
-                ui.set_minimal(job.user.is_none());
-                ui.set_auto(job.auto);
-
-                if flag.is_some() {
-                    launch(&ui, job, owner)
-                } else if let Some(token) = job.resume.as_deref() {
-                    pause::remember(&ui, token);
-                    match wizard::waiting_install(token) {
-                        Ok(Some(registered)) => restart::install(&ui, registered, false, false),
-                        Ok(None) => (),
-                        Err(_) if flag.is_none() || flag == Some("--wizard-login") => {
-                            recovery::show(&ui)
-                        }
-                        Err(e) => finish(&ui, Err(e), false),
-                    }
-                }
-            }
-        }
-    }
+    nat::connect(&ui);
+    ui.set_nat_busy(true);
+    ui.set_nat_locked(true);
+    ui.set_nat_state("checking".into());
+    ui.set_page(3);
     let weak = ui.as_weak();
     ui.on_start(move || {
         let Some(ui) = weak.upgrade() else { return };
+        if ui.get_nat_locked() {
+            ui.set_panel("nat".into());
+            return;
+        }
         if ui.get_restart_modal()
             || ui.get_discard_modal()
             || ui.get_restarting()
@@ -1318,6 +1354,13 @@ pub fn open(flag: Option<&str>, arg: Option<String>) -> ExitCode {
                 ui.set_setup(3);
                 return;
             }
+            if !ui.get_configuring() && keys::offer(&ui, &target, None) {
+                return;
+            }
+            if !ui.get_configuring() && ui.get_key_ssh() {
+                // Configure the selected port before sshd starts.
+                software.selection.toggle("ssh", false);
+            }
             if let Some(id) = git {
                 software.protected = match wslctl_windows::protect(&id) {
                     Ok(v) => v,
@@ -1340,7 +1383,7 @@ pub fn open(flag: Option<&str>, arg: Option<String>) -> ExitCode {
                     job.auto = ui.get_auto();
                     return launch(&ui, job, None);
                 }
-                _ => return message(&ui, "进度已更改，请到故障恢复重新检测。", true),
+                _ => return message(&ui, "进度已更改，请到修复与续装重新检测。", true),
             }
         }
         let job = Job {
@@ -1364,7 +1407,24 @@ pub fn open(flag: Option<&str>, arg: Option<String>) -> ExitCode {
     if ui.show().is_err() {
         return ExitCode::FAILURE;
     }
-    if slint::run_event_loop().is_err() {
+    let flag = flag.map(str::to_owned);
+    let failed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let failure = failed.clone();
+    let weak = ui.as_weak();
+    thread::spawn(move || {
+        let status = wslctl_windows::nat::detect();
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            nat::display(&ui, status, true);
+            if !ui.get_nat_locked() {
+                ui.set_page(0);
+            }
+            if !start_route(&ui, flag.as_deref(), arg) {
+                failure.store(true, std::sync::atomic::Ordering::Relaxed);
+                let _ = ui.hide();
+            }
+        });
+    });
+    if slint::run_event_loop().is_err() || failed.load(std::sync::atomic::Ordering::Relaxed) {
         ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS

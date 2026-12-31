@@ -8,11 +8,12 @@ Use Windows 10 or 11 x64, build 19041 or later, with hardware virtualization. Al
 
 1. Open the **Releases** page in the wslctl repository on GitHub, Gitee or CNB. Select the intended version. Pre-release labels such as `alpha` identify builds under test.
 2. Download `wslctl-<version>-windows-x64.zip` and `SHA256SUMS` from that same platform and release. Use the downloadable build assets. The platform's source snapshot contains code.
-3. Compare the full ZIP digest in a Windows terminal. For 0.1.0-rc.2, run the first command below. After a match, extract into a private, stable folder. Run the last two commands in that folder. Match each digest to the correct file.
+3. Compare the full ZIP digest in a Windows terminal. Run the first command below. After a match, extract into a private, stable folder. Run the last two commands in that folder. Match each digest to the correct file.
 4. Stop if the source or digest cannot be verified. The first build is unsigned. Use an authorized, recoverable test machine for validation.
 
 ~~~powershell
-certutil -hashfile wslctl-0.1.0-rc.2-windows-x64.zip SHA256
+$archive = Read-Host "ZIP"
+certutil -hashfile "$archive" SHA256
 certutil -hashfile wslctl.exe SHA256
 certutil -hashfile wslctl-cli.exe SHA256
 ~~~

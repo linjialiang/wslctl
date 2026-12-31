@@ -1,22 +1,68 @@
-# SSH keys
+# Accounts and SSH access
 
-For a newly registered distribution, run `wsl.exe -d Ubuntu-lab` from a regular Windows terminal and finish first-run account setup. For managed Debian, select and verify the SSH component if you want to run a server. Key authorization alone changes neither the service nor firewall rules.
+## Manage local users
 
-## Authorize a public key
+Open **My instances → Manage → Accounts**. Inspecting a stopped instance asks for permission to start it. The list includes root and verified local users with UIDs of 1000 or higher, excluding reserved accounts. Users with interactive login disabled are included. Refresh after creating an account in a terminal to see the actual UID, login shell and password status.
 
-1. Select the instance and open SSH keys. Inspect the account. This starts the selected WSL 2 instance and reads its default user and UID.
-2. Confirm the account and choose to create or reuse its key. A new Ed25519 key may be protected with a passphrase. An empty passphrase leaves the private key unencrypted.
-3. Confirm the public key fingerprint and authorization. Check the listening service and test the actual connection independently. An unknown listening port can mean that process information was unavailable.
+- Choose **Add user**, enter an unused username and select an available shell. The new account starts with password login disabled and receives no automatic sudo or Docker privileges.
+- Choose **Edit** to reset a password, generate a random one, enter your own or manage keys. **Disable password** disables password authentication and keeps authorized keys. Existing passwords cannot be retrieved.
+- Choose another login shell for a daily user. Both `false` and `nologin` block interactive sign-in. Adding Zsh later preserves an explicit shell choice.
+- **Set as default** changes the instance’s default login. Restart that instance if needed. Review changes to the managed primary account and privileges first. See [Instances](instances.md) to choose which distribution Windows opens by default.
+- Before deleting a user, switch the default user, stop the user’s processes and confirm the exact username. The home folder remains. Root cannot be deleted.
 
 ~~~powershell
-.\wslctl-cli.exe ssh-keys --distro Ubuntu-lab --json
-.\wslctl-cli.exe ssh-keys --distro Ubuntu-lab --apply --yes --json
+.\wslctl-cli.exe accounts list --distro Debian-work --json
+.\wslctl-cli.exe accounts create --distro Debian-work --user alice --shell /bin/bash --yes
 ~~~
 
-The second command writes the public key after explicit authorization. For a new key use the wizard for a passphrase or add `--passphrase-stdin` and supply a single non-empty line through a secure pipe. Use `--root` on both commands only for a separately approved root identity. Server policy can still prohibit root login.
+List users again to confirm the UID. The following commands assume UID 1001 and an available Zsh shell.
 
-## Protect the key
+~~~powershell
+.\wslctl-cli.exe accounts shell --distro Debian-work --uid 1001 --shell /bin/zsh --yes
+.\wslctl-cli.exe accounts default --distro Debian-work --uid 1001 --yes
+~~~
 
-Keys are separated by WSL registration ID and Linux UID. For a user with UID 1000, the path is `%USERPROFILE%\.ssh\key\wslctl\<GUID>\uid-1000\id_ed25519`. The neighboring `.pub` file is public. Protect the private key, its `binding` record, user profile and any mounted Windows drives. Keep raw CLI output private. Restored disks may contain existing authorized keys.
+Use the wizard to set a password, or supply one line through a secure pipe to `accounts password` with `--distro`, `--uid`, `--password-stdin` and `--yes`. Keep credentials out of command arguments. Use `accounts disable-password` to disable passwords. For `accounts delete`, also supply `--confirm-user` and the exact username.
 
-For `ssh.account`, verify first-run setup and the default login. For `ssh.key` or `ssh.conflict`, preserve the files and check Windows permissions, Linux ownership and permissions on `.ssh` (0700) and `authorized_keys` (0600). Investigate links or unexpected entries before retrying.
+## Connect using a shortcut
+
+The installation wizard selects **Enable SSH shortcuts** by default. You can also choose **Set up SSH** in Accounts. The default port is `22`. Each instance needs its own port, shared by all its users. If port 22 is taken, choose a free one such as `2201`. Avoid ports used by Windows services and Gitea.
+
+Automatic setup requires an initialized WSL 2 instance running `systemd` as PID 1. Check with `cat /proc/1/comm` in the instance. Support depends on the installed packages and service configuration.
+
+- On Debian, Ubuntu and other systems with `apt-get`, setup installs `openssh-server` and `iproute2` if needed.
+- On Fedora and other systems with `dnf`, setup installs `openssh-server` and `iproute` if needed.
+- On other distributions, install `sshd` and `ss` first. The system must provide `ssh.service` or `sshd.service`, and OpenSSH must read `/etc/ssh/sshd_config.d/00-wslctl.conf`.
+
+Confirm to enable and restart the service. Setup checks the effective configuration and verifies that the service listens on the selected port alone. Root uses key-only SSH authentication. The tool does not add firewall exceptions. To connect to a running instance, use a Windows terminal.
+
+~~~powershell
+ssh debian-work-dev
+ssh debian-work-root
+~~~
+
+Aliases use lowercase `instance-username` names. Check the actual port, host verification and key authorization separately. Binding a key alone does not start the SSH service. If Windows cannot verify the running service, check the Windows OpenSSH client, WSL localhost forwarding and firewall rules. Investigate any host identity change before connecting. Keep host key checking enabled.
+
+## Authorize and rotate keys
+
+- **Create & authorize** generates an Ed25519 key. Select passphrase protection to encrypt the private key. Without a passphrase the key is stored unencrypted.
+- Reuse a managed key or authorize an existing `.pub` file. Keep the external private key yourself and make it available to the Windows SSH client, for example through an agent.
+- **Rotate key** replaces the managed key and updates authorization and the alias. **Clear key** removes the managed authorization and alias, retaining local key files by default. Select permanent removal only if you no longer need the managed pair. External files and manual configuration remain.
+- A managed private key for UID 1000 lives at `%USERPROFILE%\.ssh\key\wslctl\<GUID>\uid-1000\id_ed25519`. The adjacent `.pub` file is public. Protect the private key, binding record, Windows profile and backups. If ownership conflicts arise, preserve the files and check Windows permissions, the Linux account, `.ssh` (0700) and `authorized_keys` (0600).
+
+~~~powershell
+.\wslctl-cli.exe accounts ssh --distro Debian-work --port 22 --yes
+.\wslctl-cli.exe ssh-keys --distro Debian-work --uid 1000 --json
+.\wslctl-cli.exe ssh-keys --distro Debian-work --uid 1000 --apply --yes
+~~~
+
+For a new key, add `--passphrase-stdin` to supply a non-empty passphrase through a secure pipe. Use `--rotate` for rotation, `--bind C:\keys\alice.pub` for an existing public key and `--clear` for revocation. Each write requires `--yes`. Use `--root` or UID 0 only when explicitly managing the root account.
+
+## Recover an interrupted operation
+
+Open **Accounts → Refresh** and find the affected UID. You can also inspect the status with `accounts list --distro Debian-work --json`.
+
+- **Pending** (`pendingKey` is `true`) means a key operation is unfinished, even if the guest already has the public key. Choose **Edit → Retry key setup**, verify the UID, fingerprint and path, then confirm. This reuses the same key and passphrase. The CLI values `authorize`, `rotate` and `bind` in `pendingAction` correspond to `--apply`, `--rotate` and `--bind original-public-key-path`. An external public key must have the same path and contents as before.
+- Choose **Clear key** to cancel a pending operation, even if an external public key never reached the guest. This removes the authorizations and alias managed by the tool for this account. External files remain intact. Bind a different key afterwards if needed.
+- **Review** (`keyIssue` is present) pauses changes to the affected UID. For `accounts.config`, back up the Windows user's `.ssh/config` and check for duplicate Host entries and stale instance blocks. For other identity issues, verify the username, UID, home directory, ownership and permissions of the managed key folder. Keep the original files and refresh after resolving the issue. Other verified users remain available.
+- If user creation was interrupted and the installer cannot verify the new account's identity, it skips password setup and key authorization. Save any other credentials, acknowledge the notice, verify the UID and home directory, then set the password and keys manually. The optional local root password is generated only when locked or empty. Reset it manually if a password exists or its status is unknown.

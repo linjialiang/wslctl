@@ -136,6 +136,9 @@ fn zsh(user: &str, c: &Component, write: bool, req: &Request) -> Result<()> {
             }
         }
         run_as(account, &["cmp", "-s", &template, &path])?;
+        if super::manage::custom_shell(account)? {
+            continue;
+        }
         let ready =
             || -> Result<bool> { Ok(run(&["getent", "passwd", account])?.ends_with(":/bin/zsh")) };
         if write && !ready()? {

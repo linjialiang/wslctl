@@ -1,3 +1,4 @@
+mod accounts;
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod gui;
 mod keys;
@@ -213,10 +214,12 @@ enum Action {
     Gitea(GiteaCommand),
     #[command(about = wslctl_windows::i18n::text("检查指定实例的 SSH 登录密钥，默认只读。允许启动实例，首次初始化请先在终端完成"))]
     SshKeys(keys::Options),
+    #[command(subcommand, about=i18n::text("管理指定 WSL 2 实例的账号和 SSH 服务。检查会启动实例，变更需 --yes"))]
+    Accounts(accounts::Command),
     #[command(about = wslctl_windows::i18n::text("独立代理、下载源配置与测速"))]
     #[command(subcommand)]
     Network(network::Network),
-    #[command(about = wslctl_windows::i18n::text("故障恢复"))]
+    #[command(about = wslctl_windows::i18n::text("修复与续装"))]
     #[command(subcommand)]
     Recovery(Recovery),
     #[command(flatten)]
@@ -432,6 +435,7 @@ fn request(args: Args) -> Result<Value> {
             return Ok(json!({"mode":"gitea","stage":"initial-password"}));
         }
         Action::SshKeys(opts) => return keys::execute(opts),
+        Action::Accounts(cmd) => return accounts::execute(cmd),
         Action::Network(cmd) => return network::execute(cmd),
         Action::Library(cmd) => return library::execute(cmd),
         Action::Manage(cmd) => return manage::execute(cmd, args.json),
@@ -525,7 +529,8 @@ fn request(args: Args) -> Result<Value> {
                 plan["gitea"] = json!(config);
                 let items = selected.items(&c, false);
                 plan["base"] = json!(items);
-                plan["aptSource"] = json!(choices.source(AptSource::Ustc));
+                plan["aptSource"] =
+                    json!(choices.source(wslctl_windows::preferences::apt_default()));
                 plan["debianVersion"] = json!("from-instance");
                 plan["distribution"] = json!(distribution);
                 plan["components"] = json!(selected);
@@ -552,7 +557,11 @@ fn request(args: Args) -> Result<Value> {
                 if !args.json {
                     choices.warn(&selected);
                 }
-                software = choices.software(selected, args.json, AptSource::Ustc)?;
+                software = choices.software(
+                    selected,
+                    args.json,
+                    wslctl_windows::preferences::apt_default(),
+                )?;
                 base_user = user;
                 if !args.json {
                     eprintln!(
@@ -982,6 +991,7 @@ pub fn command_line() -> ExitCode {
             let recovery = match e.reason {
                 "instance.set-default" => "instances --json",
                 code if code.starts_with("ssh.") => "ssh-keys",
+                code if code.starts_with("accounts.") => "accounts list",
                 _ if e.code == 3 => "resume --yes",
                 _ if e.code == 2 => "--help",
                 "library.runtime-missing" | "library.runtime-update" | "library.prepare" => {

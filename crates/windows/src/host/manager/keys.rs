@@ -1,9 +1,8 @@
 //! One verified instance and account per operation. Private key material never
 //! crosses the WSL boundary. Publish a complete credential directory at once.
-use super::super::ssh_guest;
 use super::*;
 use crate::{
-    library::policy::{select, token},
+    accounts,
     ssh::{Request as KeyRequest, Status, material::*},
 };
 use std::{fs::OpenOptions, io::Write};
@@ -12,7 +11,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use zeroize::Zeroizing;
 
-fn open(path: &Path, dir: bool, write: bool, sid: &str) -> Result<File> {
+pub(super) fn open(path: &Path, dir: bool, write: bool, sid: &str) -> Result<File> {
     path_check(path)?;
     let file = OpenOptions::new()
         .read(true)
@@ -33,11 +32,17 @@ fn open(path: &Path, dir: bool, write: bool, sid: &str) -> Result<File> {
     }
     Ok(file)
 }
-fn exists(path: &Path) -> Result<bool> {
+pub(super) fn exists(path: &Path) -> Result<bool> {
     path_check(path)?;
     path.try_exists().map_err(|_| CONFLICT)
 }
-fn load(folder: &Path, sid: &str, scope: &str, user: &str, uid: u32) -> Result<Option<Pair>> {
+pub(super) fn load(
+    folder: &Path,
+    sid: &str,
+    scope: &str,
+    user: &str,
+    uid: u32,
+) -> Result<Option<Pair>> {
     if !exists(folder)? {
         return Ok(None);
     }
@@ -65,7 +70,7 @@ fn load(folder: &Path, sid: &str, scope: &str, user: &str, uid: u32) -> Result<O
     }
     Ok(Some(k))
 }
-fn publish(
+pub(super) fn publish(
     folder: &Path,
     sid: &str,
     scope: &str,
@@ -113,107 +118,86 @@ fn publish(
     Ok(loaded)
 }
 
+// Keep the original CLI/API receipt and use exactly the same authorization,
+// alias and UID safeguards as the account management UI.
 pub(crate) fn run(req: KeyRequest<'_>) -> Result<Status> {
-    wizard::platform::gate()?;
-    let h = WindowsManager {
-        state: native::local()?.join("state-v3"),
-        sid: native::sid()?,
-    };
-    path_check(&h.state.join("task.lock"))?;
-    let _guard = if req.apply {
-        Some(Store::lock(&h.state).map_err(|_| busy())?)
-    } else {
-        None
-    };
-    if wizard::checked_task(&h.state, &h.sid)?.is_some() {
-        return Err(busy());
-    }
-    let all = h.snapshot()?;
-    validate_snapshot(&all)?;
-    let i = select(&all, req.name, req.registration).map_err(|_| CONFLICT)?;
-    if i.version != 2 {
-        return Err(Failure::new(
-            "ssh",
-            "ssh.version",
-            "登录密钥管理需要 WSL 2 实例。",
-        ));
-    }
-    let target = Target {
-        distro: i.name.clone(),
-        location: i.location.clone(),
-    };
-    if identity(&target)? != i.id {
-        return Err(CONFLICT);
-    }
-    let scope = token(&h.sid, i);
-    let (user, uid) = ssh_guest::account(&i.id, req.root)?;
-    if (uid == 0) != req.root || (user == "root") != req.root {
-        return Err(CONFLICT);
-    }
-    let folder = native::profile()?
-        .join(r".ssh\key\wslctl")
-        .join(i.id.trim_matches(['{', '}']))
-        .join(format!("uid-{uid}"));
-    let mut key = load(&folder, &h.sid, &scope, &user, uid)?;
-    let preview = bind(&scope, &user, uid, key.as_ref());
-    if req.binding.is_some_and(|b| b != preview) {
-        return Err(CONFLICT);
-    }
-    let created = req.apply && key.is_none();
-    if req.apply {
-        if identity(&target)? != i.id {
-            return Err(CONFLICT);
-        }
-        if created {
-            key = Some(publish(
-                &folder,
-                &h.sid,
-                &scope,
-                &user,
-                uid,
-                req.passphrase,
-            )?);
-        } else if !req.passphrase.is_empty() {
-            return Err(Failure::new(
-                "ssh",
-                "ssh.exists",
-                "密钥已存在。补配会复用原密钥，请清空新密钥口令。",
-            ));
-        }
-    }
-    let authorized = if let Some(k) = key.as_ref() {
-        if identity(&target)? != i.id
-            || (req.apply && ssh_guest::account(&i.id, req.root)? != (user.clone(), uid))
-        {
-            return Err(CONFLICT);
-        }
-        if req.apply {
-            let current = load(&folder, &h.sid, &scope, &user, uid)?.ok_or(CONFLICT)?;
-            if bind(&scope, &user, uid, Some(k)) != bind(&scope, &user, uid, Some(&current)) {
-                return Err(CONFLICT);
+    let before = accounts::list(req.name, req.registration)?;
+    let account = before
+        .users
+        .iter()
+        .find(|u| {
+            if req.root {
+                u.uid == 0
+            } else {
+                u.default && u.uid != 0
             }
-        }
-        ssh_guest::authorize(&i.id, &user, uid, &k.public, req.apply)?
-    } else {
-        false
-    };
-    if req.apply && !authorized {
+        })
+        .ok_or_else(|| {
+            error(
+                "ssh",
+                "ssh.account",
+                "未找到可确认的登录账号。请先完成发行版首次初始化，核对默认普通用户后再补配密钥。",
+            )
+        })?;
+    account.verified()?;
+    if !wslctl_protocol::accounts::interactive(&account.shell)
+        || req.binding.is_some_and(|b| b != account.binding)
+    {
         return Err(CONFLICT);
     }
-    let port = ssh_guest::listening(&i.id);
-    if identity(&target)? != i.id {
+    let uid = account.uid;
+    let name = &account.name;
+    let dir = native::profile()?
+        .join(r".ssh\key\wslctl")
+        .join(before.registration.trim_matches(['{', '}']))
+        .join(format!("uid-{uid}"));
+    let sid = native::sid()?;
+    let old = load(&dir, &sid, &before.scope, name, uid)?;
+    let created = req.apply && old.is_none();
+    let after = req
+        .apply
+        .then(|| {
+            accounts::apply(
+                req.name,
+                req.registration,
+                &before,
+                accounts::Action::Authorize(uid, req.passphrase),
+            )
+        })
+        .transpose()?;
+    let snapshot = after.as_ref().unwrap_or(&before);
+    let user = snapshot
+        .users
+        .iter()
+        .find(|u| u.uid == uid && u.name == *name)
+        .ok_or(CONFLICT)?;
+    let key = load(&dir, &sid, &snapshot.scope, name, uid)?;
+    if req.apply && (!user.authorized || key.is_none())
+        || user.binding != bind(&snapshot.scope, name, uid, key.as_ref())
+    {
         return Err(CONFLICT);
     }
     Ok(Status {
-        created,
-        authorized,
-        encrypted: key.as_ref().is_some_and(|k| k.encrypted),
-        public_key: key.as_ref().map(|k| k.public.clone()),
-        fingerprint: key.as_ref().map(|k| k.fingerprint.clone()),
-        binding: bind(&scope, &user, uid, key.as_ref()),
-        identity_file: folder.join("id_ed25519").to_string_lossy().into_owned(),
-        listening_port: port,
-        user,
+        user: user.name.clone(),
         uid,
+        created,
+        authorized: user.authorized,
+        encrypted: user.encrypted,
+        fingerprint: (!user.fingerprint.is_empty()).then(|| user.fingerprint.clone()),
+        public_key: if user.public_key.is_empty() {
+            None
+        } else {
+            let raw = checked_read(Path::new(&user.public_key))?.ok_or(CONFLICT)?;
+            Some(accounts::alias::canonical(
+                std::str::from_utf8(&raw).map_err(|_| CONFLICT)?,
+            )?)
+        },
+        binding: user.binding.clone(),
+        listening_port: snapshot.port,
+        identity_file: if user.public_key.is_empty() {
+            dir.join("id_ed25519").to_string_lossy().into_owned()
+        } else {
+            user.private_key.clone()
+        },
     })
 }

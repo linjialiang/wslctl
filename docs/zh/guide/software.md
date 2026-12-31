@@ -1,6 +1,6 @@
 # 软件与开发工具
 
-受管 Debian 基础配置包括日常账号、`~/project`、sudo 组、systemd 和 WSL 默认用户。新账号密码初始锁定，如需密码可在发行版中交互设置。开户时可能重启所选实例。
+受管 Debian 基础配置包括日常账号、`~/project`、sudo 组、systemd 和 WSL 默认用户。基础安装初始锁定密码，向导会在[账号设置](ssh.md)时为新日常用户生成密码。开户时可能重启所选实例。
 
 ## 选择组件
 
@@ -16,7 +16,7 @@
 | --- | --- |
 | Oh My Zsh | 自动带入 Git 和 Zsh。自动建议与语法高亮只依赖 Zsh |
 | Git | 提示输入提交姓名与邮箱。自动化用 `--git-identity-stdin` 读取含 `name` 和 `email` 的单行 JSON |
-| SSH | 安装服务。[Windows 登录密钥](ssh.md)需另行授权 |
+| SSH | 安装服务。可在[账号管理](ssh.md)中设置端口和管理密钥 |
 | Docker Engine | 日常账号加入 docker 组后具有相当于 root 的权限。可为整个实例选择 [Docker Hub 来源](network.md) |
 | Compose、Buildx 或 Gitea | 任选一项都会自动带入本地 Docker Engine。Gitea 运行在独立容器中 |
 | pnpm | 依赖 Node.js LTS，后者依赖 fnm |
@@ -71,7 +71,7 @@ wsl 管家按固定摘要核验 Gitea 29.0.0 的 Linux x64 镜像，启动 `wslc
 
 ## 补装缺少的软件
 
-在「软件管理」选择一个受管实例。使用 0.1.0-rc.1 等兼容旧版的实例时，可按提示确认升级管理助手，或在核对目标后执行 `upgrade-agent --distro Debian-work --yes`。单独升级助手会保留原有 Git 和 Docker 设置。
+在「软件管理」选择一个受管实例。使用兼容的旧版实例时，可按提示确认升级管理助手，或在核对目标后执行 `upgrade-agent --distro Debian-work --yes`。单独升级助手会保留原有 Git 和 Docker 设置。
 
 核对已装、暂缓和新增项。已验证的组件保持选中，可单独修改 Git 凭据保存选项和 Docker 镜像源。按提示重新输入 Git 提交身份，使用 `check --distro Debian-work --profile base --user dev --json` 核验。
 

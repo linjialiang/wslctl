@@ -1,4 +1,6 @@
-# Troubleshooting
+# Repair & resume
+
+Choose **Repair & resume** for a saved or failed installation. Use **Preflight checks** to investigate platform requirements and **Export diagnostics** to collect a report before making changes.
 
 ## Preserve the task first
 

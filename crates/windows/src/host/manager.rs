@@ -1,4 +1,5 @@
 use super::*;
+pub(crate) mod accounts;
 pub(crate) mod keys;
 pub(crate) mod library;
 use crate::management::*;
@@ -395,6 +396,9 @@ pub(crate) fn execute(req: Request, dry: bool, mut bound: Option<Vec<Instance>>)
             | Request::CleanupStale { .. }
             | Request::Uninstall { .. }
     );
+    if write && !dry && !matches!(req, Request::Backup { .. }) {
+        crate::nat::require()?;
+    }
     let _lock = if write && !dry {
         path_check(&h.state.join("task.lock"))?;
         Some(Store::lock(&h.state).map_err(|_| busy())?)
@@ -449,4 +453,12 @@ pub(crate) fn execute(req: Request, dry: bool, mut bound: Option<Vec<Instance>>)
         result["restartReminderFailed"] = json!(true);
     }
     Ok(result)
+}
+
+pub(crate) fn network_targets() -> Result<Vec<Instance>> {
+    let h = WindowsManager {
+        state: native::local()?.join("state-v3"),
+        sid: native::sid()?,
+    };
+    h.snapshot()
 }

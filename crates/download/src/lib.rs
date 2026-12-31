@@ -334,6 +334,15 @@ pub mod https {
     }
     /// Bound both time and data even if a server ignores the Range header.
     pub fn sample(proxy: Option<&str>, url: &str, archive: bool) -> Result<Vec<u8>> {
+        registry_sample(proxy, url, archive, None)
+    }
+    /// Anonymous read-only pull token, only for the official pinned repository.
+    pub fn registry_sample(
+        proxy: Option<&str>,
+        url: &str,
+        archive: bool,
+        token: Option<&str>,
+    ) -> Result<Vec<u8>> {
         run(
             async {
                 let client = client(6, proxy)?
@@ -341,6 +350,15 @@ pub mod https {
                     .build()
                     .map_err(from_network)?;
                 let mut get = client.get(url);
+                if let Some(bearer) = token {
+                    if !url.starts_with("https://registry-1.docker.io/v2/gitea/gitea/") {
+                        return Err(Error::Metadata);
+                    }
+                    get = get.bearer_auth(bearer);
+                }
+                if url.contains("/v2/gitea/gitea/manifests/") {
+                    get=get.header(reqwest::header::ACCEPT,"application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json");
+                }
                 let limit = 512 * 1024;
                 if archive {
                     get = get.header(reqwest::header::RANGE, "bytes=0-524287");
@@ -370,13 +388,32 @@ pub mod https {
     pub fn msi(
         proxy: Option<&str>,
         url: &str,
+        progress: impl FnMut(u64, Option<u64>),
+        attempt: impl FnMut(u64, Option<Transfer>),
+        stopped: fn() -> bool,
+    ) -> Result<NamedTempFile> {
+        artifact(proxy, url, ".msi", progress, attempt, stopped)
+    }
+    pub fn distribution(
+        proxy: Option<&str>,
+        url: &str,
+        progress: impl FnMut(u64, Option<u64>),
+        attempt: impl FnMut(u64, Option<Transfer>),
+        stopped: fn() -> bool,
+    ) -> Result<NamedTempFile> {
+        artifact(proxy, url, ".wsl", progress, attempt, stopped)
+    }
+    fn artifact(
+        proxy: Option<&str>,
+        url: &str,
+        suffix: &str,
         mut progress: impl FnMut(u64, Option<u64>),
         attempt: impl FnMut(u64, Option<Transfer>),
         stopped: fn() -> bool,
     ) -> Result<NamedTempFile> {
         get(proxy, url, 90, attempt, stopped, async |mut r| {
             let mut tmp = tempfile::Builder::new()
-                .suffix(".msi")
+                .suffix(suffix)
                 .tempfile()
                 .map_err(|e| Transfer::local(Cause::TempCreate, &e))?;
             let total = r.content_length().filter(|n| *n > 0);

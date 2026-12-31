@@ -17,7 +17,8 @@ pub fn valid_user(user: &str, uid: u32) -> bool {
     if uid == 0 {
         return user == "root";
     }
-    (1000..=60000).contains(&uid)
+    (1000..u32::MAX).contains(&uid)
+        && !matches!(uid, 65534 | 65535)
         && !matches!(user, "root" | "nobody")
         && user.len() <= 64
         && user
@@ -27,6 +28,22 @@ pub fn valid_user(user: &str, uid: u32) -> bool {
         && user
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+}
+
+pub fn safe_home(path: &str, uid: u32) -> bool {
+    if uid == 0 {
+        path == "/root"
+    } else {
+        ["/home/", "/var/home/", "/usr/home/"].iter().any(|prefix| {
+            path.strip_prefix(prefix).is_some_and(|leaf| {
+                !matches!(leaf, "" | "." | "..")
+                    && leaf.len() <= 255
+                    && leaf
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+            })
+        })
+    }
 }
 
 /// Require a unique local passwd entry. Use the actual home, never $HOME or
@@ -57,20 +74,7 @@ pub fn home<'a>(passwd: &'a str, user: &str, uid: u32) -> Option<&'a str> {
         {
             return None;
         }
-        let allowed = if uid == 0 {
-            path == "/root"
-        } else {
-            ["/home/", "/var/home/", "/usr/home/"].iter().any(|prefix| {
-                path.strip_prefix(prefix).is_some_and(|leaf| {
-                    !matches!(leaf, "" | "." | "..")
-                        && leaf.len() <= 255
-                        && leaf
-                            .bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-                })
-            })
-        };
-        if !allowed {
+        if !safe_home(path, uid) {
             return None;
         }
         found = Some(path);
@@ -81,6 +85,19 @@ pub fn home<'a>(passwd: &'a str, user: &str, uid: u32) -> Option<&'a str> {
 /// The 51-byte OpenSSH wire encoding contains a fixed 19-byte header and
 /// a 32-byte Ed25519 public key. Exclude options, comments and newlines.
 pub fn payload(public: &str) -> Option<&str> {
+    // Imported RSA public keys have already been decoded and re-encoded
+    // by ssh-key on the host. Never accept options or embedded lines.
+    if let Some(body) = public.strip_prefix("ssh-rsa ") {
+        let plain = body.trim_end_matches('=');
+        return ((372..=3000).contains(&body.len())
+            && body.len().is_multiple_of(4)
+            && body.len() - plain.len() <= 2
+            && plain.starts_with("AAAAB3NzaC1yc2E")
+            && plain
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"+/".contains(&b)))
+        .then_some(body);
+    }
     let body = public.strip_prefix("ssh-ed25519 ")?;
     (body.len() == 68
         && body.starts_with("AAAAC3NzaC1lZDI1NTE5AAAAI")
@@ -95,6 +112,7 @@ pub fn payload(public: &str) -> Option<&str> {
 /// alongside it would silently defeat its restrictions. Never edit options.
 pub fn authorized(data: &[u8], public: &str) -> Option<bool> {
     let body = payload(public)?.as_bytes();
+    let algorithm = public.split_once(' ')?.0.as_bytes();
     if data.len() > MAX_AUTHORIZED || data.contains(&0) {
         return None;
     }
@@ -107,7 +125,7 @@ pub fn authorized(data: &[u8], public: &str) -> Option<bool> {
         let mut words = line
             .split(u8::is_ascii_whitespace)
             .filter(|w| !w.is_empty());
-        if found || words.next() != Some(b"ssh-ed25519") || words.next() != Some(body) {
+        if found || words.next() != Some(algorithm) || words.next() != Some(body) {
             return None;
         }
         found = true;

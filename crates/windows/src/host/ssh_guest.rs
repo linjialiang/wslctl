@@ -1,17 +1,10 @@
-//! WSL-native SSH authorization. The only bytes sent to the guest are the
-//! static Linux helper and one public-key request, both via anonymous stdin.
+//! WSL-native account and SSH operations. Both helper and request travel over
+//! private stdin pipes. Never put a secret on an argument list.
 use super::*;
 use sha2::{Digest, Sha256};
 use std::io::Write;
-use wslctl_protocol::ssh::{self, Authorization};
+use wslctl_protocol::ssh;
 
-fn account_error() -> Failure {
-    error(
-        "ssh",
-        "ssh.account",
-        "未找到可确认的登录账号。请先完成发行版首次初始化，核对默认普通用户后再补配密钥。",
-    )
-}
 fn unavailable() -> Failure {
     error(
         "ssh",
@@ -34,9 +27,9 @@ fn incomplete() -> Failure {
     )
 }
 
-struct Guest<'a> {
-    guid: &'a str,
-    user: Option<&'a str>,
+pub(super) struct Guest<'a> {
+    pub(super) guid: &'a str,
+    pub(super) user: Option<&'a str>,
 }
 
 impl Guest<'_> {
@@ -57,13 +50,13 @@ impl Guest<'_> {
         args.extend(cmd);
         args
     }
-    fn run(&self, cmd: &[&str]) -> Result<Output> {
+    pub(super) fn run(&self, cmd: &[&str]) -> Result<Output> {
         if !debian::registration_id(self.guid) {
             return Err(unavailable());
         }
         run("wsl.exe", &self.args(cmd), 20).map_err(|_| unavailable())
     }
-    fn read(&self, cmd: &[&str]) -> Result<String> {
+    pub(super) fn read(&self, cmd: &[&str]) -> Result<String> {
         let out = self.run(cmd)?;
         if out.code != 0 {
             return Err(unavailable());
@@ -118,7 +111,7 @@ impl Guest<'_> {
         Ok(Some((file, s)))
     }
 
-    fn check(&self, home: &str, uid: u32, public: &str) -> Result<bool> {
+    pub(super) fn check(&self, home: &str, uid: u32, public: &str) -> Result<bool> {
         let Some((file, s)) = self.preflight(home, uid)? else {
             return Ok(false);
         };
@@ -205,14 +198,21 @@ impl Guest<'_> {
             }
         }
     }
-    fn apply(&self, req: &Authorization) -> Result<()> {
+    pub(super) fn invoke(
+        &self,
+        uid: u32,
+        req: &impl serde::Serialize,
+        action: &str,
+        success: &str,
+    ) -> Result<()> {
+        crate::nat::require_running(self.guid)?;
         guest::available()?;
         let dir = self.read(&["mktemp", "-d", "/tmp/.wslctl-ssh.XXXXXXXXXXXX"])?;
         let dir = dir.trim_end();
         if !valid_temp(dir) {
             return Err(incomplete());
         }
-        if !matches!(self.directory(dir, req.uid, true), Ok(true)) {
+        if !matches!(self.directory(dir, uid, true), Ok(true)) {
             self.cleanup("rmdir", dir)?;
             return Err(blocked());
         }
@@ -220,7 +220,7 @@ impl Guest<'_> {
         let result = (|| {
             self.transfer(&path)?;
             let s = self.stat(&path)?.ok_or_else(incomplete)?;
-            if s.uid != req.uid
+            if s.uid != uid
                 || s.links != 1
                 || s.mode & 0o170000 != 0o100000
                 || s.size != guest::ELF.len() as u64
@@ -234,20 +234,25 @@ impl Guest<'_> {
                 .split_ascii_whitespace()
                 .next()
                 != Some(digest.as_str())
-                || self.stat(&path)?.is_none_or(|m| {
-                    !m.private_file(req.uid, 0o700) || (m.dev, m.ino) != (s.dev, s.ino)
-                })
+                || self
+                    .stat(&path)?
+                    .is_none_or(|m| !m.private_file(uid, 0o700) || (m.dev, m.ino) != (s.dev, s.ino))
             {
                 return Err(incomplete());
             }
-            let request = serde_json::to_vec(req).map_err(|_| incomplete())?;
+            let request =
+                zeroize::Zeroizing::new(serde_json::to_vec(req).map_err(|_| incomplete())?);
             let out = run_input(
                 "wsl.exe",
-                &self.args(&[&path, ssh::AUTHORIZE]),
-                30,
+                &self.args(&[&path, action]),
+                if action == wslctl_protocol::accounts::MANAGE {
+                    600
+                } else {
+                    30
+                },
                 &request,
             )?;
-            if out.code != 0 || out.text.trim() != "authorized" {
+            if out.code != 0 || out.text.trim() != success {
                 return Err(incomplete());
             }
             Ok(())
@@ -290,75 +295,14 @@ fn valid_temp(dir: &str) -> bool {
         .is_some_and(|s| s.len() == 12 && s.bytes().all(|c| c.is_ascii_alphanumeric()))
 }
 
-fn identity_details(guid: &str, root: bool) -> Result<(String, u32, String)> {
-    wizard::platform::gate()?;
-    let target = Guest {
-        guid,
-        user: root.then_some("root"),
-    };
-    let user = target.read(&["id", "-un"]).map_err(|_| account_error())?;
-    let user = user.trim();
-    let uid = target
-        .read(&["id", "-u"])
-        .map_err(|_| account_error())?
-        .trim()
-        .parse()
-        .map_err(|_| account_error())?;
-    if root != (uid == 0) || !ssh::valid_user(user, uid) {
-        return Err(account_error());
-    }
-    let passwd = target.read(&["cat", "/etc/passwd"])?;
-    let home = ssh::home(&passwd, user, uid).ok_or_else(account_error)?;
-    Ok((user.into(), uid, home.into()))
-}
-
-pub(super) fn account(guid: &str, root: bool) -> Result<(String, u32)> {
-    let (user, uid, home) = identity_details(guid, root)?;
-    // Refuse known path conflicts before Windows creates a new identity.
-    Guest {
-        guid,
-        user: Some(&user),
-    }
-    .preflight(&home, uid)?;
-    Ok((user, uid))
-}
-
-pub(super) fn authorize(
-    guid: &str,
-    user: &str,
-    uid: u32,
-    public: &str,
-    apply: bool,
-) -> Result<bool> {
-    if !ssh::valid_user(user, uid) || ssh::payload(public).is_none() {
-        return Err(blocked());
-    }
-    let (name, id, home) = identity_details(guid, uid == 0)?;
-    if name != user || uid != id {
-        return Err(account_error());
-    }
-    let target = Guest {
-        guid,
-        user: Some(user),
-    };
-    let existing = target.check(&home, uid, public)?;
-    if !apply || existing {
-        return Ok(existing);
-    }
-    target.apply(&Authorization {
-        user: user.to_owned(),
-        uid,
-        public: public.to_owned(),
-    })?;
-    if !target.check(&home, uid, public)? {
-        return Err(incomplete());
-    }
-    Ok(true)
-}
-
 pub(super) fn listening(guid: &str) -> Option<u16> {
     wizard::platform::gate().ok()?;
-    let text = Guest { guid, user: None }.read(&["ss", "-Hlntp"]).ok()?;
+    let text = Guest {
+        guid,
+        user: Some("root"),
+    }
+    .read(&["ss", "-Hlntp"])
+    .ok()?;
     unique_port(&text)
 }
 

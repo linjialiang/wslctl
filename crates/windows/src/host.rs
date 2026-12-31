@@ -79,19 +79,13 @@ fn download_err(source: &'static str, e: download::Error) -> Failure {
     }
 }
 pub fn backup_location() -> Result<String> {
-    native::local()?
-        .join("backups")
-        .into_os_string()
-        .into_string()
-        .map_err(|_| conflict())
+    Ok(crate::paths::Paths::load()?.backup)
 }
 pub fn location(distro: &str) -> Result<String> {
-    native::local()?
-        .join("instances")
-        .join(distro)
-        .into_os_string()
-        .into_string()
-        .map_err(|_| conflict())
+    Ok(format!(
+        r"{}\{distro}",
+        crate::paths::Paths::load()?.install
+    ))
 }
 pub(crate) fn path_check(path: &Path) -> Result<()> {
     let s = path.to_str().ok_or_else(conflict)?;
@@ -393,10 +387,13 @@ pub(crate) fn online_distributions() -> Result<Vec<String>> {
     query_online()
 }
 fn query_online() -> Result<Vec<String>> {
-    let out = online_output()?;
-    debian::online_names(out.code, &out.text)
+    debian::debian_only(online_catalog()?)
 }
-fn online_output() -> Result<Output> {
+fn online_catalog() -> Result<Vec<String>> {
+    let settings = crate::preferences::load()?;
+    if settings.controlled()? {
+        return Ok(install::catalog(&settings)?.into_keys().collect());
+    }
     let out = run("wsl.exe", &["--list", "--online"], 30).map_err(|e| match e.reason {
         "windows.timeout" => debian::TIMEOUT,
         "windows.wsl-online-invalid" => e,
@@ -404,7 +401,7 @@ fn online_output() -> Result<Output> {
         _ => debian::FAILED,
     })?;
     crate::runtime::check_list_output(&out.text, &out.diagnostic)?;
-    Ok(out)
+    debian::online_catalog(out.code, &out.text)
 }
 
 pub(crate) fn runtime() -> Result<Runtime> {
@@ -471,7 +468,7 @@ impl Windows<'_> {
         native::checkpoint()?;
         let url = self.catalog.windows.sources.get(key).ok_or(STATE)?;
         https::metadata(
-            crate::preferences::load()?.endpoint(false)?.as_deref(),
+            crate::preferences::load()?.proxy_for(url)?.as_deref(),
             url,
             downloaded,
             attempt,
@@ -780,12 +777,18 @@ fn execute_bound(
             }
             other => crate::runtime::describe(other?),
         };
+        report["networkMode"] = json!(crate::nat::detect().ok());
         report["runtimeUpdateRequired"] = json!(action == "update-required");
         report["runtime"] = json!(version);
         report["runtimeAction"] = json!(action);
         progress::work(2, 3, None, "检查实例安装目录");
         report["targetEmpty"] = json!(empty(Path::new(&t.location)).is_ok());
         return Ok(report);
+    }
+    if mode == "resume" {
+        crate::nat::require_setup()?;
+    } else {
+        crate::nat::require()?;
     }
     if matches!(mode, "check" | "configure" | "update") {
         let target = target.ok_or(STATE)?;
@@ -1225,33 +1228,49 @@ pub(super) fn probe_file(
     if t.registration.as_ref() != identity(&t.target).ok().as_ref() {
         return None;
     }
+    guest_sample(
+        t.registration.as_deref()?,
+        Some(t.base_user.as_deref()?),
+        proxy,
+        url,
+        archive,
+    )
+}
+
+pub(crate) fn guest_sample(
+    guid: &str,
+    user: Option<&str>,
+    proxy: Option<&str>,
+    url: &str,
+    archive: bool,
+) -> Option<Vec<u8>> {
     let mut cmd = Command::new(native::system().ok()?.join("wsl.exe"));
     cmd.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW)
-        .args([
-            "--distribution",
-            &t.target.distro,
-            "--user",
-            t.base_user.as_deref()?,
-            "--cd",
-            "/",
-            "--exec",
-            "/usr/bin/env",
-            "-i",
-            "PATH=/usr/bin:/bin",
-            "/usr/bin/curl",
-            "-q",
-            "-fsSL",
-            "--proto",
-            "=https",
-            "--proto-redir",
-            "=https",
-            "--max-redirs",
-            "6",
-            "--max-time",
-            "10",
-            "--connect-timeout",
-            "5",
-        ]);
+        .args(["--distribution-id", guid]);
+    if let Some(user) = user {
+        cmd.args(["--user", user]);
+    }
+    cmd.args([
+        "--cd",
+        "/",
+        "--exec",
+        "/usr/bin/env",
+        "-i",
+        "PATH=/usr/bin:/bin",
+        "/usr/bin/curl",
+        "-q",
+        "-fsSL",
+        "--proto",
+        "=https",
+        "--proto-redir",
+        "=https",
+        "--max-redirs",
+        "6",
+        "--max-time",
+        "10",
+        "--connect-timeout",
+        "5",
+    ]);
     if let Some(p) = proxy {
         cmd.args(["--proxy", p]);
     }
@@ -1295,4 +1314,64 @@ pub(super) fn probe_file(
     let data = reader.join().ok()??;
     ((status.success() && data.len() as u64 <= limit) || (archive && data.len() as u64 == limit))
         .then_some(data)
+}
+
+/// A route read from a guest is not authoritative. Require the gateway to be
+/// local to Windows as well before converting a loopback-only endpoint.
+pub(crate) fn guest_gateway(guid: &str) -> Result<std::net::Ipv4Addr> {
+    use crate::preferences::{NEED_GUEST, gateway};
+    if !debian::registration_id(guid) {
+        return Err(NEED_GUEST);
+    }
+    let out = run(
+        "wsl.exe",
+        &[
+            "--distribution-id",
+            guid,
+            "--user",
+            "root",
+            "--exec",
+            "/bin/cat",
+            "/proc/net/route",
+        ],
+        6,
+    )?;
+    if out.code != 0 {
+        return Err(NEED_GUEST);
+    }
+    let ip = gateway(&out.text)?;
+    std::net::UdpSocket::bind((ip, 0)).map_err(|_| NEED_GUEST)?;
+    Ok(ip)
+}
+
+pub(crate) fn network_mode(id: &str) -> Result<String> {
+    if !debian::registration_id(id) {
+        return Err(invalid());
+    }
+    let out = run(
+        "wsl.exe",
+        &[
+            "--distribution-id",
+            id,
+            "--user",
+            "root",
+            "--cd",
+            "/",
+            "--exec",
+            "/usr/bin/wslinfo",
+            "--networking-mode",
+        ],
+        8,
+    )?;
+    let mode = out.text.trim().to_ascii_lowercase();
+    if out.code == 0
+        && matches!(
+            mode.as_str(),
+            "nat" | "mirrored" | "bridged" | "none" | "virtioproxy" | "consomme"
+        )
+    {
+        Ok(mode)
+    } else {
+        Err(crate::nat::BLOCKED)
+    }
 }

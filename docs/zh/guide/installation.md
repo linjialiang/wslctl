@@ -8,11 +8,12 @@
 
 1. 打开 GitHub、Gitee 或 CNB 上 wslctl 仓库的**发行版（Releases）**页面，选择目标版本。带 `alpha` 等预发布标识的版本用于测试。
 2. 在同一平台、同一版本下载 `wslctl-<版本>-windows-x64.zip` 和 `SHA256SUMS`。选择构建附件，平台自动生成的源码压缩包只含源码。
-3. 在 Windows 终端核对 ZIP 的完整摘要。以 0.1.0-rc.2 为例，先执行下方第一条命令。通过后解压到个人可控的固定目录，在该目录运行后两条命令，逐项按文件名对照摘要。
+3. 在 Windows 终端核对 ZIP 的完整摘要。先执行下方第一条命令。通过后解压到个人可控的固定目录，在该目录运行后两条命令，逐项按文件名对照摘要。
 4. 来源无法确认或摘要不匹配时停止。首版未签名，验收请使用获授权且可恢复的独立测试机。
 
 ~~~powershell
-certutil -hashfile wslctl-0.1.0-rc.2-windows-x64.zip SHA256
+$archive = Read-Host "ZIP"
+certutil -hashfile "$archive" SHA256
 certutil -hashfile wslctl.exe SHA256
 certutil -hashfile wslctl-cli.exe SHA256
 ~~~
@@ -23,4 +24,4 @@ certutil -hashfile wslctl-cli.exe SHA256
 
 双击 `wslctl.exe` 打开向导。使用终端、标准输入、退出码或 JSON 时运行 `wslctl-cli.exe`。若分别下载了两个程序，核验后请放在同一目录，CLI 设置登录自启需调用同目录图形程序。
 
-先做[环境检测](index.md)，在授权前了解[平台变更](platform.md)。以后移动程序前，请先完成待办并关闭各实例的登录自启，到新位置后再开启。
+先做[安装前检查](index.md)，在授权前了解[平台变更](platform.md)。以后移动程序前，请先完成待办并关闭各实例的登录自启，到新位置后再开启。

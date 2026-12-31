@@ -39,8 +39,26 @@ export component AboutPage inherits Rectangle {
     Button { x: 0; y: 552px; width: 130px; height: 40px; text: Ui.back; clicked => {root.back();} }
 }
 
+component Indicator inherits Text {
+    vertical-alignment: center;
+    horizontal-alignment: center;
+    color: self.text == "✕" ? Theme.danger : Theme.accent;
+    font-size: self.text == "✕" || self.text == "✓" ? 19px : 13px;
+    font-weight: 600;
+}
+
 export component NetworkPanel inherits Rectangle {
+    in property <string> system-endpoint;
+    in property <string> system-source;
+    in property <[string]> readings;
+    in-out property <int> apt;
     in property <string> view;
+    changed connection => { root.action("route-changed"); }
+    changed apt => { root.action("apt-changed"); }
+    changed fnm => { root.action("fnm-changed"); }
+    changed node => { root.action("node-changed"); }
+    changed pnpm => { root.action("pnpm-changed"); }
+    changed docker => { root.action("docker-changed"); }
     in-out property <int> connection;
     in-out property <string> endpoint;
     in-out property <string> guest;
@@ -59,38 +77,69 @@ export component NetworkPanel inherits Rectangle {
         text: root.view == "scores" ? Ui.scores : Ui.network-title;
     }
     Divider { y: 536px; }
+    Rectangle { visible: root.view == "prefs"; x: 0; y: 48px; width: 660px; height: 90px; @children }
     if root.view == "prefs": Rectangle {
-        Hint { x: 0; y: 49px; width: parent.width; height: 48px; text: Ui.proxy-scope; }
-        Heading { x: 0; y: 117px; width: 104px; height: 38px; text: Ui.connection; }
+        x: 0; y: 0; width: parent.width; height: parent.height;
+        Divider { y: 141px; }
+        Heading { x: 0; y: 152px; width: 105px; height: 34px; text: Ui.connection; font-size: 14px; }
         LocalizedCombo {
-            x: 110px; y: 117px; width: 180px; height: 38px;
+            x: 114px; y: 152px; width: 156px; height: 34px;
             english: [En.system,En.direct,En.manual]; chinese: [Zh.system,Zh.direct,Zh.manual];
             current-index <=> root.connection;
         }
-        LineEdit {
-            x: 302px; y: 117px; width: 378px; height: 38px; enabled: root.connection == 2;
-            accessible-label: "HTTP"; text <=> root.endpoint; placeholder-text: "http://127.0.0.1:7890";
+        if root.connection == 0: LineEdit {
+            x: 280px; y: 152px; width: 278px; height: 34px; read-only: true;
+            accessible-label: "Windows";
+            text: root.system-source == "invalid" ? Ui.net-invalid : root.system-source == "dynamic" ? Ui.net-dynamic :
+                root.system-source == "env" ? "ENV · " + root.system-endpoint :
+                root.system-source == "pac" ? "PAC · " + (root.system-endpoint == "" ? Ui.direct : root.system-endpoint) :
+                root.system-endpoint == "" ? Ui.net-none : root.system-endpoint;
         }
-        Heading { x: 0; y: 169px; width: 104px; height: 38px; text: Ui.wsl-proxy; }
-        LineEdit {
-            x: 110px; y: 169px; width: 570px; height: 38px; enabled: root.connection != 1;
-            accessible-label: Ui.wsl-proxy; text <=> root.guest; placeholder-text: Ui.proxy-hint;
+        if root.connection == 2: LineEdit {
+            x: 280px; y: 152px; width: 278px; height: 34px;
+            accessible-label: "HTTP"; text <=> root.endpoint; placeholder-text: Ui.net-address;
+            edited => { root.action("route-changed"); }
         }
-        Hint { x: 0; y: 217px; width: parent.width; height: 48px; text: Ui.proxy-help; }
-        Heading { x: 0; y: 280px; height: 32px; text: Ui.download-sources; font-size: 18px; }
+        Button { x: 568px; y: 152px; width: 76px; height: 34px;
+            text: Ui.net-test; enabled: !root.testing; clicked => { root.action("host-test"); } }
+        Indicator { x: 646px; y: 152px; width: 34px; height: 34px; text: root.readings[0]; }
+        if root.connection != 1: Heading { x: 0; y: 194px; width: 105px; height: 34px; text: Ui.wsl-proxy; font-size: 14px; }
+        if root.connection != 1: LineEdit {
+            x: 114px; y: 194px; width: 530px; height: 34px; accessible-label: Ui.wsl-proxy;
+            text <=> root.guest; placeholder-text: Ui.proxy-hint; edited => { root.action("route-changed"); }
+        }
+        if root.connection == 1: Hint { x: 0; y: 194px; width: 666px; height: 34px; text: Ui.net-direct; }
+        Heading { x: 0; y: 236px; width: 110px; height: 34px; text: Ui.net-wsl-test; font-size: 14px; }
+        LineEdit {
+            x: 114px; y: 236px; width: 444px; height: 34px; text <=> root.distro;
+            accessible-label: Ui.net-distro; placeholder-text: Ui.net-distro;
+            edited => { root.action("guest-changed"); }
+        }
+        Button { x: 568px; y: 236px; width: 76px; height: 34px; text: Ui.net-start;
+            enabled: !root.testing && root.distro != ""; clicked => { root.action("guest-test"); } }
+        Indicator { x: 646px; y: 236px; width: 34px; height: 34px; text: root.readings[1]; }
+        Heading { x: 0; y: 278px; height: 32px; text: Ui.download-sources; font-size: 16px; }
+        Hint { x: 224px; y: 278px; width: 444px; height: 32px; horizontal-alignment: right; text: Ui.net-speed-target; font-size: 12px; }
         Rectangle {
-            x: 0; y: 321px; width: parent.width; height: 151px; background: #f1f6f8; border-radius: 12px;
-            for label[i] in ["fnm", "Node.js LTS", "pnpm", "Docker Hub"]: Heading {
-                x: 16px + mod(i,2) * 331px; y: i < 2 ? 15px : 65px;
-                width: 93px; height: 37px; text: label; font-size: 14px;
+            x: 0; y: 313px; width: parent.width; height: 184px; background: #f1f6f8; border-radius: 10px;
+            for label[i] in ["Debian APT", "fnm", "Node.js LTS", "pnpm", "Docker Hub"]: Rectangle {
+                x: 12px; y: 5px + i * 35px; width: parent.width - 24px; height: 32px;
+                Heading { x: 0; width: 116px; height: parent.height; text: label; font-size: 14px; }
+                if i == 0: LocalizedCombo { x: 120px; width: 264px; height: parent.height; english: [En.ustc,En.debian]; chinese: [Zh.ustc,Zh.debian]; current-index <=> root.apt; }
+                if i == 1: LocalizedCombo { x: 120px; width: 264px; height: parent.height; english: [En.latest,En.bundled]; chinese: [Zh.latest,Zh.bundled]; current-index <=> root.fnm; }
+                if i == 2: LocalizedCombo { x: 120px; width: 264px; height: parent.height; english: [En.official,En.npmmirror,En.tencent]; chinese: [Zh.official,Zh.npmmirror,Zh.tencent]; current-index <=> root.node; }
+                if i == 3: LocalizedCombo { x: 120px; width: 264px; height: parent.height; english: [En.official,En.npmmirror,En.tencent]; chinese: [Zh.official,Zh.npmmirror,Zh.tencent]; current-index <=> root.pnpm; }
+                if i == 4: DockerSource { x: 120px; width: 264px; height: parent.height; current-index <=> root.docker; }
+                if i != 1 || root.fnm != 1: Button {
+                    x: 400px; width: 104px; height: parent.height; text: Ui.net-speed;
+                    enabled: !root.testing;
+                    clicked => { root.action(["apt-test", "fnm-test", "node-test", "pnpm-test", "docker-test"][i]); }
+                }
+                if i == 1 && root.fnm == 1: Hint { x: 400px; width: 246px; height: parent.height; text: Ui.net-local; }
+                if i != 1 || root.fnm != 1: Indicator { x: 508px; width: 148px; height: parent.height; text: root.readings[i + 2]; }
             }
-            LocalizedCombo { x: 113px; y: 15px; width: 220px; height: 37px; english: [En.latest,En.bundled]; chinese: [Zh.latest,Zh.bundled]; current-index <=> root.fnm; }
-            LocalizedCombo { x: 444px; y: 15px; width: 220px; height: 37px; english: [En.official,En.npmmirror,En.tencent]; chinese: [Zh.official,Zh.npmmirror,Zh.tencent]; current-index <=> root.node; }
-            LocalizedCombo { x: 113px; y: 65px; width: 220px; height: 37px; english: [En.official,En.npmmirror,En.tencent]; chinese: [Zh.official,Zh.npmmirror,Zh.tencent]; current-index <=> root.pnpm; }
-            DockerSource { x: 444px; y: 65px; width: 220px; height: 37px; current-index <=> root.docker; }
-            Hint { x: 16px; y: 107px; width: 648px; height: 38px; text: Ui.fnm-info; font-size: 13px; }
         }
-        Hint { x: 0; y: 478px; width: parent.width; height: 51px; color: #90401b; text: root.message; }
+        Hint { x: 0; y: 498px; width: parent.width; height: 37px; color: root.message == "" ? Theme.muted : #90401b; font-size: 13px; text: root.message == "" ? Ui.proxy-help : root.message; }
         Button { x: 0; y: 552px; width: 118px; height: 40px; text: Ui.reset; clicked => {root.action("reset");} }
         Button { x: 130px; y: 552px; width: 208px; height: 40px; text: Ui.test-speed; clicked => {root.action("scores");} }
         Button { x: 406px; y: 552px; width: 110px; height: 40px; text: Ui.cancel; clicked => {root.action("close");} }
@@ -110,7 +159,7 @@ export component NetworkPanel inherits Rectangle {
             ScrollView {
                 x: 16px; y: 10px; width: 648px; height: 302px;
                 viewport-height: max(302px, details.preferred-height); viewport-width: 622px;
-                details := Text { x: 0; y: 0; width: 622px; text: root.testing ? Ui.testing-mirrors : root.result; color: Theme.selected; font-size: 15px; wrap: word-wrap; }
+                details := TextInput { read-only: true; single-line: false; x: 0; y: 0; width: 622px; text: root.testing ? Ui.testing-mirrors : root.result; color: Theme.selected; font-size: 15px; wrap: word-wrap; }
             }
         }
         Button { x: 0; y: 552px; width: 168px; height: 40px; text: Ui.back-settings; clicked => {root.action("back");} }

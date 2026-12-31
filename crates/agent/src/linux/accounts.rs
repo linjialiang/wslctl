@@ -175,6 +175,7 @@ pub(super) fn initialize(user: &str, req: &Request) -> Result<()> {
     if create && !Path::new("/usr/sbin/adduser").is_file() {
         let minimal = Request {
             apt_source: req.apt_source,
+            proxy: req.proxy.clone(),
             codename: req.codename.clone(),
             ..Default::default()
         };

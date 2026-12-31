@@ -176,7 +176,9 @@ pub fn snapshot_versions() -> impl Iterator<Item = &'static str> {
 mod deployment;
 pub mod i18n;
 pub mod library;
+pub mod nat;
 pub mod network;
+pub mod paths;
 pub mod runtime;
 pub use deployment::{Failure, Result, decode, validate_location};
 #[cfg(all(windows, target_arch = "x86_64"))]
@@ -260,7 +262,7 @@ pub fn recovery_status(reset: bool, dry_run: bool) -> Result<serde_json::Value> 
         Err(Failure::new(
             "host",
             "windows.unsupported",
-            "故障恢复仅支持 Windows x64",
+            "修复与续装仅支持 Windows x64",
         ))
     }
 }
@@ -342,4 +344,8 @@ mod decision;
 pub mod mirrors;
 pub use decision::{choose_software, request_builtin, with_software_picker};
 pub use wslctl_protocol::ComponentIssue;
+pub mod accounts;
 pub mod ssh;
+
+#[cfg(any(test, all(windows, target_arch = "x86_64")))]
+pub mod credentials;

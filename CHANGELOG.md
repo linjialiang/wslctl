@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.0-rc.7 — Unreleased / 尚未发布
+
+- Check WSL 2 networking on startup and before changes. Keep viewing and backups available when NAT cannot be confirmed. Manage directories, proxies and mirror tests in Settings.
+- Manage local users, shells, passwords, SSH ports, keys and aliases per instance. Save the one-time installation summary before acknowledging it.
+- 启动与变更前检查 WSL 2 网络模式。非 NAT 模式下保留查看与备份。目录、代理和镜像测速集中到设置。
+- 按实例管理本地账号、Shell、密码、SSH 端口、密钥和别名。安装后可复制或导出一次性凭据。
+
 ## 0.1.0-rc.6 — Unreleased
 
 - Select the default WSL distribution in [My instances](docs/guide/instances.md) or with `set-default --distro <name>`. The change preserves running sessions and sign-in settings.

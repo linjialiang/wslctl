@@ -49,6 +49,32 @@ fn silent(cmd: &mut Command) -> Result<()> {
     require(cmd.stdout(Stdio::null()).status()?.success())
 }
 
+fn daemon_route(data: &str, proxy: Option<&str>) -> bool {
+    let mut items = serde_json::Deserializer::from_str(data).into_iter::<String>();
+    let (Some(Ok(https)), Some(Ok(bypass)), None) = (items.next(), items.next(), items.next())
+    else {
+        return false;
+    };
+    https.trim_end_matches('/') == proxy.unwrap_or("")
+        && (proxy.is_none()
+            || bypass
+                .split(',')
+                .all(|v| matches!(v.trim(), "" | "localhost" | "127.0.0.1" | "::1")))
+}
+
+#[test]
+fn reject_mismatched_daemon_and_no_proxy_bypass() {
+    assert!(daemon_route(r#""" """#, None));
+    let proxy = Some("http://172.18.0.1:1080");
+    assert!(daemon_route(
+        r#""http://172.18.0.1:1080" "localhost,127.0.0.1""#,
+        proxy
+    ));
+    assert!(!daemon_route(r#""http://172.18.0.1:1080" "*""#, proxy));
+    assert!(!daemon_route(r#""http://172.18.0.1:9000" """#, proxy));
+    assert!(!daemon_route(r#""http://172.18.0.1:9000" """#, None));
+}
+
 struct Image {
     reference: String,
     manifest: String,
@@ -78,7 +104,7 @@ impl Image {
         id == self.config || id == self.manifest
     }
 
-    fn verify(&self, pull: bool) -> Result<()> {
+    fn verify(&self, pull: bool, proxy: Option<&str>) -> Result<()> {
         let inspect = || {
             output(docker("20s").args([
                 "image",
@@ -90,6 +116,14 @@ impl Image {
         };
         let info = match inspect() {
             Err(_) if pull => {
+                // Docker CLI flags do not control outbound registry traffic.
+                // Only contact the registry through a daemon with a matching route.
+                let data = output(docker("20s").args([
+                    "info",
+                    "--format",
+                    "{{json .HTTPSProxy}} {{json .NoProxy}}",
+                ]))?;
+                require(daemon_route(&data, proxy))?;
                 silent(docker("600s").args([
                     "pull",
                     "--platform",
@@ -533,12 +567,12 @@ pub(super) fn ensure(write: bool, req: &Request) -> Result<()> {
         Err(err) if err.kind() == io::ErrorKind::NotFound => {
             require(write && password.is_some() && id.is_empty())?;
             check_ports(cfg)?;
-            image.verify(true)?;
+            image.verify(true, req.proxy.as_deref())?;
             provision(root, cfg, &image)?;
         }
         result => {
             result?;
-            image.verify(false)?;
+            image.verify(false, None)?;
         }
     }
     let owner = generation(root, cfg)?;

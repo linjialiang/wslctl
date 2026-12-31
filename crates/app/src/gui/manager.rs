@@ -75,7 +75,8 @@ fn render_list(ui: &Wizard, v: &Value) -> Result<Vec<Instance>> {
                 checked: ui.get_page() == 8
                     && i.id == ui.get_guest_id().as_str()
                     && i.name == ui.get_guest_name().as_str()
-                    && i.kind == Kind::External,
+                    && i.backup()
+                    && i.kind != Kind::Linked,
                 autostart: v["autostartIds"]
                     .as_array()
                     .is_some_and(|ids| ids.iter().any(|id| id == &i.id)),
@@ -103,10 +104,11 @@ fn render_list(ui: &Wizard, v: &Value) -> Result<Vec<Instance>> {
         .collect::<Vec<_>>();
     if ui.get_page() == 8
         && !ui.get_guest_id().is_empty()
+        && ui.get_pending_remove()
         && rows.iter().filter(|i| i.checked).count() != 1
     {
         return Err(crate::bad(
-            "原实例身份已变化，未选择任何卸载目标，请返回故障恢复重新检查。",
+            "原实例身份已变化，未选择任何卸载目标，请返回修复与续装重新检查。",
         ));
     }
     if ui.get_page() == 8 && !ui.get_pending_remove() {
@@ -114,6 +116,7 @@ fn render_list(ui: &Wizard, v: &Value) -> Result<Vec<Instance>> {
     }
     ui.set_startup_unavailable(v["autostartError"].is_string());
     ui.set_snapshot(v["instances"].to_string().into());
+    super::keys::recover(ui, &all);
     ui.set_instance_issues(v["issues"].to_string().into());
     ui.set_rows(ModelRc::from(rows.as_slice()));
     selection(ui);
@@ -214,7 +217,7 @@ fn show(ui: &Wizard, v: Value, refresh: Option<Result<Value>>) {
         match render_list(ui, &v) {
             Ok(_) => {
                 let hint = if ui.get_page() == 8 && ui.get_pending_remove() {
-                    "已按注册 ID 选中原实例。请先保存数据并停止实例。可返回故障恢复保留进度，或确认放弃后再选择卸载。"
+                    "已按注册 ID 选中原实例。请先保存数据并停止实例。可返回修复与续装保留进度，或确认放弃后再选择卸载。"
                 } else if ui.get_page() == 3 && v["autostartError"].is_string() {
                     "无法读取登录启动项。请核对当前账号权限。备份和管理仍可用。"
                 } else if ui.get_page() == 10 {
@@ -330,6 +333,7 @@ pub(super) fn begin(ui: &Wizard, op: &str) {
     ui.set_busy(true);
     ui.set_operation(
         match op {
+            "start" => "启动选中实例",
             "stop" => "停止选中实例",
             "set-default" => "切换默认发行版",
             "autostart" => "设置实例登录启动",
@@ -384,6 +388,27 @@ fn prepare_draft(ui: &Wizard, draft: &software::Draft, t: wslctl_storage::Task) 
 }
 
 fn action(ui: &Wizard, op: &str, draft: &software::Draft) -> Result<()> {
+    if ui.get_nat_locked()
+        && matches!(
+            op,
+            "deferred"
+                | "enter"
+                | "software"
+                | "install"
+                | "debian-settings"
+                | "upgrade-agent"
+                | "restore"
+                | "review-instance"
+                | "removals"
+                | "set-default"
+                | "purge"
+                | "uninstall"
+                | "cleanup-stale"
+        )
+    {
+        ui.set_panel("nat".into());
+        return Ok(());
+    }
     if matches!(op, "deferred" | "enter")
         && ui.get_page() == 2
         && !ui.get_pending_list().is_empty()
@@ -409,7 +434,14 @@ fn action(ui: &Wizard, op: &str, draft: &software::Draft) -> Result<()> {
     if op != "removals"
         && matches!(
             op,
-            "refresh" | "apps" | "archives" | "install" | "doctor" | "reports" | "recovery"
+            "refresh"
+                | "apps"
+                | "bulk"
+                | "archives"
+                | "install"
+                | "doctor"
+                | "reports"
+                | "recovery"
         )
     {
         ui.set_pending_remove(false);
@@ -500,6 +532,7 @@ fn action(ui: &Wizard, op: &str, draft: &software::Draft) -> Result<()> {
     if matches!(
         op,
         "refresh"
+            | "bulk"
             | "apps"
             | "removals"
             | "archives"
@@ -609,6 +642,17 @@ fn action(ui: &Wizard, op: &str, draft: &software::Draft) -> Result<()> {
     let mut bound = None;
     let mut new_default = None;
     let req = match op {
+        "review-instance" if ui.get_page() == 3 => {
+            let all = snapshot()?;
+            let i = all
+                .get(ui.get_active_instance() as usize)
+                .ok_or_else(|| crate::bad("请刷新列表"))?;
+            ui.set_guest_id(i.id.as_str().into());
+            ui.set_guest_name(i.name.as_str().into());
+            ui.set_page(8);
+            clear_list(ui);
+            Request::Instances
+        }
         "set-default" if ui.get_page() == 3 => {
             let all = snapshot()?;
             let name = ui.get_default_target().to_string();
@@ -668,7 +712,7 @@ fn action(ui: &Wizard, op: &str, draft: &software::Draft) -> Result<()> {
             if !ui.get_resuming() {
                 ui.set_minimal(false);
                 ui.set_user("dev".into());
-                ui.set_source_choice(0);
+                ui.set_source_choice(ui.get_apt_default());
                 ui.set_user_error("".into());
                 ui.set_user_fixed(false);
                 ui.set_custom_location(false);
@@ -710,9 +754,10 @@ fn action(ui: &Wizard, op: &str, draft: &software::Draft) -> Result<()> {
             });
             return Ok(());
         }
-        "refresh" | "apps" | "removals" | "refresh-review" => {
+        "refresh" | "apps" | "removals" | "refresh-review" | "bulk" => {
             ui.set_page(match op {
                 "refresh" => 3,
+                "bulk" => 16,
                 "apps" => 10,
                 _ => 8,
             });
@@ -953,11 +998,44 @@ fn action(ui: &Wizard, op: &str, draft: &software::Draft) -> Result<()> {
     Ok(())
 }
 pub(super) fn connect(ui: &Wizard, draft: software::Draft) {
+    let weak = ui.as_weak();
+    ui.on_start_instance(move |name| {
+        let Some(ui) = weak.upgrade() else { return };
+        if ui.get_nat_locked() || ui.get_busy() || ui.get_page() != 3 {
+            return;
+        }
+        let Some(item) = serde_json::from_str::<Vec<Instance>>(&ui.get_snapshot())
+            .ok()
+            .and_then(|all| {
+                all.into_iter()
+                    .find(|i| i.name == name.as_str() && i.backup() && !i.running)
+            })
+        else {
+            return;
+        };
+        begin(&ui, "start");
+        let weak = ui.as_weak();
+        thread::spawn(move || {
+            let result = wslctl_windows::library::start(&item.name, &item.id);
+            let fresh = management::execute(Request::Instances, false, None);
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                end(&ui);
+                if let Ok(v) = fresh {
+                    show(&ui, v, None)
+                } else {
+                    clear_list(&ui);
+                }
+                if let Err(e) = result {
+                    report(&ui, e.message, true)
+                }
+            });
+        });
+    });
     ui.set_backup_root(wslctl_windows::backup_location().unwrap_or_default().into());
     let weak = ui.as_weak();
     ui.on_select_instance(move |name, on| {
         if let Some(ui) = weak.upgrade()
-            && ui.get_page() == 10
+            && matches!(ui.get_page(), 3 | 10)
             && !ui.get_busy()
         {
             let rows = ui

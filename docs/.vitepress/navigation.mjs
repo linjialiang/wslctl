@@ -7,10 +7,10 @@ const groups = [
     ['guide/distributions', 'Install a distribution', '安装发行版'],
     ['guide/instances', 'Manage instances', '实例管理'],
     ['guide/software', 'Software & developer tools', '软件与开发工具'],
-    ['guide/ssh', 'SSH keys', 'SSH 密钥'],
+    ['guide/ssh', 'Accounts and SSH', '账号与 SSH 登录'],
     ['guide/backup', 'Backup, restore & removal', '备份、恢复与卸载'],
     ['guide/network', 'Network & mirrors', '网络与镜像'],
-    ['guide/recovery', 'Troubleshooting', '故障排查']
+    ['guide/recovery', 'Repair & resume', '修复与续装']
   ]],
   ['Reference', '参考手册', [
     ['reference/cli', 'CLI reference', '命令行参考'],

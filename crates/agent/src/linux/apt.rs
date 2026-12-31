@@ -405,6 +405,14 @@ fn progress_lines(
     Ok((stage, failed, cause))
 }
 
+pub(super) fn check_routes() -> Result<()> {
+    let keys = run(&["/usr/bin/apt-config", "dump", "--format", "%f%n"])?;
+    if !wslctl_protocol::apt_routes_supported(&keys) {
+        return Err(io::Error::other(AptIssue::SourceConflict));
+    }
+    Ok(())
+}
+
 impl Scope {
     fn attempt(&self, args: &[&str]) -> Result<Option<String>> {
         let catalog = Catalog::embedded().map_err(io::Error::other)?;
@@ -418,6 +426,9 @@ impl Scope {
         let started = std::time::Instant::now();
         if op == AptOperation::Install {
             detail("apt-install");
+        }
+        if !args.contains(&"--simulate") && !args.contains(&"--no-download") {
+            check_routes()?;
         }
         let cmd = process::apt_command(self, args);
         let output = process::run(cmd, &allowed, op == AptOperation::Update)

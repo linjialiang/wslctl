@@ -15,6 +15,7 @@ const REPOS: [(&str, &str); 3] = [
 pub(super) struct Scope {
     file: Option<PathBuf>,
     lists: Option<PathBuf>,
+    proxy: Option<String>,
 }
 
 fn codename(text: &str, expected: Option<&str>) -> Result<String> {
@@ -109,6 +110,7 @@ impl Scope {
         Self {
             file: (req.apt_source != AptSource::Keep).then(|| SOURCE.into()),
             lists: None,
+            proxy: req.proxy.clone(),
         }
     }
     pub(super) fn cmd(&self, tool: &str) -> Command {
@@ -136,6 +138,8 @@ impl Scope {
             "-o",
             "Acquire::https::Verify-Host=true",
         ]);
+        // Each APT invocation is isolated, including preflight, bootstrap, retry and upgrades.
+        c.args(wslctl_protocol::apt_proxy_args(self.proxy.as_deref()));
         if let Some(file) = &self.file {
             c.arg("-o")
                 .arg(format!("Dir::Etc::sourcelist={}", file.display()))
@@ -263,6 +267,7 @@ fn preflight(req: &Request, text: &str, bootstrap: bool) -> Result<()> {
     let isolated = Scope {
         file: Some(file),
         lists: Some(lists),
+        proxy: req.proxy.clone(),
     };
     isolated.refresh(req)?;
     if bootstrap {
@@ -504,6 +509,21 @@ mod tests {
                 cmd.get_args()
                     .any(|s| s == "Acquire::Check-Valid-Until=true")
             );
+        }
+    }
+}
+
+#[test]
+fn routes_are_explicit_and_never_inherited() {
+    for proxy in [None, Some("http://172.25.80.1:1080")] {
+        let req = Request {
+            proxy: proxy.map(str::to_owned),
+            ..Default::default()
+        };
+        let cmd = Scope::active(&req).cmd("/usr/bin/apt");
+        for proto in ["http", "https"] {
+            let flag = format!("Acquire::{proto}::Proxy={}", proxy.unwrap_or("DIRECT"));
+            assert!(cmd.get_args().any(|arg| arg == flag.as_str()));
         }
     }
 }

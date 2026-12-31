@@ -30,6 +30,18 @@ impl SourceArgs {
 pub(super) enum Network {
     #[command(about = wslctl_windows::i18n::text("显示当前账号的网络设置摘要（隐藏地址）"))]
     Show,
+    #[command(about = wslctl_windows::i18n::text("备份用户网络配置并切换到 NAT，需手动重启 WSL 后复检"))]
+    SetNat {
+        #[arg(long, conflicts_with = "yes", required_unless_present = "yes")]
+        dry_run: bool,
+        #[arg(long)]
+        yes: bool,
+    },
+    #[command(about = wslctl_windows::i18n::text("启动指定实例并核验 WSL 2 网络模式"))]
+    VerifyNat {
+        #[arg(long)]
+        distro: String,
+    },
     #[command(about = wslctl_windows::i18n::text("仅设置工具代理。自定义地址仅接受不含凭据的 http://主机:端口"))]
     Set {
         #[arg(long,value_parser=["system","direct","manual"])]
@@ -52,6 +64,22 @@ pub(super) enum Network {
 pub(super) fn execute(cmd: Network) -> Result<Value> {
     let s = match cmd {
         Network::Show => preferences::load()?,
+        Network::SetNat { yes, dry_run } => {
+            let status = if yes {
+                wslctl_windows::nat::switch()?
+            } else {
+                wslctl_windows::nat::detect()?
+            };
+            return Ok(
+                json!({"mode":"network","stage":"set-nat","management":{"networkMode":status,"dryRun":dry_run,"manualRestart":yes&&status.state!="verified"}}),
+            );
+        }
+        Network::VerifyNat { distro } => {
+            let status = wslctl_windows::nat::verify(&distro)?;
+            return Ok(
+                json!({"mode":"network","stage":"verify-nat","management":{"networkMode":status,"failed":status.restricted()}}),
+            );
+        }
         Network::Test { distro } => {
             let result =
                 wslctl_windows::mirrors::compare(&preferences::load()?, distro.as_deref())?;
@@ -75,6 +103,7 @@ pub(super) fn execute(cmd: Network) -> Result<Value> {
                 windows: address.unwrap_or_default(),
                 guest: wsl_address.unwrap_or_default(),
                 sources: Sources::default(),
+                apt_official: false,
             };
             if (s.mode != Mode::Manual && !s.windows.is_empty())
                 || (s.mode == Mode::Direct && !s.guest.is_empty())
@@ -85,13 +114,15 @@ pub(super) fn execute(cmd: Network) -> Result<Value> {
             if !yes {
                 return Err(bad("保存网络设置需指定 --yes"));
             }
-            s.sources = preferences::load().unwrap_or_default().sources;
+            let previous = preferences::load().unwrap_or_default();
+            s.sources = previous.sources;
+            s.apt_official = previous.apt_official;
             s.sources.override_with(&sources.sources());
             preferences::save(&s)?;
             s
         }
     };
     Ok(
-        json!({"mode":"network","stage":"preferences","management":{"proxyMode":s.mode_name(),"separateWslProxy":!s.guest.is_empty(),"sources":s.sources}}),
+        json!({"mode":"network","stage":"preferences","management":{"networkMode":wslctl_windows::nat::detect().ok(),"proxyMode":s.mode_name(),"separateWslProxy":!s.guest.is_empty(),"sources":s.sources}}),
     )
 }

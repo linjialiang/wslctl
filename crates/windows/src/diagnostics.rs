@@ -707,7 +707,7 @@ fn hint(code: &str) -> &'static str {
         "agent.upgrade-required" => "在软件管理中核对实例并明确确认管理组件升级。",
         "agent.ineligible" => "核对实例版本、管理回执及已配置的日常账号。",
         "state.pending" | "state.corrupted" | "state.version" | "state.changed" => {
-            "在故障恢复中重新检测，导出报告后再决定是否重置。"
+            "在修复与续装中重新检测，导出报告后再决定是否重置。"
         }
         "state.owner" | "elevation.identity" | "git.identity" => "使用原账号并核对身份信息。",
         "state.locked" => "等待正在运行的任务结束。",
@@ -717,7 +717,7 @@ fn hint(code: &str) -> &'static str {
         "instance.stop" | "instance.restarted" => {
             "关闭自动启动该实例的终端或编辑器，刷新列表后重新核对。"
         }
-        "windows.release-confirm" => "请从故障恢复核对目标 Debian 的版本和代号。",
+        "windows.release-confirm" => "请从修复与续装核对目标 Debian 的版本和代号。",
         "base.apt.inspect" | "base.apt.repair" => {
             "请查看 guestHealth 中的锁、空间、包状态和模拟结果，保留进度。"
         }
@@ -730,7 +730,7 @@ fn hint(code: &str) -> &'static str {
         "base.apt.interrupted"
         | "base.apt.dependency"
         | "base.apt.configure"
-        | "base.apt.unknown" => "在故障恢复中检查目标实例，核对 APT 命令、失败包和原生退出码。",
+        | "base.apt.unknown" => "在修复与续装中检查目标实例，核对 APT 命令、失败包和原生退出码。",
         "base.apt.removal-required" => {
             "操作需要移除已安装软件。可在安装界面暂缓完整升级，再检查实例依赖。"
         }

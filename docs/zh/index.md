@@ -10,7 +10,7 @@
 | 只准备 WSL | [平台与重启](guide/platform.md) |
 | 找回原有系统 | [关联 VHDX](guide/instances.md) 或[恢复 TAR 备份](guide/backup.md) |
 | 配置实例 | [软件](guide/software.md)、[SSH](guide/ssh.md)、[网络](guide/network.md) |
-| 中断后继续 | [故障恢复](guide/recovery.md)与[诊断报告](reference/diagnostics.md) |
+| 中断后继续 | [修复与续装](guide/recovery.md)与[导出诊断](reference/diagnostics.md) |
 | 自动执行任务 | [命令行参考](reference/cli.md) |
 
 ## 参与开发
