@@ -6,6 +6,9 @@ use wslctl_storage::Target;
 #[derive(Debug)]
 pub enum Request {
     Online,
+    Features {
+        reopen: bool,
+    },
     Prepare {
         /// None for CLI. Login continuation is only registered for the GUI.
         reopen: Option<bool>,
@@ -73,6 +76,25 @@ pub(crate) fn official_name(name: &str) -> bool {
         && !wslctl_engine::protected_instance(name)
 }
 #[cfg(all(windows, target_arch = "x86_64"))]
+pub fn bundle_near_executable() -> Option<String> {
+    if !crate::offline::available() {
+        return None;
+    }
+    let exe = std::env::current_exe().ok()?;
+    let pins = wslctl_download::runtime_pins();
+    [2, 0].into_iter().find_map(|index| {
+        let path = exe.with_file_name(&pins.assets[index].name);
+        path.is_file().then_some(())?;
+        Some(path.to_str()?.to_owned())
+    })
+}
+
+#[cfg(all(windows, target_arch = "x86_64"))]
+pub fn platform() -> Result<(bool, crate::runtime::Action)> {
+    crate::host::manager::library::platform()
+}
+
+#[cfg(all(windows, target_arch = "x86_64"))]
 pub fn catalog(notify: impl FnOnce(crate::runtime::Action)) -> Result<Value> {
     crate::host::manager::library::catalog(notify)
 }
@@ -82,7 +104,7 @@ pub fn execute(req: Request, dry: bool) -> Result<Value> {
     {
         let op = match req {
             Request::Online | Request::Scan { .. } => "",
-            Request::Prepare { .. } => "prepare-wsl",
+            Request::Features { .. } | Request::Prepare { .. } => "prepare-wsl",
             Request::Native { .. } => "install-native",
             Request::Link { .. } => "link",
             Request::Startup { .. } => "autostart",

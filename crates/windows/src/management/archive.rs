@@ -35,6 +35,74 @@ pub(super) struct Metadata {
     pub version: u32,
     pub bytes: u64,
     pub sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    instance: Option<InstanceInfo>,
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct InstanceInfo {
+    location: String,
+    kind: Kind,
+    was_running: bool,
+    was_default: bool,
+    autostart: Option<bool>,
+    distribution: Option<String>,
+    release: Option<String>,
+    architecture: Option<String>,
+}
+
+fn system_info(file: File, info: &mut InstanceInfo) {
+    // Examine only small, regular files inside the already exported TAR.
+    // Do not start the guest, follow links, extract paths or evaluate shell data.
+    let mut archive = tar::Archive::new(file);
+    let Ok(entries) = archive.entries_with_seek() else {
+        return;
+    };
+    for mut entry in entries.map_while(|e| e.ok()) {
+        if !entry.header().entry_type().is_file() {
+            continue;
+        }
+        let Ok(path) = entry.path() else { continue };
+        let path = path.strip_prefix(".").unwrap_or(&path);
+        if matches!(path.to_str(), Some("usr/lib/os-release" | "etc/os-release"))
+            && entry.size() <= 16384
+        {
+            let mut data = String::new();
+            if entry.read_to_string(&mut data).is_err() {
+                continue;
+            }
+            let field = |key: &str| {
+                data.lines()
+                    .find_map(|l| l.strip_prefix(key))
+                    .map(|s| s.trim_matches(['"', '\'']))
+                    .filter(|s| {
+                        !s.is_empty()
+                            && s.len() <= 64
+                            && s.bytes()
+                                .all(|c| c.is_ascii_alphanumeric() || b".-_".contains(&c))
+                    })
+                    .map(str::to_owned)
+            };
+            info.distribution = field("ID=");
+            info.release = field("VERSION_ID=");
+        } else if matches!(
+            path.to_str(),
+            Some("usr/bin/env" | "usr/bin/dpkg" | "bin/bash" | "usr/bin/bash")
+        ) {
+            let mut header = [0u8; 20];
+            if entry.read_exact(&mut header).is_ok() && header.starts_with(b"\x7fELF\x02\x01") {
+                info.architecture = match u16::from_le_bytes([header[18], header[19]]) {
+                    62 => Some("x86_64".into()),
+                    183 => Some("aarch64".into()),
+                    _ => None,
+                };
+            }
+        }
+        if info.distribution.is_some() && info.architecture.is_some() {
+            break;
+        }
+    }
 }
 fn open(p: &Path) -> Result<File> {
     if !fs::symlink_metadata(p).is_ok_and(|m| m.is_file()) {
@@ -80,7 +148,7 @@ fn checksums(meta: &Metadata, raw: &[u8]) -> String {
 pub(super) fn read(dir: &Path) -> Result<Metadata> {
     let raw = read_small(&dir.join(META))?;
     let m: Metadata = serde_json::from_slice(&raw).map_err(|_| BAD)?;
-    if m.schema != 1
+    if !matches!((m.schema, m.instance.is_some()), (1, false) | (2, true))
         || !matches!(m.version, 1 | 2)
         || m.bytes == 0
         || m.sha256.len() != 64
@@ -134,12 +202,19 @@ pub(super) fn verify(dir: &Path) -> Result<(Metadata, File)> {
 pub(super) fn create(
     root: &Path,
     item: &Instance,
+    autostart: Option<bool>,
+    preview: Option<u64>,
     export: impl FnOnce(&Path) -> Result<()>,
 ) -> Result<(std::path::PathBuf, Metadata)> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_err(|_| IO)?
-        .as_secs();
+        .map_err(|_| IO)?;
+    let generated = preview.map(|t| root.join(backup_name(&item.name, t)));
+    if let Some(path) = &generated
+        && path.try_exists().map_err(|_| IO)?
+    {
+        return Err(IO);
+    }
     let temp = tempfile::Builder::new()
         .prefix(".partial-")
         .tempdir_in(root)
@@ -154,10 +229,22 @@ pub(super) fn create(
         .map_err(|_| IO)?;
     stage("生成备份摘要");
     let (bytes, sha256) = hash(&mut open(&tar)?)?;
+    let mut info = InstanceInfo {
+        location: item.location.clone(),
+        kind: item.kind,
+        was_running: item.running,
+        was_default: item.default,
+        autostart,
+        distribution: None,
+        release: None,
+        architecture: None,
+    };
+    system_info(open(&tar)?, &mut info);
     let m = Metadata {
-        schema: 1,
+        schema: 2,
+        instance: Some(info),
         tool: env!("CARGO_PKG_VERSION").into(),
-        created: now,
+        created: now.as_secs(),
         distro: item.name.clone(),
         registration: item.id.clone(),
         version: item.version,
@@ -168,10 +255,13 @@ pub(super) fn create(
     write(&dir.join(META), &raw)?;
     write(&dir.join(SUM), checksums(&m, &raw).as_bytes())?;
     let name = dir.file_name().and_then(|s| s.to_str()).ok_or(IO)?;
-    let dest = root.join(format!(
-        "backup-{now}-{}",
-        name.trim_start_matches(".partial-")
-    ));
+    let dest = generated.unwrap_or_else(|| {
+        root.join(format!(
+            "{}-{}",
+            backup_name(&item.name, now.as_millis() as u64),
+            name.trim_start_matches(".partial-")
+        ))
+    });
     if dest.try_exists().map_err(|_| IO)? {
         return Err(IO);
     }

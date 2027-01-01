@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { lstatSync, readFileSync } from "node:fs";
 
 export const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
-export const executables = ["wslctl.exe", "wslctl-cli.exe"];
+export const executables = ["wslctl.exe", "wslctl-cli.exe", "wslctl-offline.exe"];
 
 export function versionOf(manifest) {
   const section = manifest.split("[workspace.package]")[1]?.split("[")[0];
@@ -73,8 +73,7 @@ export function checkGiteeOrigin(repo, origin) {
 export function metadata(platform) {
   const version = versionOf(readFileSync("Cargo.toml", "utf8"));
   const tag = `v${version}`;
-  const archive = `wslctl-${version}-windows-x64.zip`;
-  if (platform === "--local") return { tag, archive, commit: "local working tree" };
+  if (platform === "--local") return { tag, commit: "local working tree" };
   const commit = mainPush(platform);
   const repo = repository(platform);
   const git = (...args) => {
@@ -95,7 +94,7 @@ export function metadata(platform) {
   const head = git("rev-parse", "--verify", "HEAD");
   if (commit !== head) throw new Error("Push and checkout commit differ");
   git("diff", "--quiet", "HEAD", "--");
-  return { tag, archive, commit };
+  return { tag, commit };
 }
 
 if (import.meta.main) {
@@ -113,7 +112,7 @@ export function verifyExe(data, name, agent) {
   if (!executables.includes(name) || data.readUInt16LE(0) !== 0x5a4d
       || data.readUInt32LE(pe) !== 0x4550 || data.readUInt16LE(pe + 4) !== 0x8664
       || data.readUInt16LE(pe + 24) !== 0x20b
-      || data.readUInt16LE(pe + 92) !== (name === executables[0] ? 2 : 3)) {
+      || data.readUInt16LE(pe + 92) !== (name === "wslctl-cli.exe" ? 3 : 2)) {
     throw new Error(`Wrong Windows x64 executable or subsystem: ${name}`);
   }
   if (agent && (!agent.length || !data.includes(agent))) {
@@ -125,27 +124,17 @@ export function sums(files) {
   return [...files].map(([name, bytes]) => `${hash(bytes)}  ${name}\n`).join("");
 }
 
-export function readBundle({ tag, archive, commit }, directory = "dist") {
+export function readBundle({ tag, commit }, directory = "dist") {
   const files = new Map();
-  const zip = `${directory}/${archive}`;
-  for (const name of [...executables, archive]) {
+  for (const name of [...executables, "README.md", "SHA256SUMS"]) {
     const path = `${directory}/${name}`;
     if (!lstatSync(path).isFile()) throw new Error("Invalid release file");
-    files.set(name, readFileSync(path));
+    const bytes = readFileSync(path);
+    if (name === "SHA256SUMS" && sums(files) !== bytes.toString()) throw new Error("SHA256SUMS mismatch");
+    if (name.endsWith(".exe")) verifyExe(bytes, name);
+    files.set(name, bytes);
   }
-  const list = execFileSync("unzip", ["-Z1", zip], { encoding: "utf8" }).trim().split("\n");
-  if (list.length !== new Set(list).size) throw new Error("Duplicate archive entry");
-  const read = (name) => execFileSync("unzip", ["-p", zip, name], { maxBuffer: 128 << 20 });
-  const build = read("BUILD.txt").toString().split("\n");
-  if (build[0] !== `wslctl ${tag}` || build[1] !== `Source: ${commit}`) {
-    throw new Error("Build identity mismatch");
-  }
-  for (const exe of executables) {
-    verifyExe(files.get(exe), exe);
-    if (!files.get(exe).equals(read(exe))) throw new Error("Executable mismatch inside ZIP");
-  }
-  const checksum = readFileSync(`${directory}/SHA256SUMS`);
-  if (sums(files) !== checksum.toString()) throw new Error("SHA256SUMS mismatch");
-  files.set("SHA256SUMS", checksum);
+  const readme = files.get("README.md").toString();
+  if (!readme.startsWith(`# wslctl ${tag}\n\nSource: ${commit}\n`)) throw new Error("Build identity mismatch");
   return files;
 }

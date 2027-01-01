@@ -2,19 +2,16 @@ use super::*;
 use wslctl_engine::AptSource;
 
 pub(super) fn choice(source: AptSource) -> i32 {
-    match source {
-        AptSource::Ustc => 0,
-        AptSource::Official => 1,
-        AptSource::Keep => 2,
-    }
+    source.choice()
 }
 pub(super) fn source(index: i32, existing: bool) -> Result<AptSource> {
-    match index {
-        0 => Ok(AptSource::Ustc),
-        1 => Ok(AptSource::Official),
-        2 if existing => Ok(AptSource::Keep),
-        _ => Err(crate::bad("请重新选择 APT 软件源")),
+    if index == AptSource::Keep.choice() && existing {
+        return Ok(AptSource::Keep);
     }
+    AptSource::ONLINE
+        .get(index as usize)
+        .copied()
+        .ok_or_else(|| crate::bad("请重新选择 APT 软件源"))
 }
 pub(super) fn clear(ui: &Wizard) {
     ui.set_can_migrate(false);
@@ -29,7 +26,42 @@ pub(super) fn set_migration_source(ui: &Wizard, status: &wizard::Status) {
         ui.set_new_source(choice(source));
     }
 }
+thread_local! {
+    static CHECK:std::cell::RefCell<Option<wslctl_windows::network::ProbeGuard>>=const {std::cell::RefCell::new(None)};
+}
+pub(super) fn begin(ui: &Wizard) -> wslctl_windows::network::ProbeGuard {
+    ui.set_scanning(true);
+    register(ui)
+}
+pub(super) fn register(ui: &Wizard) -> wslctl_windows::network::ProbeGuard {
+    let guard = wslctl_windows::network::ProbeGuard::default();
+    if let Some(old) = CHECK.replace(Some(guard.clone())) {
+        old.cancel();
+    }
+    ui.set_can_cancel_probe(true);
+    guard
+}
+pub(super) fn finish(ui: &Wizard) {
+    if let Some(guard) = CHECK.take() {
+        guard.cancel();
+    }
+    ui.set_can_cancel_probe(false);
+    ui.set_scanning(false);
+}
 pub(super) fn connect(ui: &Wizard, selected: software::Draft) {
+    let weak = ui.as_weak();
+    ui.on_cancel_probe(move || {
+        if let Some(ui) = weak.upgrade() {
+            finish(&ui);
+            if ui.get_querying() {
+                ui.set_probe_generation(ui.get_probe_generation().wrapping_add(1));
+                ui.set_querying(false);
+                if ui.get_platform_state() == PlatformState::Checking {
+                    ui.set_platform_state(PlatformState::Unavailable);
+                }
+            }
+        }
+    });
     let weak = ui.as_weak();
     ui.on_network_probe(move || {
         let Some(ui) = weak.upgrade() else { return };
@@ -60,15 +92,15 @@ pub(super) fn connect(ui: &Wizard, selected: software::Draft) {
         ui.set_page(12);
         ui.set_network_report("".into());
         ui.invoke_reset_clock();
-        ui.set_scanning(true);
+        let guard = begin(&ui);
         let weak = ui.as_weak();
         thread::spawn(move || {
-            let report = match context {
+            let report = guard.run(|| match context {
                 Some((source, selection, configure)) => {
                     wslctl_windows::network::probe_for(source, selection, configure)
                 }
                 None => wslctl_windows::network::probe(),
-            };
+            });
             let output = match report {
                 Ok(v) => v["checks"]
                     .as_array()
@@ -91,8 +123,11 @@ pub(super) fn connect(ui: &Wizard, selected: software::Draft) {
                 Err(e) => format!("{} · {}", e.reason, e.message),
             };
             let _ = weak.upgrade_in_event_loop(move |ui| {
+                if guard.cancelled() {
+                    return;
+                }
                 ui.set_network_report(output.into());
-                ui.set_scanning(false);
+                finish(&ui);
             });
         });
     });

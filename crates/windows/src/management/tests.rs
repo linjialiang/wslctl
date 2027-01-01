@@ -55,6 +55,7 @@ impl Fake {
     }
     fn backup(&self, names: &[&str]) -> Request {
         Request::Backup {
+            preview: None,
             names: names.iter().map(|s| s.to_string()).collect(),
             root: self.dir(),
         }
@@ -907,5 +908,84 @@ fn unconfirmed_session_releases_only_its_own_child() {
         assert_eq!(result.is_ok(), fault.is_empty());
         assert_eq!(cleaned, !fault.is_empty());
         assert_eq!(&*h.calls.borrow(), &["start A"]);
+    }
+}
+
+#[test]
+fn preview_is_bound_to_one_unchanged_guest_and_cannot_overwrite() {
+    let h = Fake::new("");
+    let request = || Request::Backup {
+        names: vec!["A".into()],
+        preview: Some(1798800123456),
+        root: h.dir(),
+    };
+    assert!(h.run(request()).is_err());
+    let mut old = h.items.borrow().clone();
+    old[0].running = false;
+    assert!(perform(&h, request(), false, Some(old)).is_err());
+    assert!(h.calls.borrow().is_empty());
+    let current = h.items.borrow().clone();
+    let result = perform(&h, request(), false, Some(current)).unwrap();
+    let dir = h.root.path().join("backup-1798800123456-A");
+    assert_eq!(result["results"][0]["backup"], dir.to_str().unwrap());
+    let before = fs::read(dir.join("metadata.json")).unwrap();
+    let current = h.items.borrow().clone();
+    assert_eq!(
+        perform(&h, request(), false, Some(current)).unwrap()["failed"],
+        true
+    );
+    assert_eq!(fs::read(dir.join("metadata.json")).unwrap(), before);
+    assert!(!backup_name("../A\\B:", 0).contains(['/', '\\', ':', '.']));
+}
+
+#[test]
+fn backup_info_is_read_from_the_export_and_legacy_archives_still_verify() {
+    use sha2::{Digest, Sha256};
+    let h = Fake::new("");
+    let original = item("A", Kind::Managed);
+    let (dir, _) = archive::create(h.root.path(), &original, Some(true), None, |file| {
+        let mut tar = tar::Builder::new(fs::File::create(file).unwrap());
+        let mut elf = [0u8; 20];
+        elf[..6].copy_from_slice(b"\x7fELF\x02\x01");
+        elf[18] = 62;
+        for (path, bytes) in [
+            (
+                "usr/lib/os-release",
+                b"ID=debian\nVERSION_ID=\"13\"\n".as_slice(),
+            ),
+            ("usr/bin/env", elf.as_slice()),
+        ] {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(bytes.len() as u64);
+            header.set_cksum();
+            tar.append_data(&mut header, path, bytes).unwrap();
+        }
+        tar.finish().unwrap();
+        Ok(())
+    })
+    .unwrap();
+    let verified = archive::verify(&dir).unwrap().0;
+    let mut raw = serde_json::to_value(verified).unwrap();
+    assert_eq!(raw["schema"], 2);
+    assert_eq!(
+        raw["instance"],
+        serde_json::json!({"location":"path-A","kind":"Managed","wasRunning":true,
+        "wasDefault":true,"autostart":true,"distribution":"debian","release":"13","architecture":"x86_64"})
+    );
+    raw.as_object_mut().unwrap().remove("instance");
+    for schema in [1, 2] {
+        raw["schema"] = serde_json::json!(schema);
+        let bytes = serde_json::to_vec_pretty(&raw).unwrap();
+        fs::write(dir.join("metadata.json"), &bytes).unwrap();
+        fs::write(
+            dir.join("SHA256SUMS"),
+            format!(
+                "{}  filesystem.tar\n{:x}  metadata.json\n",
+                raw["sha256"].as_str().unwrap(),
+                Sha256::digest(&bytes)
+            ),
+        )
+        .unwrap();
+        assert_eq!(archive::verify(&dir).is_ok(), schema == 1);
     }
 }

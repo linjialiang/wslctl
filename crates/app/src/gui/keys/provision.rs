@@ -192,6 +192,11 @@ pub(in crate::gui) fn finish(ui: &Wizard, name: &str, id: &str, location: &str, 
         );
         return;
     }
+    // Do not silently reinstall an OpenSSH package the user just deferred.
+    // Account creation and the one-time credentials remain available.
+    if !native && ui.get_ssh_deferred() {
+        plan.port = None;
+    }
     plan.registration = id.into();
     if let Err(e) = credentials::save(&plan) {
         message(ui, e.message, true);

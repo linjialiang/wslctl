@@ -174,6 +174,9 @@ pub(crate) trait Backend {
         Ok(self.inventory()?.items)
     }
     fn directory(&self, dir: &Path, all: &[Instance], space: u64) -> Result<()>;
+    fn autostart(&self, _item: &Instance) -> Option<bool> {
+        None
+    }
     fn estimate(&self, item: &Instance) -> Result<u64>;
     fn command(&self, args: &[&str]) -> Result<()>;
     fn start_session(&self, item: &Instance) -> Result<()>;
@@ -190,13 +193,14 @@ fn save(
     host: &impl Backend,
     item: &Instance,
     root: &Path,
+    preview: Option<u64>,
 ) -> Result<(std::path::PathBuf, archive::Metadata)> {
     let all = host.snapshot()?;
     ensure_current(item, &all, false)?;
     host.directory(root, &all, host.estimate(item)?)?;
     fs::create_dir_all(root).map_err(|_| archive::BAD)?;
     host.directory(root, &all, 0)?;
-    archive::create(root, item, |file| {
+    archive::create(root, item, host.autostart(item), preview, |file| {
         stop(host, item)?;
         stage("导出 Linux 文件系统");
         host.command(&["--export", &item.name, path(file)?])?;
@@ -300,6 +304,9 @@ fn stop(host: &impl Backend, item: &Instance) -> Result<bool> {
     let now = host.snapshot()?;
     ensure_current(item, &now, false)?;
     let was_running = identity(&now, &item.name)?.running;
+    if was_running && !item.running {
+        return Err(denied());
+    }
     if was_running {
         host.command(&["--terminate", &item.name])?
     }
@@ -552,7 +559,7 @@ fn uninstall(
         );
         intact(all, &host.snapshot()?)?;
         saved.push(if let Some(dir) = root {
-            let (dir, expected) = save(host, item, dir)?;
+            let (dir, expected) = save(host, item, dir, None)?;
             work(done + 1, total, Some(index), "复核备份");
             host.directory(&dir, all, 0)?;
             let guard = archive::seal(&dir, &expected)?;
@@ -817,7 +824,14 @@ pub(crate) fn perform(
             item_status(0, "已注销");
             Ok(json!({"removed":name,"staleRegistration":true,"backup":null}))
         }
-        Request::Backup { names, root } => {
+        Request::Backup {
+            names,
+            root,
+            preview,
+        } => {
+            if preview.is_some() && (names.len() != 1 || bound.is_none()) {
+                return Err(denied());
+            }
             let dir = Path::new(&root);
             let mut items = vec![];
             let mut space = 0u64;
@@ -826,6 +840,11 @@ pub(crate) fn perform(
             }
             for name in &names {
                 let i = find(all, name)?;
+                if let Some(prior) = bound.as_deref()
+                    && find(prior, name)?.running != i.running
+                {
+                    return Err(denied());
+                }
                 if items.contains(&i) {
                     return Err(denied());
                 }
@@ -851,7 +870,7 @@ pub(crate) fn perform(
                     index: index + 1,
                     count,
                 });
-                match save(host, item, dir) {
+                match save(host, item, dir, preview) {
                     Ok((p, _)) => {
                         item_status(index, "已备份");
                         results.push(json!({"name":item.name,"backup":p}))

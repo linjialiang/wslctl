@@ -4,6 +4,7 @@ use slint::{Model, ModelRc};
 use wslctl_windows::management::{self, Instance, Kind, Request};
 
 mod cleanup;
+mod picker;
 
 fn report(ui: &Wizard, text: &str, err: bool) {
     ui.set_report(text.into());
@@ -26,15 +27,13 @@ pub(super) fn removal_title(ui: &Wizard) -> String {
     super::language(ui.get_chinese()).render(&title)
 }
 fn selection(ui: &Wizard) {
+    ui.set_running_count(ui.get_rows().iter().filter(|r| r.running).count() as i32);
     let checked = ui
         .get_rows()
         .iter()
         .filter(|row| row.checked)
         .map(|row| row.name)
         .collect::<Vec<_>>();
-    let selectable = ui.get_rows().iter().filter(|row| row.allowed).count();
-    ui.set_all_checked(selectable > 0 && selectable == checked.len());
-    ui.set_has_selectable(selectable > 0);
     ui.set_checked_count(checked.len() as i32);
     ui.set_software_ready(
         checked.len() == 1
@@ -72,11 +71,11 @@ fn render_list(ui: &Wizard, v: &Value) -> Result<Vec<Instance>> {
                 running: i.running,
                 is_default: i.default,
                 keys: i.version == 2,
-                checked: ui.get_page() == 8
+                checked: matches!(ui.get_page(), 8 | 16)
                     && i.id == ui.get_guest_id().as_str()
                     && i.name == ui.get_guest_name().as_str()
                     && i.backup()
-                    && i.kind != Kind::Linked,
+                    && (ui.get_page() == 16 || i.kind != Kind::Linked),
                 autostart: v["autostartIds"]
                     .as_array()
                     .is_some_and(|ids| ids.iter().any(|id| id == &i.id)),
@@ -111,8 +110,15 @@ fn render_list(ui: &Wizard, v: &Value) -> Result<Vec<Instance>> {
             "原实例身份已变化，未选择任何卸载目标，请返回修复与续装重新检查。",
         ));
     }
-    if ui.get_page() == 8 && !ui.get_pending_remove() {
-        ui.set_guest_id("".into());
+    if matches!(ui.get_page(), 8 | 16) && !ui.get_guest_id().is_empty() {
+        let selected = all.iter().position(|i| {
+            i.id == ui.get_guest_id().as_str() && i.name == ui.get_guest_name().as_str()
+        });
+        if !ui.get_pending_remove() {
+            ui.set_guest_id("".into());
+        }
+        let index = selected.ok_or_else(|| crate::bad("实例已更改，请刷新列表。"))?;
+        ui.set_item_index(index as i32);
     }
     ui.set_startup_unavailable(v["autostartError"].is_string());
     ui.set_snapshot(v["instances"].to_string().into());
@@ -179,7 +185,11 @@ fn finish_registration_change(
     }
     clear_list(ui);
     ui.set_page(if new_default.is_some() { 3 } else { 8 });
+    picker::reset(ui);
     let fresh = refresh.and_then(|v| render_list(ui, &v));
+    if ui.get_page() == 8 && fresh.is_ok() {
+        picker::instances(ui);
+    }
     let unavailable = fresh.is_err();
     if let (Ok(data), Some(expected)) = (&result, new_default) {
         if let Ok(items) = fresh {
@@ -268,54 +278,26 @@ fn show(ui: &Wizard, v: Value, refresh: Option<Result<Value>>) {
     }
     if v.get("instances").is_some() {
         match render_list(ui, &v) {
+            Ok(_) if matches!(ui.get_page(), 8 | 16) => {
+                picker::instances(ui);
+                if ui.get_pending_remove() {
+                    report(ui, "请先继续安装或放弃进度。", true);
+                }
+            }
             Ok(_) => {
-                let hint = if ui.get_page() == 8 && ui.get_pending_remove() {
-                    "已按注册 ID 选中原实例。请先保存数据并停止实例。可返回修复与续装保留进度，或确认放弃后再选择卸载。"
-                } else if ui.get_page() == 3 && v["autostartError"].is_string() {
+                let hint = if ui.get_page() == 3 && v["autostartError"].is_string() {
                     "无法读取登录启动项。请核对当前账号权限。备份和管理仍可用。"
                 } else if ui.get_page() == 10 {
                     "选择一个受管实例，查看已安装软件或补装组件。"
-                } else if ui.get_page() == 8 {
-                    "关联原盘受保护，存在关联时禁止彻底卸载。彻底卸载包含应用内部实例。"
                 } else {
                     "登录自启仅对当前 Windows 账号生效，请保留程序原位置。取消自启会保留当前运行状态。"
                 };
-                report(
-                    ui,
-                    &format!("共 {} 个实例。{hint}", ui.get_rows().row_count()),
-                    false,
-                )
+                report(ui, hint, false)
             }
             Err(e) => report(ui, e.message, true),
         }
-    } else if let Some(records) = v["backups"].as_array() {
-        let rows = records
-            .iter()
-            .map(|r| {
-                let m = &r["metadata"];
-                let path = r["source"].as_str().unwrap_or_default();
-                let id = std::path::Path::new(path)
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy();
-                ArchiveRow {
-                    title: format!(
-                        "{}  ·  {:.1} MiB  ·  {id}",
-                        m["distro"].as_str().unwrap_or("记录损坏"),
-                        m["bytes"].as_u64().unwrap_or(0) as f64 / 1048576.
-                    )
-                    .into(),
-                    path: path.into(),
-                    valid: !m.is_null(),
-                }
-            })
-            .collect::<Vec<_>>();
-        ui.set_archives(ModelRc::from(rows.as_slice()));
-        report(
-            ui,
-            &format!("找到 {} 条记录。选择一条记录后可校验或恢复。", rows.len()),
-            false,
-        )
+    } else if v["backups"].is_array() {
+        picker::archives(ui, &v);
     } else if let Some(records) = v["results"].as_array() {
         summary(ui, v["failed"] == true, |lang| {
             let lines = records
@@ -415,7 +397,7 @@ pub(super) fn end(ui: &Wizard) {
     }
 }
 fn prepare_draft(ui: &Wizard, draft: &software::Draft, t: wslctl_storage::Task) {
-    ui.set_source_choice(2);
+    ui.set_source_choice(wslctl_engine::AptSource::Keep.choice());
     ui.set_user_error("".into());
     ui.set_user_fixed(t.base_user.is_some());
     software::reset(
@@ -434,6 +416,7 @@ fn prepare_draft(ui: &Wizard, draft: &software::Draft, t: wslctl_storage::Task) 
     ui.set_distro(t.target.distro.into());
     ui.set_location(t.target.location.into());
     ui.set_user(t.base_user.unwrap_or_else(|| "dev".into()).into());
+    ui.set_can_update_fnm(draft.borrow().installed.has("fnm"));
     ui.set_can_update(draft.borrow().installed.has("ohmyzsh") && !t.software.pending);
 
     ui.set_setup(1);
@@ -469,7 +452,7 @@ fn action(ui: &Wizard, op: &str, draft: &software::Draft) -> Result<()> {
             op,
             "refresh"
                 | "apps"
-                | "bulk"
+                | "backups"
                 | "archives"
                 | "install"
                 | "doctor"
@@ -481,10 +464,10 @@ fn action(ui: &Wizard, op: &str, draft: &software::Draft) -> Result<()> {
         ui.set_guest_id("".into());
     }
     use wizard::ManagerPage;
-    if matches!(op, "purge" | "remove" | "batch-remove" | "review-stale") && ui.get_page() != 8
+    if matches!(op, "purge" | "remove" | "review-stale") && ui.get_page() != 8
         || matches!(op, "uninstall" | "cleanup-stale") && ui.get_page() != 5
         || op == "uninstall" && !ui.get_cleanup_id().is_empty()
-        || op == "purge" && ui.get_snapshot().is_empty()
+        || op == "purge" && (ui.get_snapshot().is_empty() || ui.get_rows().row_count() != 0)
     {
         return Err(super::super::bad("请在卸载管理中重新核对实例列表。"));
     }
@@ -507,7 +490,6 @@ fn action(ui: &Wizard, op: &str, draft: &software::Draft) -> Result<()> {
                 | "software"
                 | "upgrade-agent"
                 | "remove"
-                | "batch-remove"
                 | "purge"
                 | "uninstall"
                 | "elevate"
@@ -535,6 +517,7 @@ fn action(ui: &Wizard, op: &str, draft: &software::Draft) -> Result<()> {
             ("elevate", 10 | 11) => ManagerPage::Software,
             ("elevate", 9) => ManagerPage::Recovery,
             ("elevate", 8) => ManagerPage::Removals,
+            ("elevate", 16) => ManagerPage::Backups,
             ("elevate", 4) => ManagerPage::Archives,
             ("elevate", 6) => ManagerPage::Doctor,
             ("elevate", 7) => ManagerPage::Reports,
@@ -568,7 +551,7 @@ fn action(ui: &Wizard, op: &str, draft: &software::Draft) -> Result<()> {
     if matches!(
         op,
         "refresh"
-            | "bulk"
+            | "backups"
             | "apps"
             | "removals"
             | "archives"
@@ -690,15 +673,16 @@ fn action(ui: &Wizard, op: &str, draft: &software::Draft) -> Result<()> {
             ui.set_restart_snapshot("".into());
             Request::RestartInstances
         }
-        "review-instance" if ui.get_page() == 3 => {
+        "review-instance" | "review-backup" if ui.get_page() == 3 => {
             let all = snapshot()?;
             let i = all
                 .get(ui.get_active_instance() as usize)
                 .ok_or_else(|| crate::bad("请刷新列表"))?;
             ui.set_guest_id(i.id.as_str().into());
             ui.set_guest_name(i.name.as_str().into());
-            ui.set_page(8);
+            ui.set_page(if op == "review-backup" { 16 } else { 8 });
             clear_list(ui);
+            picker::reset(ui);
             Request::Instances
         }
         "set-default" if ui.get_page() == 3 => {
@@ -770,6 +754,7 @@ fn action(ui: &Wizard, op: &str, draft: &software::Draft) -> Result<()> {
             ui.set_utilities(false);
             ui.set_configuring(false);
             ui.set_can_update(false);
+            ui.set_can_update_fnm(false);
             ui.set_setup(0);
             software::reset(ui, draft, Default::default());
             ui.set_page(0);
@@ -802,19 +787,20 @@ fn action(ui: &Wizard, op: &str, draft: &software::Draft) -> Result<()> {
             });
             return Ok(());
         }
-        "refresh" | "apps" | "removals" | "refresh-review" | "bulk" => {
+        "refresh" | "apps" | "removals" | "refresh-review" | "backups" => {
             ui.set_page(match op {
                 "refresh" => 3,
-                "bulk" => 16,
+                "backups" => 16,
                 "apps" => 10,
                 _ => 8,
             });
             clear_list(ui);
+            picker::reset(ui);
             Request::Instances
         }
         "archives" => {
+            picker::reset(ui);
             ui.set_page(4);
-            ui.set_archives(ModelRc::default());
             ui.set_source("".into());
             Request::Backups { root }
         }
@@ -822,7 +808,7 @@ fn action(ui: &Wizard, op: &str, draft: &software::Draft) -> Result<()> {
         "restore" => {
             let name = ui.get_restore_name().to_string();
             let mut location = ui.get_destination().to_string();
-            if source.is_empty() || name.is_empty() {
+            if ui.get_restore_conflict() || source.is_empty() || name.is_empty() {
                 return Err(super::super::bad("请选择备份并输入新实例名"));
             }
             if location.is_empty() {
@@ -834,26 +820,23 @@ fn action(ui: &Wizard, op: &str, draft: &software::Draft) -> Result<()> {
                 location,
             }
         }
-        "backup" => {
-            if names.is_empty() {
-                return Err(super::super::bad("请勾选要备份的实例"));
+        "backup" if ui.get_page() == 16 => {
+            if names.len() != 1 {
+                return Err(super::super::bad("请刷新列表"));
+            }
+            let preview = ui
+                .get_preview_time()
+                .parse()
+                .map_err(|_| crate::bad("请刷新列表"))?;
+            if management::backup_name(&names[0], preview) != ui.get_backup_preview().as_str() {
+                return Err(crate::bad("请刷新列表"));
             }
             bound = Some(snapshot()?);
-            Request::Backup { names, root }
-        }
-        "select-all" => {
-            let select = ui.get_rows().iter().any(|r| r.allowed && !r.checked);
-            let rows = ui
-                .get_rows()
-                .iter()
-                .map(|mut r| {
-                    r.checked = r.allowed && select;
-                    r
-                })
-                .collect::<Vec<_>>();
-            ui.set_rows(ModelRc::from(rows.as_slice()));
-            selection(ui);
-            return Ok(());
+            Request::Backup {
+                names,
+                root,
+                preview: Some(preview),
+            }
         }
         "review-stale" => {
             let all = snapshot()?;
@@ -900,17 +883,15 @@ fn action(ui: &Wizard, op: &str, draft: &software::Draft) -> Result<()> {
             bound = Some(all);
             req
         }
-        "remove" | "batch-remove" | "purge" => {
+        "remove" | "purge" => {
             if op == "remove" && names.len() != 1 {
-                return Err(super::super::bad(
-                    "单个卸载请勾选一个实例，已勾选多项时请选择批量卸载。",
-                ));
-            }
-            if op == "batch-remove" && names.len() < 2 {
-                return Err(super::super::bad("批量卸载请勾选至少两个实例。"));
+                return Err(super::super::bad("请选择一个可卸载的实例。"));
             }
             let all = snapshot()?;
             let purge = op == "purge";
+            if purge && !all.is_empty() {
+                return Err(crate::bad("请先逐个卸载所有实例。"));
+            }
             clear_review(ui);
             ui.set_purge(purge);
             let selected = all
@@ -962,11 +943,14 @@ fn action(ui: &Wizard, op: &str, draft: &software::Draft) -> Result<()> {
                 return Err(super::super::bad("请确认卸载目标"));
             }
             let all = snapshot()?;
+            if (ui.get_purge() && !all.is_empty()) || (!ui.get_purge() && names.len() != 1) {
+                return Err(crate::bad("请刷新列表"));
+            }
             let confirmed = all.iter().map(|i| i.name.clone()).collect();
             bound = Some(all);
             if ui.get_purge() {
                 Request::Purge {
-                    root: (!ui.get_skip_backup()).then_some(root),
+                    root: None,
                     confirm: confirmed,
                     platform_ack: ui.get_external_ack(),
                 }
@@ -1000,7 +984,17 @@ fn action(ui: &Wizard, op: &str, draft: &software::Draft) -> Result<()> {
     report(ui, "正在核对本机状态…", false);
     let weak = ui.as_weak();
     thread::spawn(move || {
-        let result = management::execute(req, false, bound);
+        let archives = matches!(req, Request::Backups { .. });
+        let result = management::execute(req, false, bound).and_then(|mut value| {
+            if archives {
+                let all = management::execute(Request::Instances, false, None)?;
+                let items: Vec<Instance> = serde_json::from_value(all["instances"].clone())
+                    .map_err(|_| crate::bad("请刷新列表"))?;
+                value["names"] =
+                    serde_json::json!(items.into_iter().map(|i| i.name).collect::<Vec<_>>());
+            }
+            Ok(value)
+        });
         if restart || cleanup || new_default.is_some() {
             let fresh = management::execute(Request::Instances, false, None);
             let _ = weak.upgrade_in_event_loop(move |ui| {
@@ -1087,6 +1081,46 @@ pub(super) fn connect(ui: &Wizard, draft: software::Draft) {
                 }
             });
         });
+    });
+    let weak = ui.as_weak();
+    ui.on_pick_item(move |index| {
+        if let Some(ui) = weak.upgrade()
+            && !ui.get_busy()
+            && !ui.get_pending_remove()
+        {
+            picker::choose(&ui, index);
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_restore_edited(move || {
+        if let Some(ui) = weak.upgrade() {
+            picker::restore_fields(&ui);
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_browse_restore(move || {
+        if let Some(ui) = weak.upgrade()
+            && ui.get_page() == 4
+            && let Some(owner) = runtime::window_handle(&ui)
+        {
+            if wslctl_engine::validate_new_instance(&ui.get_restore_name()).is_err() {
+                return report(&ui, "请选择备份并输入新实例名", true);
+            }
+            match wizard::select_directory(owner) {
+                Ok(Some(path)) => {
+                    ui.set_custom_destination(true);
+                    ui.set_destination(
+                        std::path::Path::new(&path)
+                            .join(ui.get_restore_name().as_str())
+                            .to_string_lossy()
+                            .as_ref()
+                            .into(),
+                    );
+                }
+                Err(e) => report(&ui, e.message, true),
+                _ => (),
+            }
+        }
     });
     ui.set_backup_root(wslctl_windows::backup_location().unwrap_or_default().into());
     let weak = ui.as_weak();

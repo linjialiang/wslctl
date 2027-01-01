@@ -35,6 +35,17 @@ fn manager() -> Result<WindowsManager> {
     path_check(&h.state)?;
     Ok(h)
 }
+pub(crate) fn platform() -> Result<(bool, crate::runtime::Action)> {
+    let action = crate::runtime::plan(runtime()?)?;
+    let mut enabled = !matches!(action, crate::runtime::Action::Install);
+    if native::admin() {
+        enabled = true;
+        for name in &Catalog::embedded().map_err(|_| STATE)?.windows.items[0].features {
+            enabled &= feature(name)? == "Enabled";
+        }
+    }
+    Ok((enabled, action))
+}
 fn ready(notify: impl FnOnce(crate::runtime::Action)) -> Result<()> {
     crate::runtime::require_ready(runtime()?, notify)
 }
@@ -76,6 +87,7 @@ fn prepare(
     reopen: Option<bool>,
     update: bool,
     continuation: Option<String>,
+    features_only: bool,
 ) -> Result<Value> {
     let c = Catalog::embedded().map_err(|_| STATE)?;
     let mut h = Windows {
@@ -128,6 +140,13 @@ fn prepare(
     if h.features()? {
         return restart(true, reopen, RuntimeUpdate::Required);
     }
+    if features_only {
+        return Ok(json!({"featuresEnabled":true}));
+    }
+    let offline = crate::offline::available()
+        && (matches!(crate::runtime::selected(), crate::runtime::Source::Local(_))
+            || (pending == Some(RuntimeUpdate::Verify)
+                && wizard::restore_platform(None).is_some_and(|t| t.offline)));
     let result = if let Some(step) = force {
         h.post_boot(step)
     } else {
@@ -153,12 +172,18 @@ fn prepare(
     };
     match outcome {
         crate::runtime::Outcome::Ready(v) => {
+            if offline && v < download::bundled_msi().version {
+                return Err(crate::runtime::DIGEST);
+            }
             crate::diagnostics::runtime_version(v);
             if force.is_some() {
                 wizard::platform::complete()?;
             }
             let mut data = json!({"runtime":v,"restartRequired":false,"runtimeUpdateVerified":force.is_some()});
-            if reopen.is_some() {
+            if offline {
+                data["offlineRuntime"] = json!(true);
+            }
+            if reopen.is_some() && !offline {
                 // Reuse the immediately preceding version check under this same lock.
                 let started = Instant::now();
                 let catalog = query_after_check();
@@ -363,6 +388,9 @@ fn executable() -> Result<String> {
         .is_some_and(|f| f.eq_ignore_ascii_case("wslctl-cli.exe"))
     {
         path.set_file_name("wslctl.exe");
+        if !path.try_exists().map_err(|_| STARTUP)? {
+            path.set_file_name("wslctl-offline.exe");
+        }
     }
     path_check(&path).map_err(|_| STARTUP)?;
     if !path.is_file() {
@@ -545,11 +573,12 @@ pub(crate) fn execute(req: Request, dry: bool) -> Result<Value> {
         return Err(busy());
     }
     match req {
+        Request::Features { reopen } => prepare(dry, Some(reopen), false, None, true),
         Request::Prepare {
             reopen,
             update,
             continuation,
-        } => prepare(dry, reopen, update, continuation),
+        } => prepare(dry, reopen, update, continuation, false),
         Request::Native {
             distribution,
             target,

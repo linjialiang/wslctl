@@ -1,6 +1,6 @@
 # Windows 自动发布
 
-**正式版和候选版都会自动生成 EXE。** GitHub、Gitee、CNB 各自收到 `main` 推送后，按提交中 `Cargo.toml` 的 `workspace.package.version` 构建。新版本通过检查后，流水线自动创建标签和**发行版（Releases）**，上传两个 EXE、ZIP 和校验清单。无需手动推送标签。内网 Gitea 仅保存源码。
+**正式版和候选版都会自动生成 EXE。** GitHub、Gitee、CNB 各自收到 `main` 推送后，按提交中 `Cargo.toml` 的 `workspace.package.version` 构建。新版本通过检查后，流水线自动创建标签和**发行版（Releases）**，上传三个 EXE、`README.md` 和校验清单。无需手动推送标签。内网 Gitea 仅保存源码。
 
 ## 自动递增 RC
 
@@ -38,7 +38,7 @@ version=$(sed -n 's/^version = "\([^"]*\)".*/\1/p' Cargo.toml | head -1)
 git commit -m "release: v$version"
 ~~~
 
-3. 通过 PR 合并到 [GitHub](github.md) 的 `main`。PR 阶段仅验证构建。合并后核对正式标签 `vX.Y.Z` 和发行版，确认未标为预发布且四个附件齐全。合并可能改变提交 SHA，将合并后 GitHub `main` 的同一提交同步到 [CNB](cnb.md) 和 [Gitee](gitee.md)。
+3. 通过 PR 合并到 [GitHub](github.md) 的 `main`。PR 阶段仅验证构建。合并后核对正式标签 `vX.Y.Z` 和发行版，确认未标为预发布且五个附件齐全。合并可能改变提交 SHA，将合并后 GitHub `main` 的同一提交同步到 [CNB](cnb.md) 和 [Gitee](gitee.md)。
 4. 等三站发布完成再推进 `main`。登记各站的标签、提交、发行地址和摘要。标签应指向同一提交，各站独立构建的文件摘要可能不同。
 
 钩子只递增 RC 序号，正式版、alpha 和 beta 均需人工选择。开始下一轮开发时，显式设置新版本（如 `X.Y.Z-rc.1`），运行 `cargo metadata --format-version 1 > /dev/null` 同步锁文件，并重新审核兼容名单。
@@ -49,17 +49,16 @@ git commit -m "release: v$version"
 
 - 运行测试、编译 Windows x64 程序、检查内嵌 Linux 助手，并将触发提交的完整 SHA 写入包内。此阶段失败不会创建标签。
 - 遇到新版本，核对远端 `main` 最新提交，按本次提交 SHA 创建 `v<版本>`，回读标签确认无误后再创建发行版。
-- 先上传两个程序和 ZIP，最后上传 `SHA256SUMS`。逐项回下载，与本次构建结果比对。日志应出现 `Verified 4 downloads`。
+- 先上传三个程序和 `README.md`，最后上传 `SHA256SUMS`。逐项回下载，与本次构建结果比对。日志应出现 `Verified 5 downloads`。
 - 后续推送会按该站已发布的清单核验附件，确认完整后跳过写入。未完成的发行版只能用原提交和匹配的文件恢复，遇到冲突停止。日志末尾提供发行版链接。详见[中断后恢复](troubleshooting.md)。
 
 ## 下载校验
 
-从同一个发行版下载 `wslctl.exe`、`wslctl-cli.exe`、`wslctl-<version>-windows-x64.zip` 和 `SHA256SUMS` 到空目录。ZIP 包含两个未签名程序、双语手册、MIT 许可证、第三方声明、fnm 对应源码及 `BUILD.txt`。
+从同一站点的同一个发行版下载 `wslctl.exe`、`wslctl-offline.exe`、`wslctl-cli.exe`、`README.md` 和 `SHA256SUMS` 至空目录。离线版的「关于」页面支持导出第三方许可及 fnm 对应源码。
 
 ~~~sh
 sha256sum --check SHA256SUMS
-unzip -t wslctl-*-windows-x64.zip
-unzip -p wslctl-*-windows-x64.zip BUILD.txt
+head -n 12 README.md
 ~~~
 
-核对包内版本和源码 SHA 与已批准的提交是否一致。按 [Windows 校验步骤](../guide/installation.md)再次检查解压后的程序。单独记录实机验收情况、构建结果和下载校验结果。
+核对使用说明中的版本和源码提交 SHA，按 [Windows 校验步骤](../guide/installation.md)检查程序。分别记录构建、下载校验及实机验收结果。

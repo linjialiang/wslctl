@@ -151,15 +151,9 @@ impl Plan {
             }
             let text = if name == managed {
                 if let Some(file) = &before {
-                    safe(
-                        [AptSource::Ustc, AptSource::Official]
-                            .into_iter()
-                            .any(|source| {
-                                wslctl_protocol::matches_apt_sources(
-                                    &file.text, source, code, components,
-                                )
-                            }),
-                    )?;
+                    safe(AptSource::ONLINE.into_iter().any(|source| {
+                        wslctl_protocol::matches_apt_sources(&file.text, source, code, components)
+                    }))?;
                 }
                 target.to_owned()
             } else if let Some(file) = &before {
@@ -467,7 +461,7 @@ mod tests {
 
     #[test]
     fn default_file_is_removed_after_preflight_including_previous_backports() {
-        for source in [AptSource::Ustc, AptSource::Official] {
+        for source in AptSource::ONLINE {
             for sample in [WSL, RESIDUE] {
                 let (_dir, p, uid, parts) = setup();
                 let file = p.apt.join(DEFAULT);

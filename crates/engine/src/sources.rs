@@ -7,13 +7,38 @@ pub struct Sources {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fnm: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ohmyzsh: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pnpm: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub docker: Option<String>,
 }
-pub const MIRRORS: [&str; 3] = ["official", "npmmirror", "tencent"];
+pub const MIRRORS: [&str; 6] = [
+    "official",
+    "npmmirror",
+    "tencent",
+    "aliyun",
+    "tuna",
+    "huawei",
+];
+pub const PNPM_MIRRORS: [&str; 6] = [
+    "official",
+    "npmmirror",
+    "tencent",
+    "tencent-cloud",
+    "huawei",
+    "huawei-mirror",
+];
+pub const DOCKER_SOURCES: [&str; 6] = [
+    "official",
+    "daocloud",
+    "1ms",
+    "dockerproxy",
+    "dockerproxy-cool",
+    "1panel",
+];
 impl Sources {
     pub fn is_empty(&self) -> bool {
         self == &Self::default()
@@ -22,21 +47,32 @@ impl Sources {
         match self.docker.as_deref() {
             Some("daocloud") => Some("https://docker.m.daocloud.io"),
             Some("1ms") => Some("https://docker.1ms.run"),
+            Some("dockerproxy") => Some("https://dockerproxy.net"),
+            Some("dockerproxy-cool") => Some("https://dockerproxy.cool"),
+            Some("1panel") => Some("https://hub.1panel.dev"),
             _ => None,
         }
     }
     pub fn valid(&self) -> bool {
-        matches!(
-            self.docker.as_deref(),
-            None | Some("official" | "daocloud" | "1ms")
-        ) && matches!(self.fnm.as_deref(), None | Some("builtin" | "github"))
-            && [&self.node, &self.pnpm]
+        self.docker
+            .as_deref()
+            .is_none_or(|v| DOCKER_SOURCES.contains(&v))
+            && [&self.fnm, &self.ohmyzsh]
                 .iter()
-                .all(|v| v.as_deref().is_none_or(|s| MIRRORS.contains(&s)))
+                .all(|v| matches!(v.as_deref(), None | Some("builtin" | "github")))
+            && self
+                .node
+                .as_deref()
+                .is_none_or(|v| v == "builtin" || MIRRORS.contains(&v))
+            && self
+                .pnpm
+                .as_deref()
+                .is_none_or(|v| v == "builtin" || PNPM_MIRRORS.contains(&v))
     }
     pub fn override_with(&mut self, other: &Self) {
         for (old, new) in [
             (&mut self.fnm, &other.fnm),
+            (&mut self.ohmyzsh, &other.ohmyzsh),
             (&mut self.node, &other.node),
             (&mut self.pnpm, &other.pnpm),
             (&mut self.docker, &other.docker),
@@ -50,6 +86,9 @@ impl Sources {
         match self.node.as_deref() {
             Some("npmmirror") => "https://npmmirror.com/mirrors/node",
             Some("tencent") => "https://mirrors.cloud.tencent.com/nodejs-release",
+            Some("aliyun") => "https://mirrors.aliyun.com/nodejs-release",
+            Some("tuna") => "https://mirrors.tuna.tsinghua.edu.cn/nodejs-release",
+            Some("huawei") => "https://repo.huaweicloud.com/nodejs",
             _ => "https://nodejs.org/dist",
         }
     }
@@ -57,6 +96,9 @@ impl Sources {
         match self.pnpm.as_deref() {
             Some("npmmirror") => "https://registry.npmmirror.com",
             Some("tencent") => "https://mirrors.tencent.com/npm",
+            Some("tencent-cloud") => "https://mirrors.cloud.tencent.com/npm",
+            Some("huawei") => "https://repo.huaweicloud.com/repository/npm",
+            Some("huawei-mirror") => "https://mirrors.huaweicloud.com/repository/npm",
             _ => "https://registry.npmjs.org",
         }
     }

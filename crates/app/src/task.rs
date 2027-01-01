@@ -99,7 +99,10 @@ pub(super) struct InstallClock {
 impl InstallClock {
     pub fn observe(&mut self, event: &Event, seconds: u64) {
         match event {
-            Event::Stage(_) | Event::Component { .. } | Event::Detail { .. } => {
+            Event::Stage(_)
+            | Event::Component { .. }
+            | Event::Detail { .. }
+            | Event::AptPackages { .. } => {
                 self.since = seconds;
                 self.last = seconds;
             }
@@ -159,6 +162,8 @@ pub(super) struct InstallSteps {
     before_rollback: Option<&'static str>,
     recent: Option<&'static str>,
     active: Option<&'static str>,
+    package_plan: std::collections::BTreeSet<String>,
+    installed: std::collections::BTreeSet<&'static str>,
     samples: std::collections::VecDeque<(u64, u64)>,
     rate: Option<String>,
     fnm_started: Option<u64>,
@@ -175,6 +180,15 @@ impl InstallSteps {
         if let Some(prev) = self.recent.take() {
             self.put(prev, "已执行");
         }
+    }
+    pub fn package_count(&self) -> Option<String> {
+        let total = self.package_plan.len();
+        let count = self
+            .package_plan
+            .iter()
+            .filter(|n| self.installed.contains(n.as_str()))
+            .count();
+        (total > 0).then(|| format!("已安装软件包 {count} / {total}"))
     }
     pub fn can_switch(&self, ms: u64) -> bool {
         self.fnm_started
@@ -195,6 +209,7 @@ impl InstallSteps {
             event,
             Event::Stage(_)
                 | Event::Detail { .. }
+                | Event::AptPackages { .. }
                 | Event::Component { .. }
                 | Event::Attempt(_)
                 | Event::Plan(_)
@@ -249,6 +264,30 @@ impl InstallSteps {
                 self.active = Some(name);
                 self.put(name, if check { "核验中" } else { "配置中" });
             }
+            Event::AptPlan(ref packages) => {
+                self.package_plan = packages.iter().cloned().collect();
+                self.rows.retain(|(n, s)| {
+                    *s != "待执行"
+                        || pending_package(n).is_none_or(|p| self.package_plan.contains(p))
+                });
+                for p in packages {
+                    if let Some(label) = wslctl_windows::progress::package_label(p)
+                        && !self.installed.contains(p.as_str())
+                        && !self.rows.iter().any(|(n, _)| *n == label)
+                    {
+                        self.rows.push((label, "待执行"));
+                    }
+                }
+            }
+            Event::AptPackages { stage, ref names } => {
+                self.next();
+                let status = wslctl_windows::progress::apt_stage(stage);
+                for pkg in names {
+                    if let Some(label) = wslctl_windows::progress::package_label(pkg) {
+                        self.put(label, status);
+                    }
+                }
+            }
             Event::Detail { id, status } => {
                 if id == "apt-rollback" {
                     self.before_rollback = self.recent;
@@ -271,6 +310,7 @@ impl InstallSteps {
                     }
                     _ if id.starts_with("installed-") => {
                         if let Some((_, package)) = id.split_once('-') {
+                            self.installed.insert(package);
                             self.rows
                                 .retain(|(n, _)| pending_package(n) != Some(package));
                         }
@@ -283,6 +323,13 @@ impl InstallSteps {
                 }
             }
             Event::AptFailure(ref result) => {
+                if let Some(label) = result
+                    .failed_package
+                    .as_deref()
+                    .and_then(wslctl_windows::progress::package_label)
+                {
+                    self.put(label, "失败");
+                }
                 if self.recent.and_then(pending_package).is_some()
                     && result.failed_package.is_none()
                 {
@@ -481,4 +528,40 @@ fn slow_downloads_can_switch_without_stopping_or_faking_a_total() {
     );
     assert!(!s.can_switch(101001));
     assert!(s.stalled(105000).is_none());
+}
+
+#[test]
+fn package_stages_keep_a_single_row_and_only_count_verified_installs() {
+    let mut steps = InstallSteps::default();
+    steps.observe(&Event::AptPlan(vec!["htop".into(), "curl".into()]), 0);
+    for stage in ["apt-fetch", "apt-error", "apt-deferred"] {
+        steps.observe(
+            &Event::AptPackages {
+                stage,
+                names: vec!["htop"],
+            },
+            100,
+        );
+    }
+    assert_eq!(steps.rows.len(), 2);
+    assert_eq!(steps.rows[0].1, "已暂缓");
+    assert_eq!(steps.package_count().as_deref(), Some("已安装软件包 0 / 2"));
+    steps.observe(
+        &Event::AptPackages {
+            stage: "apt-unpack",
+            names: vec!["curl"],
+        },
+        200,
+    );
+    steps.observe(
+        &Event::Detail {
+            id: "installed-curl",
+            status: "detail",
+        },
+        220,
+    );
+    assert_eq!(steps.rows.len(), 2);
+    assert_eq!(steps.package_count().as_deref(), Some("已安装软件包 1 / 2"));
+    steps.observe(&Event::AptPlan(vec!["curl".into()]), 225);
+    assert_eq!(steps.package_count().as_deref(), Some("已安装软件包 1 / 1"));
 }

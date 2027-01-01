@@ -1,6 +1,6 @@
 # Architecture
 
-Both Windows x64 executables use one Rust planning engine. A binary built for x86-64 Linux musl is embedded into each program. Windows owns the task and registration records. The Linux helper executes a bounded request in the selected guest.
+All three Windows x64 executables use one Rust planning engine. A binary built for x86-64 Linux musl is embedded into each program. Windows owns the task and registration records. The Linux helper executes a bounded request in the selected guest.
 
 ## Module boundaries
 

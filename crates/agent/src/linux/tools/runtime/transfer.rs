@@ -79,7 +79,16 @@ fn allowed_redirect(url: &str, original: &str) -> bool {
         ) | (
             Some("mirrors.cloud.tencent.com" | "mirrors.tencent.com"),
             Some("mirrors.cloud.tencent.com" | "mirrors.tencent.com")
-        ) | (Some("nodejs.org"), Some("nodejs.org"))
+        ) | (Some("mirrors.aliyun.com"), Some("mirrors.aliyun.com"))
+            | (
+                Some("mirrors.tuna.tsinghua.edu.cn"),
+                Some("mirrors.tuna.tsinghua.edu.cn")
+            )
+            | (
+                Some("repo.huaweicloud.com" | "mirrors.huaweicloud.com"),
+                Some("repo.huaweicloud.com" | "mirrors.huaweicloud.com")
+            )
+            | (Some("nodejs.org"), Some("nodejs.org"))
             | (Some("registry.npmjs.org"), Some("registry.npmjs.org"))
     )
 }

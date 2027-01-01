@@ -24,7 +24,7 @@ fn client(route: &impl Route, url: &Url, seconds: u64) -> Result<Client> {
         .no_proxy()
         .https_only(true)
         .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(Duration::from_secs(15))
+        .connect_timeout(Duration::from_secs(if seconds <= 8 { 5 } else { 15 }))
         .read_timeout(Duration::from_secs(seconds))
         .user_agent(concat!("wslctl/", env!("CARGO_PKG_VERSION")));
     if let Some(endpoint) = route.proxy(url.as_str())? {
@@ -55,9 +55,11 @@ fn sample_token<'a>(target: &Url, hop: usize, token: Option<&'a str>) -> Result<
         return Ok(None);
     }
     if token.is_some()
-        && !target
-            .as_str()
-            .starts_with("https://registry-1.docker.io/v2/gitea/gitea/")
+        && !(matches!(
+            target.host_str(),
+            Some("registry-1.docker.io" | "docker.m.daocloud.io" | "docker.1ms.run")
+        ) && target.port().is_none()
+            && target.path().starts_with("/v2/gitea/gitea/"))
     {
         return Err(Error::Metadata);
     }
@@ -93,7 +95,10 @@ pub(super) async fn send(route: &impl Route, url: &str, kind: Request<'_>) -> Re
                     get = get.header(header::ACCEPT, "application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json");
                 }
                 if archive {
-                    get = get.header(header::RANGE, "bytes=0-524287");
+                    get = get.header(
+                        header::RANGE,
+                        format!("bytes=0-{}", super::sample_limit(url) - 1),
+                    );
                 }
                 get
             }

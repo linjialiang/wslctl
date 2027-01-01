@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use wslctl_catalog::Catalog;
 pub mod accounts;
+pub mod bundle;
 mod components;
 pub mod ssh;
 pub use components::{ComponentIssue, package_owner};
@@ -46,11 +47,7 @@ pub fn apt_sources_with_keyring(
         AptKeyring::Pgp => "/usr/share/keyrings/debian-archive-keyring.pgp",
         AptKeyring::Gpg => "/usr/share/keyrings/debian-archive-keyring.gpg",
     };
-    let (archive, security) = match source {
-        wslctl_engine::AptSource::Ustc => ("mirrors.ustc.edu.cn", "mirrors.ustc.edu.cn"),
-        wslctl_engine::AptSource::Official => ("deb.debian.org", "security.debian.org"),
-        wslctl_engine::AptSource::Keep => return None,
-    };
+    let (archive, security) = source.hosts()?;
     if components != ["main", "contrib", "non-free", "non-free-firmware"] {
         return None;
     }
@@ -316,6 +313,10 @@ pub struct Request {
     pub identity: Option<wslctl_engine::GitIdentity>,
     pub pending: bool,
     pub update: bool,
+    #[serde(default)]
+    pub update_fnm: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bundle: Option<String>,
 }
 
 pub fn revision(s: &str) -> bool {
@@ -327,7 +328,12 @@ pub fn revision(s: &str) -> bool {
 }
 impl Request {
     pub fn valid_services(&self, action: Action) -> bool {
-        (self.git_credential_store.is_none() || self.selection.has("git"))
+        (!self.update_fnm || self.update)
+            && self
+                .bundle
+                .as_deref()
+                .is_none_or(|token| action == Action::Finish && bundle::directory(token).is_some())
+            && (self.git_credential_store.is_none() || self.selection.has("git"))
             && (self.sources.docker.is_none() || self.selection.has("docker"))
             && self.gitea.is_some() == self.selection.has("gitea")
             && self.gitea.as_ref().is_none_or(wslctl_engine::Gitea::valid)

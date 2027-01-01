@@ -20,6 +20,8 @@ pub enum Request {
         source: String,
     },
     Backup {
+        /// Milliseconds displayed by the single-instance confirmation.
+        preview: Option<u64>,
         names: Vec<String>,
         root: String,
     },
@@ -114,6 +116,21 @@ impl IssueReason {
         }
     }
 }
+pub fn backup_name(name: &str, timestamp_ms: u64) -> String {
+    let safe: String = name
+        .chars()
+        .take(48)
+        .map(|c| {
+            if c.is_alphanumeric() || matches!(c, '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    format!("backup-{timestamp_ms:013}-{safe}")
+}
+
 impl Instance {
     #[cfg(any(test, all(windows, target_arch = "x86_64")))]
     pub fn restartable(&self) -> bool {

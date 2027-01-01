@@ -1,0 +1,65 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+fn main() -> std::process::ExitCode {
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    wslctl_windows::offline::register(
+        &[
+            (
+                "fnm.zip",
+                include_bytes!("../../../assets/fnm/fnm-linux.zip"),
+            ),
+            (
+                "ohmyzsh.tgz",
+                include_bytes!("../../../assets/ohmyzsh/snapshot.tar.gz"),
+            ),
+            (
+                "node.tar.xz",
+                include_bytes!("../../../assets/offline/node.tar.xz"),
+            ),
+            (
+                "pnpm.tgz",
+                include_bytes!("../../../assets/offline/pnpm.tgz"),
+            ),
+            (
+                "native.tar.xz",
+                include_bytes!("../../../assets/offline/native.tar.xz"),
+            ),
+        ],
+        &[
+            (
+                "fnm-README.md",
+                include_bytes!("../../../assets/fnm/README.md"),
+            ),
+            ("fnm-LICENSE", include_bytes!("../../../assets/fnm/LICENSE")),
+            (
+                "fnm-v1.39.0-source.tar.gz",
+                include_bytes!("../../../assets/fnm/fnm-v1.39.0-source.tar.gz"),
+            ),
+            (
+                "ohmyzsh-LICENSE.txt",
+                include_bytes!("../../../assets/ohmyzsh/LICENSE.txt"),
+            ),
+            (
+                "ohmyzsh-README.md",
+                include_bytes!("../../../assets/ohmyzsh/README.md"),
+            ),
+            (
+                "node-LICENSE",
+                include_bytes!("../../../assets/offline/node-LICENSE"),
+            ),
+            (
+                "pnpm-LICENSE",
+                include_bytes!("../../../assets/offline/pnpm-LICENSE"),
+            ),
+            (
+                "pnpm-NOTICES.md",
+                include_bytes!("../../../assets/offline/pnpm-NOTICES.md"),
+            ),
+            (
+                "native-NOTICES.md",
+                include_bytes!("../../../assets/offline/native-NOTICES.md"),
+            ),
+        ],
+    );
+    wslctl_app::graphical()
+}

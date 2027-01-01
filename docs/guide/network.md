@@ -37,8 +37,8 @@ For an inherited Windows loopback proxy, wslctl uses the [active networking mode
 
 1. Choose a **Test target** under **Download sources** or **Compare mirrors**. The default is this PC. You can also choose a running distribution. Stopped instances are disabled at the bottom. Protected or unverifiable targets are unavailable.
 2. Edit the settings draft and click **Speed test**. The selected target makes the requests. A guest test uses its own `curl`. It cannot start a stopped instance, install tools or switch the request to Windows. Testing leaves saved settings unchanged.
-3. Green numbers show measured transfer rates. Failures appear in red. Bundled fnm needs no download. A Docker Hub test covers authentication, the manifest and a layer sample. Installation still verifies the full download.
-4. **Compare mirrors** checks Node.js, pnpm and fnm. Review the recommendation and save your settings to apply it.
+3. You can test multiple rows at once. Leaving the page cancels pending checks. Successful samples show speeds in green and failures appear in red. Bundled sources have no test button. Docker Hub tests check the manifest and sample an image layer, obtaining authorization as needed. Installation still verifies the full download.
+4. **Compare mirrors** compares six online sources each for Node.js and pnpm. Review the recommendation and save your settings to apply it.
 
 ~~~powershell
 .\wslctl-cli.exe network show --json
@@ -53,23 +53,26 @@ The last command requires Debian-work to be running. The settings summary hides 
 
 wslctl applies your choice to downloads, installations, dependencies, retries, updates (including Oh My Zsh) and APT repairs. Windows trust services and programs you run independently use their own settings. Health checks for local services connect locally.
 
-With a proxy or explicit Direct mode, runtime updates use the official x64 MSI. Distribution setup downloads x64 files with a SHA-256 digest from the Microsoft catalog and registers them locally. Store-only distributions lacking verifiable files are excluded. See [WSL platform](platform.md).
+With a proxy or explicit Direct mode, online runtime updates use the official x64 MSI. Distribution setup downloads x64 files with a SHA-256 digest from the Microsoft catalog and registers them locally. Store-only distributions lacking verifiable files are excluded. See [WSL platform](platform.md).
 
 ## Choose a source
 
 | Resource | Setting |
 | --- | --- |
 | Tool proxy | `network set --mode system`, `direct` or `manual` with `--address` and optional `--wsl-address`. Review and add `--yes` to save |
-| Debian | `--apt-source ustc` or `official`. New environments use the default in Settings, initially USTC. Adding software keeps existing sources by default |
-| fnm | `--fnm-source github` or `builtin` |
-| Node.js and pnpm | `--node-source` and `--pnpm-source` independently support `official`, `npmmirror` or `tencent` |
-| Docker Hub | `--docker-source official` (default), `daocloud` or `1ms` |
+| Debian | `--apt-source` accepts `ustc`, `official`, `tuna`, `aliyun`, `tencent` or `huawei`. New installations initially default to USTC. Adding software keeps existing sources by default |
+| fnm | `--fnm-source github` |
+| Node.js | `--node-source` accepts `official`, `npmmirror`, `tencent`, `aliyun`, `tuna` or `huawei` |
+| pnpm | `--pnpm-source` accepts `official`, `npmmirror`, `tencent`, `tencent-cloud`, `huawei` or `huawei-mirror` |
+| Docker Hub | `--docker-source` accepts `official` (default), `daocloud`, `1ms`, `dockerproxy`, `dockerproxy-cool` or `1panel` |
 
 APT checks the signed release, codename and candidate packages using isolated indexes. It saves the affected files under `/var/lib/wslctl/apt-backups/` before activating `/etc/apt/sources.list.d/wslctl.sources`. Unexpected third-party changes block replacement. Treat backups as private. A source rollback restores configuration only.
 
 If APT has separate proxy exceptions for third-party hosts, downloads stop. Check the proxy rules in `/etc/apt/apt.conf` and `/etc/apt/apt.conf.d/` in the instance.
 
-fnm and Oh My Zsh include fallback resources. A stalled fnm download can switch to the bundled copy when offered. Offline Node.js, pnpm and APT additions require complete, verified archives. A recorded baseline alone cannot supply the files. For download failures see [recovery](recovery.md).
+Select bundled fnm, Oh My Zsh, Node.js or pnpm individually in Settings in `wslctl-offline.exe`. The small GUI and CLI omit these archives. Offline APT additions also need a complete, verified dependency cache. For download failures see [recovery](recovery.md).
+
+During initial Debian developer setup, choosing a Chinese mirror configures the corresponding Node.js or pnpm source for the daily user. The official and bundled options leave the tools’ official defaults in effect. Later, use [Accounts](ssh.md) to change mirrors separately for root or another user. Online updates to fnm itself always use GitHub.
 
 ## Docker Hub mirrors
 
@@ -80,6 +83,9 @@ The [Docker daemon mirror](https://docs.docker.com/docker-hub/image-library/mirr
 | `official` | Docker Hub, no managed mirror |
 | `daocloud` | `https://docker.m.daocloud.io` |
 | `1ms` | `https://docker.1ms.run` |
+| `dockerproxy` | `https://dockerproxy.net` |
+| `dockerproxy-cool` | `https://dockerproxy.cool` |
+| `1panel` | `https://hub.1panel.dev` |
 
 Set your default for new Docker installations in **Settings** or with `network set`. Review your current proxy settings first because this command also sets the proxy mode. The example selects the system proxy. For one instance, select Docker and use `install` or `configure` with `--docker-source`. To return to Docker Hub, select `official`.
 

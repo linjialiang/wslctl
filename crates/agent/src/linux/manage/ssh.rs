@@ -25,11 +25,7 @@ fn install(proxy: Option<&str>) -> Result<()> {
                 "iproute2",
             ],
         ] {
-            crate::linux::apt::check_routes()?;
-            let mut cmd = command("root", &["apt-get"]);
-            cmd.args(wslctl_protocol::APT_ARGS)
-                .args(wslctl_protocol::apt_proxy_args(proxy).map_err(io::Error::other)?);
-            require(cmd.args(job).stdout(Stdio::null()).status()?.success())?;
+            crate::linux::apt::ssh_job(job, proxy)?;
         }
         return Ok(());
     }

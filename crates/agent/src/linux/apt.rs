@@ -11,6 +11,55 @@ pub(super) fn failure() -> Option<AptResult> {
     FAILURE.take()
 }
 
+/// Existing account management also serves non-Debian apt-get guests. Keep
+/// their repositories intact and collect only the two approved SSH packages.
+pub(super) fn ssh_job(args: &[&str], proxy: Option<&str>) -> Result<()> {
+    const SSH: &[&str] = &["openssh-server", "iproute2"];
+    let index = args == ["update"];
+    check_routes()?;
+    let mut cmd = command("root", &["apt-get"]);
+    cmd.args(wslctl_protocol::APT_ARGS)
+        .args(wslctl_protocol::apt_proxy_args(proxy).map_err(io::Error::other)?)
+        .arg("-o")
+        .arg(format!("APT::Status-Fd={}", process::STATUS_FD))
+        .args(args);
+    if !index {
+        package_event("apt-install", SSH);
+    }
+    let started = std::time::Instant::now();
+    let output = process::run(cmd, SSH, index)?;
+    let outcome = Scope::check_output(output, args, SSH, started.elapsed().as_millis() as u64);
+    FAILURE.with_borrow_mut(|last| {
+        if let Some(r) = last {
+            r.frontend = AptFrontend::AptGet;
+            r.script_failure = None;
+            r.retries_allowed = 0;
+        }
+    });
+    require(outcome?.is_none())
+}
+
+fn candidate_failure(p: &str) {
+    // A missing candidate has no apt process exit. Preserve the confirmed
+    // name in the typed receipt independently of any progress messages.
+    FAILURE.replace(Some(AptResult {
+        frontend: AptFrontend::AptCache,
+        operation: AptOperation::Policy,
+        phase: Some(AptPhase::Query),
+        stage: AptStage::Start,
+        failed_package: Some(p.to_owned()),
+        exit_code: None,
+        dpkg_exit_code: None,
+        cause: None,
+        script_exit_code: None,
+        script_failure: None,
+        elapsed_ms: 0,
+        retries_allowed: 0,
+        output_truncated: false,
+    }));
+    package_event("apt-error", &[p]);
+}
+
 fn operation(args: &[&str]) -> AptOperation {
     if args.contains(&"update") {
         AptOperation::Update
@@ -336,6 +385,17 @@ fn status(line: &str, allowed: &[&str]) -> Option<(&'static str, Option<String>)
 
 fn failed_package<'a>(stderr: &str, allowed: &[&'a str]) -> Option<&'a str> {
     let name = stderr.lines().find_map(|line| {
+        let reason = line
+            .strip_prefix("E: ")
+            .or_else(|| line.strip_prefix("Error: "));
+        if let Some(name) = reason.and_then(|s| {
+            s.strip_prefix("Unable to locate package ").or_else(|| {
+                s.strip_prefix("Package '")?
+                    .strip_suffix("' has no installation candidate")
+            })
+        }) {
+            return Some(name);
+        }
         if let Some(pkg) = line.strip_prefix("dpkg: error processing package ") {
             return pkg.split_ascii_whitespace().next()?.split(':').next();
         }
@@ -348,6 +408,12 @@ fn failed_package<'a>(stderr: &str, allowed: &[&'a str]) -> Option<&'a str> {
         Some(filename.split_once('_')?.0)
     })?;
     allowed.iter().copied().find(|id| *id == name)
+}
+
+fn package_event(stage: &str, names: &[&str]) {
+    if !names.is_empty() {
+        eprintln!("wslctl:apt:{stage}:{}", names.join(","));
+    }
 }
 
 fn progress_lines(
@@ -391,13 +457,14 @@ fn progress_lines(
                         .map(str::to_owned);
                 }
             }
-            detail(if index && current.0 == "apt-fetch" {
-                "apt-refresh"
-            } else {
-                current.0
-            });
-            if let Some(id) = &current.1 {
-                detail(id);
+            if let Some(pkg) = current.1.as_deref().and_then(|id| id.strip_prefix("pkg-")) {
+                package_event(current.0, &[pkg]);
+            } else if index && current.0 == "apt-fetch" {
+                detail("apt-refresh");
+            } else if current.0 != "apt-fetch" {
+                // dlstatus is only a percentage. Keep the known request group
+                // visible instead of deriving an archive name from a URL.
+                detail(current.0);
             }
             previous = Some(current);
         }
@@ -425,7 +492,21 @@ impl Scope {
         let op = operation(args);
         let started = std::time::Instant::now();
         if op == AptOperation::Install {
-            detail("apt-install");
+            let targets: Vec<_> = args
+                .iter()
+                .skip_while(|&&v| v != "install")
+                .skip(1)
+                .filter(|name| allowed.contains(name))
+                .copied()
+                .collect();
+            package_event(
+                if args.contains(&"--download-only") {
+                    "apt-fetch"
+                } else {
+                    "apt-install"
+                },
+                &targets,
+            );
         }
         if !args.contains(&"--simulate") && !args.contains(&"--no-download") {
             check_routes()?;
@@ -459,7 +540,7 @@ impl Scope {
             failed_package(&error, allowed).map(str::to_owned)
         };
         if let Some(name) = &failed {
-            detail(&format!("pkg-{name}"));
+            package_event("apt-error", &[name]);
         }
         if stage == AptStage::PackageError {
             error.push_str("\npmerror:");
@@ -602,7 +683,24 @@ mod tests {
         assert_eq!(classify("Release file is expired"), AptIssue::Integrity);
     }
     #[test]
+    fn candidate_failure_has_its_own_evidence_without_an_install_exit() {
+        candidate_failure("sudo");
+        let info = failure().unwrap();
+        assert!(info.valid() && info.missing_candidate());
+        assert_eq!(info.failed_package.as_deref(), Some("sudo"));
+        assert!(info.summary().contains("apt-cache policy"));
+        assert!(failure().is_none());
+    }
+
+    #[test]
     fn failed_package_is_not_last_progress() {
+        for msg in [
+            "E: Unable to locate package git",
+            "Error: Package 'git' has no installation candidate",
+        ] {
+            assert_eq!(failed_package(msg, &["git"]), Some("git"));
+            assert_eq!(failed_package(msg, &["curl"]), None);
+        }
         assert_eq!(
             failed_package(
                 "dpkg: error processing package curl:amd64 (--configure):",

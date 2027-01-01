@@ -44,15 +44,11 @@ pub fn apt_proxy_args(proxy: Option<&str>) -> Result<Vec<String>, AptIssue> {
         for option in ["Proxy-Auto-Detect", "ProxyAutoDetect"] {
             args.extend(["-o".to_owned(), format!("Acquire::{scheme}::{option}=")]);
         }
-        for host in [
-            "",
-            "::deb.debian.org",
-            "::security.debian.org",
-            "::mirrors.ustc.edu.cn",
-        ] {
+        args.extend(["-o".to_owned(), format!("Acquire::{scheme}::Proxy={route}")]);
+        for host in apt_hosts() {
             args.extend([
                 "-o".to_owned(),
-                format!("Acquire::{scheme}::Proxy{host}={route}"),
+                format!("Acquire::{scheme}::Proxy::{host}={route}"),
             ]);
         }
     }
@@ -61,6 +57,12 @@ pub fn apt_proxy_args(proxy: Option<&str>) -> Result<Vec<String>, AptIssue> {
 
 /// apt-config lists key names only. Do not accept unscoped host exceptions
 /// that would take precedence over the generic HTTP route on third-party sources.
+fn apt_hosts() -> impl Iterator<Item = &'static str> {
+    wslctl_engine::AptSource::ONLINE
+        .into_iter()
+        .filter_map(|s| s.hosts())
+        .flat_map(|(a, b)| std::iter::once(a).chain((a != b).then_some(b)))
+}
 pub fn apt_routes_supported(keys: &str) -> bool {
     keys.lines().all(|name| {
         let name = name.trim().to_ascii_lowercase();
@@ -76,10 +78,7 @@ pub fn apt_routes_supported(keys: &str) -> bool {
         let Some(host) = option.strip_prefix("proxy::") else {
             return true;
         };
-        matches!(
-            host,
-            "deb.debian.org" | "security.debian.org" | "mirrors.ustc.edu.cn"
-        )
+        apt_hosts().any(|v| v == host)
     })
 }
 
@@ -96,7 +95,7 @@ fn apt_proxy_protocol_is_explicit_and_cannot_fall_back_to_direct() {
             .iter()
             .filter(|s| s.contains("::Proxy=") || s.contains("::Proxy::"))
             .collect();
-        assert_eq!(routes.len(), 8);
+        assert_eq!(routes.len(), 16);
         assert!(routes.iter().all(|s| s.ends_with(&format!("={expected}"))));
     }
     for unsupported in ["socks4://host:1080", "invalid", "http://user@host:123"] {
@@ -224,7 +223,41 @@ pub struct AptResult {
     pub output_truncated: bool,
 }
 impl AptResult {
+    /// A killed process, partial output, or any package transaction evidence
+    /// must never authorize deferring a failed download.
+    pub fn acquisition_failure(&self, operation: AptOperation) -> bool {
+        self.frontend == AptFrontend::Apt
+            && self.operation == operation
+            && self.phase == Some(AptPhase::Download)
+            && matches!(self.stage, AptStage::Start | AptStage::Download)
+            && self.exit_code == Some(100)
+            && self.cause.is_none()
+            && self.dpkg_exit_code.is_none()
+            && self.script_exit_code.is_none()
+            && self.script_failure.is_none()
+            && !self.output_truncated
+    }
+
+    pub fn missing_candidate(&self) -> bool {
+        self.frontend == AptFrontend::AptCache
+            && self.operation == AptOperation::Policy
+            && self.phase == Some(AptPhase::Query)
+            && self.stage == AptStage::Start
+            && self.cause.is_none()
+            && self.failed_package.is_some()
+            && self.exit_code.is_none()
+            && self.dpkg_exit_code.is_none()
+            && self.script_exit_code.is_none()
+            && self.script_failure.is_none()
+            && self.retries_allowed == 0
+            && !self.output_truncated
+    }
     pub fn summary(&self) -> String {
+        if self.missing_candidate()
+            && let Some(name) = &self.failed_package
+        {
+            return format!("apt-cache policy · {name} · 缺少候选版本");
+        }
         let operation = match (self.frontend, self.operation) {
             (_, AptOperation::Policy) => "apt-cache policy",
             (AptFrontend::AptGet, AptOperation::Update) => "apt-get update",

@@ -39,7 +39,8 @@ jobs:
           path: |
             dist/wslctl.exe
             dist/wslctl-cli.exe
-            dist/wslctl-*-windows-x64.zip
+            dist/wslctl-offline.exe
+            dist/README.md
             dist/SHA256SUMS
           if-no-files-found: error
           retention-days: 7

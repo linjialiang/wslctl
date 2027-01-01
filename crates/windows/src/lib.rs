@@ -3,6 +3,7 @@
 mod health;
 #[cfg(any(test, all(windows, target_arch = "x86_64")))]
 mod initial_password;
+pub mod offline;
 #[derive(Debug, PartialEq, Eq)]
 pub enum Runtime {
     Installed([u32; 3]),
@@ -338,6 +339,8 @@ pub fn protect(id: &wslctl_engine::GitIdentity) -> Result<Vec<u8>> {
     }
 }
 
+#[cfg(any(test, all(windows, target_arch = "x86_64")))]
+mod msix;
 pub mod preferences;
 
 mod decision;

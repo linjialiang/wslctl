@@ -1,42 +1,48 @@
 import { Ui } from "labels.slint";
 import { Theme } from "theme.slint";
-import { ScrollView } from "std-widgets.slint";
+import { ListView } from "std-widgets.slint";
 
 // Index zero is always the host. Selectable, unavailable and stopped
 // distributions are consecutive groups so keyboard navigation can skip the latter two.
-export component TestTarget inherits Rectangle {
+export component ChoiceList inherits Rectangle {
+    in property <bool> test-target: false;
+    in property <bool> enabled: true;
+    in property <string> caption;
     in property <[string]> names;
-    in property <int> selectable;
+    in property <int> selectable: root.names.length - 1;
     in property <int> running;
     in property <int> current;
     callback refresh();
     callback selected(int);
     private property <int> highlighted;
     accessible-role: button;
-    accessible-label: Ui.net-target + " · " + label.text;
+    accessible-label: root.caption + " · " + label.text;
+    accessible-enabled: root.enabled;
     accessible-action-default => { root.open(); }
     forward-focus: trigger;
-    background: touch.has-hover ? #f0f8f6 : Theme.card;
+    background: !enabled ? #f0f4f7 : touch.has-hover ? #f0f8f6 : Theme.card;
     border-width: 1px; border-radius: Theme.radius;
     border-color: trigger.has-focus ? Theme.focus : #c5d2dd;
     label := Text {
         x: 12px; width: parent.width - 42px; vertical-alignment: center;
         overflow: elide; font-size: 14px; color: root.current < 0 ? Theme.danger : Theme.ink;
-        text: root.current < 0 ? Ui.net-pick : root.current == 0 ? Ui.net-host : root.names[root.current];
+        text: root.current < 0 || root.current >= root.names.length ? (root.test-target ? Ui.net-pick : "") : root.test-target && root.current == 0 ? Ui.net-host : root.names[root.current];
     }
     Image { x: parent.width - 26px; width: 14px; height: 14px; source: @image-url("../assets/ui/chevron.svg"); }
     function open() {
+        if !root.enabled {return;}
         root.refresh();
         root.highlighted = max(0, root.current);
         menu.show();
     }
     function choose(index: int) {
-        if index >= 0 && index <= root.selectable {
+        if root.enabled && index >= 0 && index <= root.selectable {
             menu.close();
             if root.current != index { root.selected(index); }
         }
     }
     trigger := FocusScope {
+        enabled: root.enabled;
         key-pressed(event) => {
             if event.text == Key.Return || event.text == " " || event.text == Key.DownArrow {
                 root.open();
@@ -45,7 +51,7 @@ export component TestTarget inherits Rectangle {
             return reject;
         }
     }
-    touch := TouchArea { mouse-cursor: pointer; clicked => { root.open(); } }
+    touch := TouchArea { enabled:root.enabled; mouse-cursor: pointer; clicked => { root.open(); } }
     menu := PopupWindow {
         x: 0; y: root.height + 3px;
         width: root.width; height: 10px + min(6, root.names.length) * 34px;
@@ -69,13 +75,11 @@ export component TestTarget inherits Rectangle {
             }
             Rectangle {
                 background: Theme.card; border-color: #bdcdd8; border-radius: 9px; border-width: 1px;
-                ScrollView {
+                ListView {
                     x: 5px; y: 5px; width: parent.width - 10px; height: parent.height - 10px;
-                    viewport-height: root.names.length * 34px;
                     viewport-y: -max(0, root.highlighted - 5) * 34px;
-                    viewport-width: self.width - 15px;
                     for name[index] in root.names: Rectangle {
-                        x: 0; y: index * 34px; height: 34px; width: root.width - 26px;
+                        x: 0; height: 34px; width: root.width - 26px;
                         property <bool> available: index <= root.selectable;
                         background: available && (hit.has-hover || root.highlighted == index) ? #e5f4ef : transparent;
                         border-radius: 6px;
@@ -87,7 +91,7 @@ export component TestTarget inherits Rectangle {
                         }
                         text := Text {
                             x: 26px; width: parent.width - 32px - state.width; font-size: 14px;
-                            vertical-alignment: center; overflow: elide; text: index == 0 ? Ui.net-host : name;
+                            vertical-alignment: center; overflow: elide; text: root.test-target && index == 0 ? Ui.net-host : name;
                             color: !available ? #8b98a6 : root.current == index ? Theme.accent : Theme.ink;
                         }
                         state := Text {
@@ -101,4 +105,9 @@ export component TestTarget inherits Rectangle {
             }
         }
     }
+}
+
+export component TestTarget inherits ChoiceList {
+    test-target: true;
+    caption: Ui.net-target;
 }

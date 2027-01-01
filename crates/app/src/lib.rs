@@ -7,6 +7,7 @@ mod library;
 mod manage;
 mod names;
 mod network;
+mod packages;
 #[cfg(any(test, all(windows, target_arch = "x86_64")))]
 mod task;
 use clap::{Parser, Subcommand};
@@ -52,7 +53,7 @@ struct Choices {
     #[arg(long,help=i18n::text("Gitea SSH 端口，默认 2222"))]
     gitea_ssh_port: Option<u16>,
     #[arg(help = wslctl_windows::i18n::text("Debian 软件源，新建默认 ustc，补装默认保留现有源"))]
-    #[arg(long,value_parser=["ustc","official"])]
+    #[arg(long,value_parser=["ustc","official","tuna","aliyun","tencent","huawei"])]
     apt_source: Option<String>,
     #[arg(help = wslctl_windows::i18n::text("逗号分隔组件 ID，none 表示仅配置必装项"))]
     #[arg(long, conflicts_with = "profile")]
@@ -118,11 +119,10 @@ impl Choices {
         }
     }
     fn source(&self, default: AptSource) -> AptSource {
-        match self.apt_source.as_deref() {
-            Some("ustc") => AptSource::Ustc,
-            Some("official") => AptSource::Official,
-            _ => default,
-        }
+        self.apt_source
+            .as_deref()
+            .and_then(AptSource::from_id)
+            .unwrap_or(default)
     }
     fn software(self, selection: Selection, machine: bool, default: AptSource) -> Result<Software> {
         let mut sw = Software {
@@ -930,6 +930,7 @@ pub fn graphical() -> ExitCode {
 pub fn command_line() -> ExitCode {
     language::select();
     let machine = std::env::args_os().any(|arg| arg == "--json");
+    packages::connect(machine);
     let mut managed_install = false;
     let parsed = match Args::try_parse() {
         Ok(a) => {
@@ -1039,8 +1040,10 @@ pub fn command_line() -> ExitCode {
     );
     language::localize_messages(&mut receipt);
     if machine {
+        packages::attach_failure(&mut receipt);
         println!("{receipt}")
     } else {
+        packages::report(&receipt["windows"]);
         display(&receipt)
     }
     ExitCode::from(code)

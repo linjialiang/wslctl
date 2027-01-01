@@ -7,10 +7,10 @@ const CHECKPOINT: &str = "PlatformRestartV2";
 const LEGACY: &str = "PlatformRestartV1";
 const LOGIN: &str = "wslctl-Platform-v2";
 
-fn executable() -> Result<(String, Vec<u8>)> {
+fn executable() -> Result<(String, [u8; 32])> {
     let path = std::env::current_exe().map_err(|_| STATE)?;
     path_check(&path)?;
-    let data = fs::read(&path).map_err(|_| STATE)?;
+    let data = executable_hash(&path).map_err(|_| STATE)?;
     Ok((
         path.into_os_string().into_string().map_err(|_| STATE)?,
         data,
@@ -98,7 +98,12 @@ pub(crate) fn save(features: bool, auto: bool, update: RuntimeUpdate) -> Result<
         update,
         &native::sid()?,
         &path,
-        &data,
+        (
+            &data,
+            crate::offline::available()
+                && (features
+                    || matches!(crate::runtime::selected(), crate::runtime::Source::Local(_))),
+        ),
     );
     let (key, _) = RegKey::predef(HKEY_CURRENT_USER)
         .create_subkey(REMINDERS)
@@ -141,6 +146,7 @@ pub(crate) fn complete() -> Result<()> {
 
 pub struct PlatformResume {
     pub waiting: bool,
+    pub offline: bool,
     pub features: bool,
     pub auto: bool,
     pub registered: bool,
@@ -162,6 +168,7 @@ pub fn restore_platform(login: Option<&str>) -> Option<PlatformResume> {
     });
     Some(PlatformResume {
         waiting,
+        offline: t.offline,
         features: t.features,
         auto: t.auto,
         registered,

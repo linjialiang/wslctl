@@ -1,6 +1,6 @@
 # Automatic Windows releases
 
-**Stable releases and release candidates both get Windows EXEs automatically.** GitHub, Gitee and CNB each build on a push to their own `main`, using `workspace.package.version` from the committed `Cargo.toml`. When a new version passes checks, the workflow creates the tag and **Release** and uploads both EXEs, the ZIP and the checksums. No separate tag push is needed. Internal Gitea stores source only.
+**Stable releases and release candidates both get Windows EXEs automatically.** GitHub, Gitee and CNB each build on a push to their own `main`, using `workspace.package.version` from the committed `Cargo.toml`. When a new version passes checks, the workflow creates the tag and **Release** and uploads the three EXEs, `README.md` and the checksums. No separate tag push is needed. Internal Gitea stores source only.
 
 ## Increment RC numbers automatically
 
@@ -38,7 +38,7 @@ version=$(sed -n 's/^version = "\([^"]*\)".*/\1/p' Cargo.toml | head -1)
 git commit -m "release: v$version"
 ~~~
 
-3. Merge the PR into [GitHub](github.md) `main`. PR runs only validate the build. After merging, verify the stable tag `vX.Y.Z` and all four attachments. Confirm the release has no prerelease flag. Merging can change the SHA. Sync the resulting GitHub `main` commit to [CNB](cnb.md) and [Gitee](gitee.md).
+3. Merge the PR into [GitHub](github.md) `main`. PR runs only validate the build. After merging, verify the stable tag `vX.Y.Z` and all five attachments. Confirm the release has no prerelease flag. Merging can change the SHA. Sync the resulting GitHub `main` commit to [CNB](cnb.md) and [Gitee](gitee.md).
 4. Wait for all three hosts to finish before advancing `main`. Record the tag, commit, release URL and digests for each host. Tags must resolve to the same commit. Independent builds can have different checksums.
 
 Only RC numbers advance automatically. Select stable, alpha and beta versions manually. To start the next cycle, set a new version such as `X.Y.Z-rc.1`, run `cargo metadata --format-version 1 > /dev/null` to update the lockfile and review compatibility again.
@@ -49,17 +49,16 @@ The compatibility list covers completed installation receipts, Linux agent marke
 
 - Runs tests, builds Windows x64, checks the embedded Linux helper and packages the exact event commit. A failure here prevents tag creation.
 - For a new version, checks the remote `main` tip, creates `v<version>` at the full event SHA, and reads back the tag before creating the release.
-- Uploads the two executables and ZIP followed by `SHA256SUMS`. Downloads each file and compares it with the build. Look for `Verified 4 downloads`.
+- Uploads the three executables and `README.md` followed by `SHA256SUMS`. Downloads each file and compares it with the build. Look for `Verified 5 downloads`.
 - For an existing release, checks the published files against that site's manifest and skips further writes if complete. An unfinished release can only resume from its original commit with matching files. A conflict stops publication. The final log line links to the release. See [recovery](troubleshooting.md).
 
 ## Check the downloads
 
-Download `wslctl.exe`, `wslctl-cli.exe`, `wslctl-<version>-windows-x64.zip` and `SHA256SUMS` from the same release into an empty directory. The ZIP contains both unsigned programs, the bilingual handbook, the MIT license, third-party notices, the corresponding fnm source and `BUILD.txt`.
+Download `wslctl.exe`, `wslctl-offline.exe`, `wslctl-cli.exe`, `README.md` and `SHA256SUMS` from the same release on one provider into an empty directory. The offline GUI can export third-party notices and corresponding fnm source from **About**.
 
 ~~~sh
 sha256sum --check SHA256SUMS
-unzip -t wslctl-*-windows-x64.zip
-unzip -p wslctl-*-windows-x64.zip BUILD.txt
+head -n 12 README.md
 ~~~
 
-Compare the version and source SHA with the approved commit. Verify the extracted programs again using the [Windows instructions](../guide/installation.md). Record hardware acceptance separately from build and download checks.
+Check the version and source SHA in the README against the approved commit. Follow the [Windows verification steps](../guide/installation.md). Record hardware acceptance separately from build and download checks.

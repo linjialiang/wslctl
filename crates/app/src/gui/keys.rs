@@ -84,6 +84,21 @@ fn selected(ui: &Wizard, s: &Snapshot) -> Result<usize> {
 }
 fn edit(ui: &Wizard, s: &Snapshot, index: usize) {
     let u = &s.users[index];
+    ui.set_key_can_mirror(u.mirrors.is_some());
+    if let Some(m) = &u.mirrors {
+        ui.set_key_node(
+            wslctl_engine::MIRRORS
+                .iter()
+                .position(|s| *s == m.node)
+                .map_or(-1, |x| x as i32),
+        );
+        ui.set_key_pnpm(
+            wslctl_engine::PNPM_MIRRORS
+                .iter()
+                .position(|s| *s == m.pnpm)
+                .map_or(-1, |x| x as i32),
+        );
+    }
     ui.set_key_user(u.name.as_str().into());
     ui.set_key_selected(index as i32);
     ui.set_key_mode("edit".into());
@@ -138,6 +153,8 @@ fn apply(ui: &Wizard, state: &Preview, inspect: bool) -> Result<()> {
         None
     };
     let shell = ui.get_key_shell() as usize;
+    let node = ui.get_key_node() as usize;
+    let pnpm = ui.get_key_pnpm() as usize;
     let index = ui.get_key_selected() as usize;
     let weak = ui.as_weak();
     let store = state.clone();
@@ -170,6 +187,11 @@ fn apply(ui: &Wizard, state: &Preview, inspect: bool) -> Result<()> {
                     "edit" if uid != 0 => Action::Shell(uid, get_shell()?),
                     "delete" if uid != 0 && input == account.name => Action::Delete(uid),
                     "default" if uid != 0 => Action::Default(uid),
+                    "mirrors" if account.mirrors.is_some() => Action::Mirrors(
+                        uid,
+                        wslctl_engine::MIRRORS.get(node).ok_or_else(invalid)?,
+                        wslctl_engine::PNPM_MIRRORS.get(pnpm).ok_or_else(invalid)?,
+                    ),
                     "password" => Action::Password(uid, &password),
                     "disable" => Action::DisablePassword(uid),
                     "rotate" => Action::Rotate(uid, &password),
@@ -284,8 +306,8 @@ fn act(ui: &Wizard, op: &str, state: &Preview) -> Result<()> {
                 ui.set_key_port("22".into());
             }
         }
-        "password" | "delete" | "disable" | "default" | "rotate" | "authorize" | "clear"
-        | "bind" | "retry-key" => {
+        "mirrors" | "password" | "delete" | "disable" | "default" | "rotate" | "authorize"
+        | "clear" | "bind" | "retry-key" => {
             selected(ui, snapshot)?;
             ui.set_key_mode(op.into());
             if op == "password" {

@@ -26,6 +26,8 @@ If registration is uncertain, compare the instance list, directory and report. A
 
 For a registered pending instance, `recovery inspect-guest --distro Debian-work --json` starts it to inspect the account, locks, free bytes and inodes, APT sources, package audit and dependencies. Check the target before running it.
 
+If the last task finished partially, check `packageResults` for the failed package, requested group and cause. Retry pending components in [Software management](software.md). Automatic deferral applies only to one run. Resume a task that requires bundled resources with the original offline wizard.
+
 For `base.apt.interrupted` or `ca-certificates` failures, inspect `guestHealth.caPackageState`, `auditClean` and `aptResult`. A certificate file can exist during an unfinished package transaction. Wait for locks, free space safely and review the simulation. Only authorize an offered repair after backing up. Never remove locks or bypass signature checks. Verify that the package is `installed`, the audit is clean and dependencies pass, then resume the pending task with `resume --yes`.
 
 If account setup conflicts before binding, use the offered rename or skip option. Skipping retains the distribution. A separately interrupted `configure` operation should be rerun with its original account and options.

@@ -18,4 +18,4 @@ See how to [increment RC numbers automatically](release.md#increment-rc-numbers-
 3. Follow the provider guides above before the first push. When migrating, remove any old tag triggers in the pipeline editor. Pull requests targeting `main` only validate the build.
 4. Follow the [release steps](release.md) to sync the GitHub `main` commit after the PR merges. Each host publishes independently. A push to Gitea alone does not update the public copies.
 
-Each provider checks its own package. Take the ZIP and checksums from the same site. See [build environment](build-environment.md) and [troubleshooting](troubleshooting.md).
+Each provider checks its own package. Take the executables and checksums from the same site. See [build environment](build-environment.md) and [troubleshooting](troubleshooting.md).

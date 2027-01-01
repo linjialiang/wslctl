@@ -9,7 +9,7 @@ Use the Gitee repository's **Gitee Go** service and its managed `build@gcc` Linu
 3. Revoke any token exposed in YAML or logs. Issue a fresh token with the `projects` scope for a maintainer who can create `v*` tags and releases in this repository.
 4. In Gitee Go, set the encrypted common variable `WSLCTL_GITEE_TOKEN` to the raw token. The publisher adds `Bearer`. Only the release pipeline should reference this variable via `ref_variable`. Keep the token out of YAML and remove any pipeline variable with the same name. Restrict edits, manual runs and secret access to trusted maintainers. Never expose credentials to PRs. [Pipeline parameters](https://help.gitee.com/gitee-go/pipeline/parameter)
 5. In `.workflow/release.yml`, `variables.WSLCTL_GITEE_REPO` is a `TEXT` variable with the default `linjialiang/wslctl`. For a fork, change the default to its exact `owner/repository` path. No second common variable is needed.
-6. Select the x64 [cloud compiler](https://help.gitee.com/gitee-go/plugin/ci-build) with GCC 10.3. The script prepares [Rust and other tools](build-environment.md). The MSVC resource build supports older `llvm-rc` versions on Ubuntu 20.04 that lack `/no-preprocess`. Allow time for tests and cross-compilation and confirm that the ZIP check completes.
+6. Select the x64 [cloud compiler](https://help.gitee.com/gitee-go/plugin/ci-build) with GCC 10.3. The script prepares [Rust and other tools](build-environment.md). The MSVC resource build supports older `llvm-rc` versions on Ubuntu 20.04 that lack `/no-preprocess`. Allow time for tests and cross-compilation and confirm that the release file check completes.
 
 ## Build resources and downloads
 
@@ -30,18 +30,16 @@ If all mirrors remain slow, preinstall dependencies on disposable Linux x64 work
 If Gitee is missing a historical prerelease, [recover it first](#recover-historical-prereleases). For a new version, push the [reviewed commit](release.md) to `main`. Open **wslctl Windows release** in Gitee Go and follow the `[gitee/release]` lines.
 
 1. The job checks for both variables, prepares the Linux toolchain and verifies the checkout. The full `GITEE_COMMIT` must match `HEAD`, and `origin` must match the configured Gitee repository even when `GITEE_REPO` is a display name. The publisher rejects PRs because `GITEE_BRANCH` and `GITEE_COMMIT` can describe their target.
-2. Tests, Windows cross-compilation and ZIP checks must pass before the job reaches `Publish Windows release`.
+2. Tests, Windows cross-compilation and release file checks must pass before the job reaches `Publish Windows release`.
 3. For a new version the publisher verifies the remote `main` commit. It sends JSON to [OpenAPI v5](https://gitee.com/api/v5/swagger_doc/repos) to create the tag and release, using the full commit SHA in `refs` and `target_commitish`. If the new tag takes time to appear, the publisher retries the lookup only. It must confirm the SHA before creating the release.
-4. The publisher uploads each attachment to `attach_files` as `multipart/form-data`, then downloads and checks the files. Look for `Verified 4 downloads` and confirm both EXEs, the ZIP and `SHA256SUMS` in **Releases / 发行版**. A rerun skips a complete, verified release. See [attachment limits](https://help.gitee.com/repository/release/create) and [troubleshooting](troubleshooting.md).
+4. The publisher uploads each attachment to `attach_files` as `multipart/form-data`, then downloads and checks the files. Look for `Verified 5 downloads` and confirm the three EXEs, `README.md` and `SHA256SUMS` in **Releases / 发行版**. A rerun skips a complete, verified release. See [attachment limits](https://help.gitee.com/repository/release/create) and [troubleshooting](troubleshooting.md).
 
 ## Recover historical prereleases
 
-Pause release triggers. Check the tag, release notes and original commit in the [GitHub releases](https://github.com/linjialiang/wslctl/releases). Confirm the commit also exists on Gitee. Download the original executables, ZIP and checksum manifest from that release into an empty folder. Verify the manifest against a trusted copy before checking the files.
+Pause release triggers. Check the tag, release notes and original commit in the [GitHub releases](https://github.com/linjialiang/wslctl/releases). Confirm the commit also exists on Gitee. Download the complete original asset set and checksum manifest from that release into an empty folder. Verify the manifest against a trusted copy before checking the files.
 
 ~~~sh
 sha256sum -c SHA256SUMS
-unzip -tq wslctl-*-windows-x64.zip
-unzip -p wslctl-*-windows-x64.zip BUILD.txt
 ~~~
 
-Verify the original commit and version in `BUILD.txt`. After approval, create a missing tag at the original SHA and publish only the missing files. Stop on any conflicts. Upload `SHA256SUMS` last, download and verify all four files again before resuming triggers.
+Verify the original commit and version in the release README or, for older ZIP releases, in the archived `BUILD.txt`. Keep the original file layout. After approval, create a missing tag at the original SHA and publish only the missing files. Stop on any conflicts. Upload `SHA256SUMS` last, download and verify all of the original files again before resuming triggers.

@@ -9,7 +9,7 @@
 3. 立即吊销曾在 YAML 或日志中暴露的令牌。由有权在该仓库创建 `v*` 标签和发行版的维护者申请具备 `projects` 范围的新令牌。
 4. 在 Gitee Go 中将 `WSLCTL_GITEE_TOKEN` 设为加密的通用变量，只填写令牌原值，发布脚本会添加 `Bearer` 前缀。仅发布流水线通过 `ref_variable` 引用这一个变量。删除流水线内的同名变量，禁止将令牌写入 YAML。仅允许可信维护者编辑流水线、手动运行和使用密钥，禁止给 PR 提供发布凭据。[流水线参数](https://help.gitee.com/gitee-go/pipeline/parameter)
 5. `.workflow/release.yml` 中的 `variables.WSLCTL_GITEE_REPO` 是 `TEXT` 变量，默认值为 `linjialiang/wslctl`。使用派生仓库时，将默认值改为准确的 `所有者/仓库路径`，无需再建通用变量。
-6. 选用 GCC 10.3 的 x64 [云端编译任务](https://help.gitee.com/gitee-go/plugin/ci-build)。脚本会自动准备 [Rust 和其他工具](build-environment.md)。MSVC 资源编译兼容 Ubuntu 20.04 上不支持 `/no-preprocess` 的旧版 `llvm-rc`。为测试和交叉编译预留足够时长，并确认 ZIP 检查成功。
+6. 选用 GCC 10.3 的 x64 [云端编译任务](https://help.gitee.com/gitee-go/plugin/ci-build)。脚本会自动准备 [Rust 和其他工具](build-environment.md)。MSVC 资源编译兼容 Ubuntu 20.04 上不支持 `/no-preprocess` 的旧版 `llvm-rc`。为测试和交叉编译预留足够时长，并确认 发布文件检查成功。
 
 ## 构建资源与下载
 
@@ -30,18 +30,16 @@ PR 验证和发布流水线的 `build@gcc` 任务均默认申请 **2C4G**。两�
 如 Gitee 缺少历史版本，请[先补发该版本](#补发历史预发布版本)。发布新版本时，把[已审核的提交](release.md)推送到 `main`。在 Gitee Go 中打开 **wslctl Windows release**，查看带有 `[gitee/release]` 前缀的日志。
 
 1. 流水线检查两个变量是否已设置，准备 Linux 工具链并核对检出信息。`GITEE_COMMIT` 必须是与 `HEAD` 一致的完整提交 SHA。即使 `GITEE_REPO` 是显示名称，`origin` 仍须与配置的 Gitee 仓库匹配。由于 PR 的 `GITEE_BRANCH` 和 `GITEE_COMMIT` 可能指向目标分支和提交，发布脚本会额外检查并拒绝 PR。
-2. 测试、Windows 交叉编译和 ZIP 校验均通过后，流水线才会进入 `Publish Windows release` 阶段。
+2. 测试、Windows 交叉编译和 发布文件校验均通过后，流水线才会进入 `Publish Windows release` 阶段。
 3. 遇到新版本时，脚本核对远端 `main` 的最新提交，通过 [OpenAPI v5](https://gitee.com/api/v5/swagger_doc/repos) 分别发送 JSON 请求创建标签和发行版。`refs` 和 `target_commitish` 均使用完整提交 SHA。若标签尚未出现在列表中，脚本仅重试查询，确认标签指向正确的 SHA 后才创建发行版。
-4. 脚本通过 `attach_files` 以 `multipart/form-data` 格式逐个上传附件，再下载并核对文件。看到 `Verified 4 downloads` 后，在 **Releases / 发行版** 检查两个 EXE、ZIP 和 `SHA256SUMS`。重复运行时，脚本会跳过已校验完整的发行版。参见[附件限额](https://help.gitee.com/repository/release/create)和[故障排查](troubleshooting.md)。
+4. 脚本通过 `attach_files` 以 `multipart/form-data` 格式逐个上传附件，再下载并核对文件。看到 `Verified 5 downloads` 后，在 **Releases / 发行版** 检查三个 EXE、`README.md` 和 `SHA256SUMS`。重复运行时，脚本会跳过已校验完整的发行版。参见[附件限额](https://help.gitee.com/repository/release/create)和[故障排查](troubleshooting.md)。
 
 ## 补发历史预发布版本
 
-暂停发布触发器，在 [GitHub 发行版](https://github.com/linjialiang/wslctl/releases)中核实原标签、发布记录和原始提交，确认该提交也存在于 Gitee。从同一个发行版下载两个 EXE、ZIP 和摘要清单至空目录。先与可信副本核对清单，再验证附件。
+暂停发布触发器，在 [GitHub 发行版](https://github.com/linjialiang/wslctl/releases)中核实原标签、发布记录和原始提交，确认该提交也存在于 Gitee。从同一个发行版下载原始附件及摘要清单至空目录。先与可信副本核对清单，再验证附件。
 
 ~~~sh
 sha256sum -c SHA256SUMS
-unzip -tq wslctl-*-windows-x64.zip
-unzip -p wslctl-*-windows-x64.zip BUILD.txt
 ~~~
 
-核对 `BUILD.txt` 中的原始提交和版本。获批后只在原始提交上补建缺少的标签，创建对应的预发布记录并补齐缺失附件。遇到冲突立即停止。最后上传 `SHA256SUMS`，重新下载并验证四个附件后再恢复触发器。
+核对发行版 README 中的原始提交和版本。旧版 ZIP 请查看包内 `BUILD.txt`，恢复时保留该版本原有的文件布局。获批后只在原始提交上补建缺少的标签，创建对应的预发布记录并补齐缺失附件。遇到冲突立即停止。最后上传 `SHA256SUMS`，重新下载并验证该版本全部附件后再恢复触发器。

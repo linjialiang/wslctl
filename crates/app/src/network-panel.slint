@@ -2,9 +2,9 @@ import { TestTarget } from "test-target.slint";
 import { Ui } from "labels.slint";
 import { En } from "../../../locales/en/gui.slint";
 import { Zh } from "../../../locales/zh-CN/gui.slint";
-import { DockerSource, LocalizedCombo } from "localized-combo.slint";
-import { Theme, ActionButton as Button } from "theme.slint";
-import { LineEdit, ScrollView } from "std-widgets.slint";
+import { AptSource, DockerSource, NodeSource, PnpmSource, LocalizedCombo } from "localized-combo.slint";
+import { Field, Theme, ActionButton as Button } from "theme.slint";
+import { ScrollView } from "std-widgets.slint";
 
 component Heading inherits Text {
     color: Theme.ink; font-size: 16px; font-weight: 600; vertical-alignment: center;
@@ -20,9 +20,13 @@ component Divider inherits Rectangle {
 export component AboutPage inherits Rectangle {
     in property <string> version;
     callback back();
-    Heading { x: 0; y: 4px; height: 42px; font-size: 25px; font-weight: 700; text: Ui.about; }
+    in property <bool> full;
+    in property <int> saved;
+    callback export-notices();
+    if full: Button { x:parent.width - 240px; y:parent.height - 52px; width:240px; height:40px; text:Ui.export-source; clicked => { root.export-notices(); } }
+    if saved != 0: Hint { x:140px; width:parent.width - 390px; y:parent.height - 52px; height:40px; color:saved > 0 ? Theme.accent : Theme.danger; text:saved > 0 ? Ui.source-saved : Ui.source-write-error; }
     Rectangle {
-        x: 0; y: 63px; width: parent.width; height: 166px; border-radius: 12px; background: #edf7f4;
+        x: 0; y: 6px; width: parent.width; height: 166px; border-radius: 12px; background: #edf7f4;
         Image { x: 22px; y: 18px; width: 57px; height: 57px; source: @image-url("../assets/wslctl.svg"); }
         Heading { x: 90px; y: 17px; height: 33px; font-size: 22px; text: Ui.product; }
         Hint { x: 90px; y: 50px; height: 24px; text: "Windows x64    ·    Debian WSL 2    ·    Rust"; }
@@ -33,8 +37,8 @@ export component AboutPage inherits Rectangle {
         }
         Hint { x: 22px; y: 84px; width: parent.width - 44px; height: 68px; text: Ui.about-info; color: #2b4a4a; font-size: 15px; }
     }
-    Heading { x: 0; y: 248px; height: 32px; text: Ui.credits; font-size: 18px; }
-    Hint { x: 0; y: 294px; width: parent.width; height: parent.height - 438px; text: Ui.acknowledgments; vertical-alignment: top; font-size: 15px; color: #33495b; }
+    Heading { x: 0; y: 191px; height: 32px; text: Ui.credits; font-size: 18px; }
+    Hint { x: 0; y: 232px; width: parent.width; height: parent.height - 372px; text: Ui.acknowledgments; vertical-alignment: top; font-size: 15px; color: #33495b; }
     Divider { y: parent.height - 133px; }
     Hint { x: 0; y: parent.height - 121px; width: parent.width; height: 53px; text: Ui.about-licenses; }
     Button { x: 0; y: parent.height - 52px; width: 130px; height: 40px; text: Ui.back; clicked => {root.back();} }
@@ -53,14 +57,14 @@ component ProxyEditor inherits Rectangle {
         chinese: root.optional ? [Zh.net-follow,"HTTP","HTTPS","SOCKS V4","SOCKS V5"] : ["HTTP","HTTPS","SOCKS V4","SOCKS V5"];
         current-index <=> root.protocol;
     }
-    LineEdit {
+    Field {
         x: root.optional ? 166px : 132px; width: parent.width - self.x - 99px; height: parent.height;
-        accessible-label: Ui.net-address; text <=> root.host; placeholder-text: Ui.net-address;
+        field-label: Ui.net-address; text <=> root.host; placeholder-text: Ui.net-address;
         edited => {root.edited();}
     }
-    LineEdit {
+    Field {
         x: parent.width - 89px; width: 89px; height: parent.height;
-        accessible-label: Ui.net-port; text <=> root.port; placeholder-text: Ui.net-port; input-type: number;
+        field-label: Ui.net-port; text <=> root.port; placeholder-text: Ui.net-port; input-type: number;
         edited => {root.edited();}
     }
 }
@@ -69,6 +73,10 @@ export component NetworkPanel inherits Rectangle {
     in property <string> system-endpoint;
     in property <string> system-source;
     in property <[string]> readings;
+    in property <[string]> bundle-versions;
+    in property <bool> has-bundle;
+    in-out property <int> omz;
+    changed omz => { root.action("ohmyzsh-changed"); }
     in-out property <int> apt;
     in property <string> view;
     changed connection => { root.action("route-changed"); }
@@ -89,7 +97,7 @@ export component NetworkPanel inherits Rectangle {
     in property <int> test-running;
     in-out property <int> test-target;
     private property <length> gap: min(36px, (root.height - 604px) / 6);
-    private property <bool> can-test: !root.testing && root.test-target >= 0 && root.test-target <= root.test-selectable;
+    private property <bool> can-test: root.test-target >= 0 && root.test-target <= root.test-selectable;
     in-out property <int> fnm;
     in-out property <int> node;
     in-out property <int> pnpm;
@@ -99,24 +107,22 @@ export component NetworkPanel inherits Rectangle {
     in property <string> result;
     in property <string> message;
     callback action(string);
-    Heading {
-        x: 0; y: 4px; height: 42px; font-size: 25px; font-weight: 700;
-        text: root.view == "scores" ? Ui.scores : Ui.network-title;
-    }
+    if root.view == "prefs": Heading { x:0; y: 0; height:30px; text:Ui.paths-title; }
+    if root.view == "prefs": Heading { x:0; y: 123px + root.gap; height:25px; text:Ui.route-title; }
     Divider { y: root.height - 68px; }
-    Rectangle { visible: root.view == "prefs"; x: 0; y: 48px + root.gap / 2; width: parent.width; height: 90px; @children }
+    Rectangle { visible: root.view == "prefs"; x: 0; y: 31px + root.gap / 2; width: parent.width; height: 90px; @children }
     if root.view == "prefs": Rectangle {
         x: 0; y: 0; width: parent.width; height: parent.height;
-        Divider { y: 141px + root.gap; }
+        Divider { y: 117px + root.gap; }
         Heading { x: 0; y: 152px + root.gap; width: 105px; height: 34px; text: Ui.connection; font-size: 14px; }
         LocalizedCombo {
             x: 114px; y: 152px + root.gap; width: 156px; height: 34px;
             english: [En.system,En.direct,En.manual]; chinese: [Zh.system,Zh.direct,Zh.manual];
             current-index <=> root.connection;
         }
-        if root.connection == 0: LineEdit {
+        if root.connection == 0: Field {
             x: 280px; y: 152px + root.gap; width: parent.width - 280px; height: 34px; read-only: true;
-            accessible-label: "Windows";
+            field-label: "Windows";
             text: root.system-source == "invalid" ? Ui.net-invalid : root.system-source == "dynamic" ? Ui.net-dynamic :
                 root.system-source == "env" ? "ENV · " + root.system-endpoint :
                 root.system-source == "pac" ? "PAC · " + (root.system-endpoint == "" ? Ui.direct : root.system-endpoint) :
@@ -141,27 +147,36 @@ export component NetworkPanel inherits Rectangle {
         }
         Heading { x: 0; y: 266px + root.gap * 2; height: 34px; text: Ui.download-sources; font-size: 16px; }
         Rectangle {
-            x: 0; y: 313px + root.gap * 2.5; width: parent.width; height: parent.height - self.y - 107px; background: #f1f6f8; border-radius: 10px;
-            for label[i] in ["Debian APT", "fnm", "Node.js LTS", "pnpm", "Docker Hub"]: Rectangle {
-                private property <length> line: (parent.height - 9px) / 5;
-                x: 12px; y: 4px + (i + 0.5) * line - self.height / 2; width: parent.width - 24px; height: min(line - 3px, 44px);
-                Heading { x: 0; width: 116px; height: parent.height; text: label; font-size: 14px; }
-                if i == 0: LocalizedCombo { x: 120px; width: parent.width - 392px; height: parent.height; english: [En.ustc,En.debian]; chinese: [Zh.ustc,Zh.debian]; current-index <=> root.apt; }
-                if i == 1: LocalizedCombo { x: 120px; width: parent.width - 392px; height: parent.height; english: [En.latest,En.bundled]; chinese: [Zh.latest,Zh.bundled]; current-index <=> root.fnm; }
-                if i == 2: LocalizedCombo { x: 120px; width: parent.width - 392px; height: parent.height; english: [En.official,En.npmmirror,En.tencent]; chinese: [Zh.official,Zh.npmmirror,Zh.tencent]; current-index <=> root.node; }
-                if i == 3: LocalizedCombo { x: 120px; width: parent.width - 392px; height: parent.height; english: [En.official,En.npmmirror,En.tencent]; chinese: [Zh.official,Zh.npmmirror,Zh.tencent]; current-index <=> root.pnpm; }
-                if i == 4: DockerSource { x: 120px; width: parent.width - 392px; height: parent.height; current-index <=> root.docker; }
-                if i != 1 || root.fnm != 1: Button {
-                    x: parent.width - 104px; width: 104px; height: parent.height; text: Ui.net-speed;
-                    enabled: root.can-test;
-                    clicked => { root.action(["apt-test", "fnm-test", "node-test", "pnpm-test", "docker-test"][i]); }
+            x: 0; y: 305px + root.gap * 2.5; width: parent.width; height: parent.height - self.y - 107px; background: #f1f6f8; border-radius: 10px;
+            for label[i] in ["Debian APT", "Oh My Zsh", "fnm", "Node.js LTS", "pnpm", "Docker Hub"]: Rectangle {
+                private property <int> index: [0,5,1,2,3,4][i];
+                private property <bool> local: root.has-bundle && ((i == 1 && root.omz == 1) || (i == 2 && root.fnm == 1) || (i == 3 && root.node == 6) || (i == 4 && root.pnpm == 6));
+                private property <length> line: (parent.height - 6px) / 6;
+                private property <bool> child: i == 3 || i == 4;
+                x: 12px; y: 3px + (i + 0.5) * line - self.height / 2; width: parent.width - 24px; height: min(line - 3px, 42px);
+                if child: Rectangle { x:5px; y:-3px; width:1px; height: i==3 ? parent.height + 3px : parent.height / 2 + 3px; background:#9cb2c4; }
+                if child: Rectangle { x:5px; y:parent.height/2; width:10px; height:1px; background:#9cb2c4; }
+                Heading { x: child ? 21px : 0; width: 117px; height: parent.height; text: label; font-size: 14px; }
+                box := Rectangle {
+                    x: 135px; width: parent.width - 390px; height: parent.height;
+                    if i == 0: AptSource { current-index <=> root.apt; }
+                    if i == 1: LocalizedCombo { english: root.has-bundle ? ["GitHub", En.offline-package] : ["GitHub"]; chinese: root.has-bundle ? ["GitHub", Zh.offline-package] : ["GitHub"]; current-index <=> root.omz; }
+                    if i == 2: LocalizedCombo { english: root.has-bundle ? ["GitHub", En.offline-package] : ["GitHub"]; chinese: root.has-bundle ? ["GitHub", Zh.offline-package] : ["GitHub"]; current-index <=> root.fnm; }
+                    if i == 3: NodeSource { extended: root.has-bundle; current-index <=> root.node; }
+                    if i == 4: PnpmSource { extended: root.has-bundle; current-index <=> root.pnpm; }
+                    if i == 5: DockerSource { current-index <=> root.docker; }
                 }
-                if i == 1 && root.fnm == 1: Hint { x: parent.width - 254px; width: 250px; height: parent.height; text: Ui.net-local; }
-                if i != 1 || root.fnm != 1: Text {
-                    x: parent.width - 268px; width: 160px; height: parent.height;
+                if !local: Button {
+                    x: parent.width - 100px; width: 100px; height: parent.height; text: Ui.net-speed;
+                    enabled: root.can-test && root.readings[index] != "…";
+                    clicked => { root.action(["apt-test","ohmyzsh-test","fnm-test","node-test","pnpm-test","docker-test"][i]); }
+                }
+                if local: Hint { x: parent.width - 240px; width: 232px; height: parent.height; text: root.bundle-versions[index]; color: Theme.accent; }
+                if !local: Text {
+                    x: parent.width - 254px; width: 153px; height: parent.height;
                     vertical-alignment: center; horizontal-alignment: center;
-                    text: root.readings[i] == "failed" ? Ui.net-failed : root.readings[i];
-                    color: root.readings[i] == "failed" ? Theme.danger : Theme.accent;
+                    text: root.readings[index] == "failed" ? Ui.net-failed : root.readings[index];
+                    color: root.readings[index] == "failed" ? Theme.danger : Theme.accent;
                     font-size: 13px; font-weight: 600;
                 }
             }
@@ -180,14 +195,14 @@ export component NetworkPanel inherits Rectangle {
         Hint { x: 0; y: 49px; width: parent.width; height: 66px; text: Ui.scores-info; }
         Button {
             x: parent.width - 175px; y: 131px; width: 175px; height: 40px;
-            text: Ui.net-start; enabled: root.can-test; clicked => {root.action("compare");}
+            text: Ui.net-start; enabled: !root.testing && root.can-test; clicked => {root.action("compare");}
         }
         Rectangle {
             x: 0; y: 193px; width: parent.width; height: parent.height - 282px; background: #edf7f4; border-radius: 12px;
             ScrollView {
                 x: 16px; y: 10px; width: parent.width - 32px; height: parent.height - 20px;
                 viewport-height: max(self.height, details.preferred-height); viewport-width: self.width - 26px;
-                details := TextInput { read-only: true; single-line: false; x: 0; y: 0; width: root.width - 58px; text: root.testing ? Ui.testing-mirrors : root.result; color: Theme.selected; font-size: 15px; wrap: word-wrap; }
+                details := TextInput { selection-foreground-color:#122d45; selection-background-color:#b8ddff; read-only: true; single-line: false; x: 0; y: 0; width: root.width - 58px; vertical-alignment: top; text: root.testing ? Ui.testing-mirrors : root.result; color: Theme.selected; font-size: 15px; wrap: word-wrap; }
             }
         }
         Button { x: 0; y: parent.height - 52px; width: 168px; height: 40px; text: Ui.back-settings; clicked => {root.action("back");} }

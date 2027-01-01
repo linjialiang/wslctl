@@ -275,6 +275,8 @@ fn install_library_single_debian_offline_link_and_login_toggle() {
     click(&ui, 732., 596.);
     assert_eq!(key_rx.try_recv().unwrap(), "ack");
     ui.set_panel("".into());
+    ui.set_item_titles(slint::ModelRc::from(["Ubuntu-lab".into()].as_slice()));
+    ui.set_item_index(0);
     for page in [3, 8] {
         ui.set_page(page);
         let stop = || {
@@ -284,7 +286,7 @@ fn install_library_single_debian_offline_link_and_login_toggle() {
                 click(&ui, 855., 198.);
                 click(&ui, 340., 492.);
             } else {
-                click(&ui, 801., 300.);
+                click(&ui, 840., 160.);
             }
         };
         stop();
@@ -593,7 +595,7 @@ fn navigation_and_permission_switch_keep_the_same_destinations() {
     ui.on_manage(move |event| events.borrow_mut().push(event.to_string()));
     preferences::connect(&ui);
     let routes = [
-        "refresh", "install", "archives", "removals", "apps", "doctor", "reports", "recovery",
+        "refresh", "install", "backups", "removals", "apps", "doctor", "reports", "recovery",
     ];
     for (administrator, chinese) in [(false, false), (true, false), (false, true), (true, true)] {
         ui.set_chinese(chinese);
@@ -672,8 +674,8 @@ fn navigation_and_permission_switch_keep_the_same_destinations() {
     actions.borrow_mut().clear();
     ui.set_recovery_blocked(false);
     ui.set_page(7);
-    click(&ui, 764., 242.);
-    click(&ui, 764., 360.);
+    click(&ui, 764., 190.);
+    click(&ui, 764., 308.);
     click(&ui, 764., 584.);
     assert_eq!(actions.borrow().as_slice(), ["snapshot", "diagnostics"]);
     actions.borrow_mut().clear();
@@ -684,6 +686,7 @@ fn navigation_and_permission_switch_keep_the_same_destinations() {
         [InstanceRow {
             name: "Debian".into(),
             keys: true,
+            running: true,
             allowed: true,
             ..Default::default()
         }]
@@ -692,28 +695,44 @@ fn navigation_and_permission_switch_keep_the_same_destinations() {
     click(&ui, 855., 198.);
     click(&ui, 610., 312.);
     ui.set_page(4);
-    click(&ui, 569., 587.);
+    ui.set_item_titles(slint::ModelRc::from(["Debian".into()].as_slice()));
+    ui.set_item_index(0);
+    ui.set_source("backup".into());
+    ui.set_destination("instance".into());
+    ui.set_restore_name("Debian".into());
+    ui.set_restore_conflict(true);
+    click(&ui, 790., 622.);
+    ui.set_restore_conflict(false);
+    click(&ui, 790., 622.);
+    click(&ui, 509., 78.);
     ui.set_page(16);
-    click(&ui, 759., 587.);
+    click(&ui, 789., 626.);
     assert_eq!(ui.get_support_op(), "backup");
     click(&ui, 615., 417.);
-    assert_eq!(actions.borrow().as_slice(), ["software", "bulk", "backup"]);
+    assert_eq!(
+        actions.borrow().as_slice(),
+        ["software", "restore", "backups", "backup"]
+    );
     actions.borrow_mut().clear();
     ui.set_page(8);
     ui.set_snapshot("[]".into());
-    click(&ui, 759., 587.);
-    assert_eq!(actions.borrow().as_slice(), ["purge"]);
-    actions.borrow_mut().clear();
+    click(&ui, 330., 630.);
+    assert!(actions.borrow().is_empty());
     for count in [0, 1, 2] {
         ui.set_checked_count(count);
-        click(&ui, 564., 587.);
+        click(&ui, 780., 630.);
     }
-    assert_eq!(actions.borrow().as_slice(), ["remove", "batch-remove"]);
+    assert_eq!(actions.borrow().as_slice(), ["remove"]);
+    actions.borrow_mut().clear();
+    ui.set_rows(slint::ModelRc::default());
+    ui.set_item_titles(slint::ModelRc::default());
+    ui.set_item_index(-1);
+    click(&ui, 330., 630.);
+    click(&ui, 864., 85.);
+    assert_eq!(actions.borrow().as_slice(), ["purge", "removals"]);
     actions.borrow_mut().clear();
     ui.set_resuming(true);
-    ui.set_snapshot("[]".into());
-    click(&ui, 596., 587.);
-    click(&ui, 759., 587.);
+    click(&ui, 330., 630.);
     assert!(actions.borrow().is_empty());
 }
 
@@ -1285,7 +1304,7 @@ fn software_settings_are_scoped_to_the_instance_and_allow_config_only_edits() {
 }
 
 #[test]
-fn stale_review_is_separate_from_bulk_removal_and_requires_fresh_consent() {
+fn stale_review_is_separate_from_normal_removal_and_requires_fresh_consent() {
     use wslctl_windows::management::{Instance, InstanceIssue, IssueReason, Kind, Request};
     let win = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     slint::platform::set_platform(Box::new(Headless(win.clone()))).unwrap();
@@ -1319,18 +1338,20 @@ fn stale_review_is_separate_from_bulk_removal_and_requires_fresh_consent() {
         }]
         .as_slice(),
     ));
+    ui.set_item_titles(slint::ModelRc::from([item.name.as_str().into()].as_slice()));
+    ui.set_item_index(0);
     let all = [item.clone()];
     ui.set_recovery_blocked(true);
-    click(&ui, 760., 300.);
+    click(&ui, 760., 630.);
     assert!(rx.try_recv().is_err());
     ui.set_recovery_blocked(false);
-    click(&ui, 760., 300.);
+    click(&ui, 760., 630.);
     assert_eq!(rx.try_recv().unwrap(), "review-stale");
     assert_eq!(ui.get_cleanup_id(), "stale");
     ui.set_cleanup_id("".into());
     assert!(cleanup::blocked(&ui, &all));
     assert!(ui.get_management_summary().contains(&item.location));
-    click(&ui, 797., 512.);
+    click(&ui, 797., 630.);
     assert_eq!(rx.try_recv().unwrap(), "review-stale");
     assert_eq!(cleanup::target(&ui, &all).unwrap().1, Kind::External);
     ui.set_page(5);
@@ -1345,7 +1366,7 @@ fn stale_review_is_separate_from_bulk_removal_and_requires_fresh_consent() {
     ] {
         ui.set_skip_backup(skip);
         ui.set_external_ack(consent);
-        click(&ui, 759., 587.);
+        click(&ui, 759., 620.);
         assert_eq!(
             rx.try_recv().ok().as_deref(),
             ready.then_some("cleanup-stale")
@@ -1410,7 +1431,7 @@ fn settings_test_buttons_validate_routes_and_reset_clears_stale_results() {
     ui.show().unwrap();
     ui.invoke_preferences("open".into());
     assert_eq!(ui.get_workspace_view(), "prefs");
-    assert_eq!(ui.get_readings().row_count(), 5);
+    assert_eq!(ui.get_readings().row_count(), 6);
     assert!(ui.get_endpoint().is_empty());
     ui.set_connection(2);
     ui.set_endpoint("invalid".into());
@@ -1424,7 +1445,11 @@ fn settings_test_buttons_validate_routes_and_reset_clears_stale_results() {
     assert!(ui.get_readings().row_data(0).unwrap().is_empty());
     ui.invoke_preferences("node-test".into());
     assert!(ui.get_testing());
+    ui.invoke_preferences("pnpm-test".into());
     ui.invoke_preferences("node-changed".into());
+    assert!(ui.get_testing());
+    assert_eq!(ui.get_readings().row_data(3).unwrap(), "…");
+    ui.invoke_preferences("pnpm-changed".into());
     assert!(!ui.get_testing());
     assert!(ui.get_readings().row_data(2).unwrap().is_empty());
     ui.set_apt_choice(1);
@@ -1476,6 +1501,24 @@ fn network_detection_is_informational_even_when_unknown_or_busy() {
     }
     click(&ui, 855., 198.);
     click(&ui, 344., 420.);
+    assert_eq!(rx.try_recv().unwrap(), "review-backup");
+    ui.set_page(16);
+    ui.set_item_titles(slint::ModelRc::from(["Work".into()].as_slice()));
+    ui.set_item_index(0);
+    ui.set_checked_count(1);
+    click(&ui, 789., 626.);
+    assert_eq!(rx.try_recv().unwrap(), "backup");
+    assert!(ui.get_support_op().is_empty());
+    ui.set_rows(slint::ModelRc::from(
+        [InstanceRow {
+            running: true,
+            allowed: true,
+            name: "Work".into(),
+            ..Default::default()
+        }]
+        .as_slice(),
+    ));
+    click(&ui, 789., 626.);
     assert_eq!(ui.get_support_op(), "backup");
     click(&ui, 540., 355.);
     assert_eq!(
@@ -1487,7 +1530,7 @@ fn network_detection_is_informational_even_when_unknown_or_busy() {
     assert!(ui.get_support_op().is_empty());
     assert!(rx.try_recv().is_err());
     click(&ui, 70., 201.);
-    assert_eq!(rx.try_recv().unwrap(), "archives");
+    assert_eq!(rx.try_recv().unwrap(), "backups");
 }
 
 #[test]
@@ -1676,4 +1719,36 @@ fn resized_pages_keep_actions_aligned_to_the_available_space() {
         click(&ui, 300., h as f32 - 46.);
         assert_eq!(rx.try_recv().unwrap(), "refresh");
     }
+}
+
+#[test]
+fn large_backup_picker_keeps_an_explicit_selection_and_navigation_cancels_checks() {
+    let win = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    slint::platform::set_platform(Box::new(Headless(win.clone()))).unwrap();
+    let ui = Wizard::new().unwrap();
+    win.set_size(slint::PhysicalSize::new(960, 680));
+    ui.show().unwrap();
+    ui.set_page(4);
+    let names = (0..2000)
+        .map(|i| slint::SharedString::from(format!("Debian-{i}")))
+        .collect::<Vec<_>>();
+    ui.set_item_titles(slint::ModelRc::from(names.as_slice()));
+    ui.set_item_index(1800);
+    let selected = Rc::new(Cell::new(-1));
+    let got = selected.clone();
+    ui.on_pick_item(move |i| got.set(i));
+    click(&ui, 505., 134.);
+    key(&ui, Key::DownArrow);
+    key(&ui, Key::Return);
+    assert_eq!(selected.get(), 1801);
+    ui.set_page(12);
+    ui.set_network_report("WSL\n".repeat(500).into());
+    ui.set_scanning(true);
+    ui.set_can_cancel_probe(true);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let cancel = tx.clone();
+    ui.on_cancel_probe(move || cancel.send("cancel".to_string()).unwrap());
+    ui.on_manage(move |op| tx.send(op.to_string()).unwrap());
+    click(&ui, 75., 130.);
+    assert_eq!(rx.try_iter().collect::<Vec<_>>(), ["cancel", "refresh"]);
 }

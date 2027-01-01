@@ -12,6 +12,7 @@ license.workspace = true
 unsafe_code = "deny"
 
 [dependencies]
+chrono = {version="0.4",default-features=false,features=["std"]}
 zeroize = "1"
 getrandom = "0.4"
 wslctl-windows.workspace = true
@@ -36,3 +37,7 @@ raw-window-handle = "0.6"
 [target.'cfg(target_os="linux")'.dev-dependencies]
 slint = {version="=1.13.1", default-features=false, features=["std","compat-1-2","renderer-software"]}
 i-slint-core = {version="=1.13.1", features=["software-renderer-systemfonts"]}
+
+[[bin]]
+name = "wslctl-offline"
+path = "src/offline.rs"

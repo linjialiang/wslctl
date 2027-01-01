@@ -5,22 +5,23 @@ use wslctl_windows::preferences::{self, Mode, Settings};
 
 #[derive(Default, clap::Args)]
 pub(super) struct SourceArgs {
-    #[arg(help = wslctl_windows::i18n::text("fnm 在线安装或内置离线安装"))]
-    #[arg(long,value_parser=["github","builtin"])]
+    #[arg(help = wslctl_windows::i18n::text("fnm · GitHub"))]
+    #[arg(long,value_parser=["github"])]
     pub fnm_source: Option<String>,
     #[arg(help = wslctl_windows::i18n::text("Node.js 发行文件来源"))]
-    #[arg(long,value_parser=["official","npmmirror","tencent"])]
+    #[arg(long,value_parser=wslctl_engine::MIRRORS)]
     pub node_source: Option<String>,
     #[arg(help = wslctl_windows::i18n::text("pnpm 注册表"))]
-    #[arg(long,value_parser=["official","npmmirror","tencent"])]
+    #[arg(long,value_parser=wslctl_engine::PNPM_MIRRORS)]
     pub pnpm_source: Option<String>,
-    #[arg(long,value_parser=["official","daocloud","1ms"],help=wslctl_windows::i18n::text("Docker Hub 镜像源，默认官方"))]
+    #[arg(long,value_parser=wslctl_engine::DOCKER_SOURCES,help=wslctl_windows::i18n::text("Docker Hub 镜像源，默认官方"))]
     pub docker_source: Option<String>,
 }
 impl SourceArgs {
     pub fn sources(&self) -> Sources {
         Sources {
             fnm: self.fnm_source.clone(),
+            ohmyzsh: None,
             node: self.node_source.clone(),
             pnpm: self.pnpm_source.clone(),
             docker: self.docker_source.clone(),
@@ -71,7 +72,7 @@ pub(super) enum Network {
         #[arg(long)]
         yes: bool,
     },
-    #[command(about = wslctl_windows::i18n::text("对比官方、npmmirror 和腾讯云。可指定运行中的实例，默认使用本机"))]
+    #[command(about = wslctl_windows::i18n::text("对比 Node.js 和 pnpm 在线镜像。可指定运行中的实例，默认使用本机"))]
     Test {
         #[arg(long)]
         distro: Option<String>,
@@ -136,6 +137,7 @@ pub(super) fn execute(cmd: Network) -> Result<Value> {
                 guest: wsl_address.unwrap_or_default(),
                 sources: Sources::default(),
                 apt_official: false,
+                apt_source: None,
             };
             if (s.mode != Mode::Manual && !s.windows.is_empty())
                 || (s.mode == Mode::Direct && !s.guest.is_empty())
@@ -149,6 +151,7 @@ pub(super) fn execute(cmd: Network) -> Result<Value> {
             let previous = preferences::load().unwrap_or_default();
             s.sources = previous.sources;
             s.apt_official = previous.apt_official;
+            s.apt_source = previous.apt_source;
             s.sources.override_with(&sources.sources());
             preferences::save(&s)?;
             s

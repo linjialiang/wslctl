@@ -17,7 +17,7 @@ test("workspace version supports the four release channels", () => {
 });
 
 test("release PE verification checks subsystem, architecture and embedded binary", () => {
-  assert.deepEqual(executables, ["wslctl.exe", "wslctl-cli.exe"]);
+  assert.deepEqual(executables, ["wslctl.exe", "wslctl-cli.exe", "wslctl-offline.exe"]);
   const agent = Buffer.from("static-agent");
   const data = Buffer.alloc(256);
   data.write("MZ");
@@ -29,6 +29,7 @@ test("release PE verification checks subsystem, architecture and embedded binary
   assert.throws(() => verifyExe(data, executables[0], agent), /missing/);
   agent.copy(data, 200);
   verifyExe(data, executables[0], agent);
+  verifyExe(data, executables[2], agent);
   assert.throws(() => verifyExe(data, executables[1], agent), /subsystem/);
   data.writeUInt16LE(3, 156);
   verifyExe(data, executables[1], agent);
@@ -41,7 +42,7 @@ const later = { ...info, commit: "c".repeat(40) };
 const files = releaseFiles(info.tag);
 
 function releaseFiles(tag) {
-  const files = new Map([...executables, `wslctl-${tag.slice(1)}-windows-x64.zip`]
+  const files = new Map([...executables, "README.md"]
     .map((name) => [name, Buffer.from(name)]));
   files.set("SHA256SUMS", Buffer.from(sums(files)));
   return files;
@@ -635,4 +636,20 @@ test("delayed release listings retry reads without repeating successful writes",
   assert.equal(creates, 1);
   assert.equal(reads, 5);
   assert.deepEqual(uploads, [...files.keys()]);
+});
+
+test("WSL installer pins require one official, stable, digest-bound asset per architecture", async () => {
+  const { runtime, pins } = await import("./setup/wsl.mjs");
+  const stable = runtime();
+  const release = { tag_name: stable.version, draft: false, prerelease: false,
+    assets: stable.assets.map(a => ({ name: a.name, size: a.size, browser_download_url: a.url, digest: "sha256:" + a.sha256 })) };
+  assert.deepEqual(pins(release), stable);
+  assert.throws(() => pins({ ...release, prerelease: true }), /stable/);
+  assert.throws(() => pins({ ...release, assets: release.assets.slice(0, 2) }), /Invalid/);
+  assert.throws(() => pins({ ...release, assets: release.assets.concat(release.assets[0]) }), /Invalid/);
+  for (const bad of [{ digest: "" }, { size: -1 }, { browser_download_url: "https://example.com/test" }]) {
+    const assets = structuredClone(release.assets);
+    Object.assign(assets[2], bad);
+    assert.throws(() => pins({ ...release, assets }), /Invalid/);
+  }
 });

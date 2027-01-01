@@ -980,6 +980,8 @@ pub struct Software {
     pub deferred: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub deferred_reasons: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub apt_attempts: BTreeMap<String, wslctl_engine::AptAttempt>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub offline: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -1025,6 +1027,10 @@ impl Software {
                 )
             })
             && (!self.deferred.contains("git") || self.pending)
+            && self
+                .apt_attempts
+                .iter()
+                .all(|(id, attempt)| self.selection.has(id) && attempt.valid())
             && self.deferred_reasons.iter().all(|(id, cause)| {
                 self.deferred.contains(id)
                     && matches!(
@@ -1353,4 +1359,30 @@ mod optional_software_tests {
             assert!(s.effective().valid());
         }
     }
+}
+
+#[test]
+fn optional_package_evidence_is_bounded_and_old_receipts_still_parse() {
+    let mut sw = Software {
+        selection: wslctl_engine::Selection::parse("compose").unwrap(),
+        ..Default::default()
+    };
+    let old = serde_json::to_value(&sw).unwrap();
+    assert!(old.get("apt_attempts").is_none());
+    assert_eq!(serde_json::from_value::<Software>(old).unwrap(), sw);
+    sw.apt_attempts.insert(
+        "compose".into(),
+        wslctl_engine::AptAttempt {
+            targets: vec!["docker-compose".into()],
+            failed_package: Some("docker-compose".into()),
+            reason: "apt-timeout".into(),
+        },
+    );
+    sw.deferred.insert("compose".into());
+    assert!(sw.valid_choices());
+    assert!(sw.effective().has("docker"));
+    let mut next: Software = serde_json::from_slice(&serde_json::to_vec(&sw).unwrap()).unwrap();
+    assert_eq!(sw, next);
+    next.apt_attempts.get_mut("compose").unwrap().failed_package = Some("private-data".into());
+    assert!(!next.valid_choices());
 }

@@ -5,7 +5,7 @@ use super::*;
 use command_fds::{CommandFdExt, FdMapping};
 use std::process::ExitStatus;
 
-const STATUS_FD: i32 = 3;
+pub(super) const STATUS_FD: i32 = 3;
 
 pub(super) struct Output {
     pub exit: ExitStatus,

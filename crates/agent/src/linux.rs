@@ -10,6 +10,7 @@ use wslctl_catalog::{Catalog, Component};
 use wslctl_protocol::{Action, ComponentIssue, Receipt, Request, VERSION};
 mod accounts;
 mod apt;
+mod bundle;
 pub(crate) mod manage;
 mod omz;
 mod tools;
@@ -123,6 +124,8 @@ fn packages(c: &Component, write: bool, req: &Request, user: &str) -> Result<()>
             } else {
                 groups.push((owner, vec![p]));
             }
+        } else if write {
+            detail(&format!("installed-{p}"));
         }
     }
     for (owner, names) in groups {
@@ -398,9 +401,14 @@ fn start() -> Result<Receipt> {
                 .as_ref()
                 .is_none_or(|i| i.valid() && req.selection.has("git")),
     )?;
-    let items = req.selection.items(&c, req.pending);
+    let items = req.install_items(&c);
     if req.update {
-        require(action == Action::Finish && !req.pending && req.selection.has("ohmyzsh"))?;
+        let component = if req.update_fnm { "fnm" } else { "ohmyzsh" };
+        require(
+            action == Action::Finish
+                && (req.update_fnm || !req.pending)
+                && req.selection.has(component),
+        )?;
     }
     if action == Action::Initialize {
         let mut r = Receipt::new(action, user);
@@ -450,7 +458,19 @@ fn start() -> Result<Receipt> {
             r.failed = Some("upgrade".into());
         }
     }
-    if req.update && r.failed.is_none() {
+    if req.update_fnm && r.failed.is_none() {
+        eprintln!("wslctl:finish:fnm");
+        if let Err(e) = tools::runtime::update_fnm(user, &req) {
+            r.apt = apt::issue(&e);
+            if r.apt.is_some() {
+                r.apt_result = apt::failure();
+            }
+            require(r.passed.pop().as_deref() == Some("fnm"))?;
+            r.failed = Some("fnm".into());
+        } else {
+            eprintln!("wslctl:done:fnm");
+        }
+    } else if req.update && r.failed.is_none() {
         let zsh = items.iter().find(|c| c.id == "zsh").unwrap();
         eprintln!("wslctl:finish:zsh");
         if omz::install(&zsh.versions["ohmyzsh"], true, &req).is_err() {

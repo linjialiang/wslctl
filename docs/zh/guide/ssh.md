@@ -2,6 +2,8 @@
 
 ## 管理本地账号
 
+受管 Debian 可在安装时创建日常用户。其他发行版安装后先完成初始化，再到「账号管理」手动创建用户、设置密码和密钥，按需配置 SSH 服务。其他发行版不自动部署 Debian 开发环境。
+
 在「我的实例」中选择 **管理 → 账号管理**。读取已停止实例前需要确认启动。列表显示 root 和已核验的本地日常用户，包括已禁用交互登录的用户。日常用户 UID 从 1000 起，保留系统账号除外。即使在终端里创建了新账号，也可以刷新列表获取实际的 UID、Shell 和密码状态。
 
 - 选择 **创建用户**，输入未使用的用户名，选择实例内可用的 Shell。新增账号初始禁用密码，不自动加入 sudo 或 docker 组。
@@ -24,13 +26,17 @@
 
 设置密码时使用向导，或通过安全管道为 `accounts password` 提供单行密码，指定 `--distro`、`--uid`、`--password-stdin` 和 `--yes`。禁止将凭据放入命令参数。禁用密码使用 `accounts disable-password`。删除使用 `accounts delete`，额外提供 `--confirm-user` 和目标用户名。
 
+## 单独设置 Debian 用户镜像
+
+在「账号管理」中选择 root 或目标日常用户，进入「编辑 → 用户镜像」。分别选择 Node.js 发行文件来源和 pnpm 注册表，重新打开终端生效。程序核对 UID、用户名和主目录，只为该用户加载 `FNM_NODE_DIST_MIRROR` 和 `pnpm_config_registry`。恢复官方源只移除 wsl 管家管理的对应设置，不改其他账号、npm、`.npmrc` 或代理。
+
 ## 使用快捷登录
 
-新装向导默认勾选 **启用 SSH 快捷登录**。也可在账号管理中选择 **配置 SSH**。默认端口为 `22`。每个实例使用独立端口，所有账号共享该实例端口。端口占用时请另选可用端口，例如 `2201`，避开 Gitea 及 Windows 服务端口。
+受管 Debian 新装向导默认勾选 **启用 SSH 快捷登录**。也可在账号管理中选择 **配置 SSH**。默认端口为 `22`。每个实例使用独立端口，所有账号共享该实例端口。端口占用时请另选可用端口，例如 `2201`，避开 Gitea 及 Windows 服务端口。
 
 自动配置要求 WSL 2 实例已完成初始化，且 `systemd` 是 PID 1。可在实例内运行 `cat /proc/1/comm` 确认。是否支持取决于当前实例的服务和软件包。
 
-- Debian、Ubuntu 等提供 `apt-get` 的系统缺少依赖时，安装 `openssh-server` 和 `iproute2`。
+- Debian、Ubuntu 等提供 `apt-get` 的系统缺少依赖时，安装 `openssh-server` 和 `iproute2`。手动配置 SSH 时使用实例现有软件源，依赖安装失败会显示包名或目标包组，修复后请重试。
 - Fedora 等提供 `dnf` 的系统缺少依赖时，安装 `openssh-server` 和 `iproute`。
 - 使用其他包管理器的发行版需先自行安装 `sshd` 和 `ss`。服务必须支持 `ssh.service` 或 `sshd.service`，且 OpenSSH 必须读取 `/etc/ssh/sshd_config.d/00-wslctl.conf`。
 

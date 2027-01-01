@@ -1,9 +1,13 @@
 //! Bind a login continuation to the exact executable, task and Windows account.
 use sha2::{Digest, Sha256};
 use wslctl_storage::{RuntimeUpdate, Task};
+#[cfg(test)]
 pub fn fingerprint(task: &Task, exe: &[u8]) -> String {
+    fingerprint_hash(task, &Sha256::digest(exe))
+}
+pub fn fingerprint_hash(task: &Task, hash: &[u8]) -> String {
     let mut h = Sha256::new();
-    h.update(Sha256::digest(exe));
+    h.update(hash);
     h.update(serde_json::to_vec(task).expect("serializable task"));
     format!("{:x}", h.finalize())
 }
@@ -29,6 +33,8 @@ pub(crate) struct PlatformTicket {
     pub features: bool,
     pub auto: bool,
     pub update: RuntimeUpdate,
+    #[serde(default)]
+    pub offline: bool,
     token: String,
 }
 impl PlatformTicket {
@@ -39,7 +45,7 @@ impl PlatformTicket {
         update: RuntimeUpdate,
         sid: &str,
         path: &str,
-        exe: &[u8],
+        identity: (&[u8], bool),
     ) -> Self {
         let mut h = Sha256::new();
         h.update(b"wslctl-platform-v2");
@@ -53,12 +59,16 @@ impl PlatformTicket {
         h.update(sid);
         h.update([0]);
         h.update(path);
-        h.update(Sha256::digest(exe));
+        h.update(identity.0);
+        if identity.1 {
+            h.update(b"offline");
+        }
         Self {
             boot,
             features,
             auto,
             update,
+            offline: identity.1,
             token: format!("{:x}", h.finalize()),
         }
     }
@@ -72,7 +82,7 @@ impl PlatformTicket {
                     self.update,
                     sid,
                     path,
-                    exe,
+                    (exe, self.offline),
                 )
     }
     pub fn command(&self, path: &str) -> Option<String> {
@@ -93,7 +103,7 @@ fn platform_login_can_only_restore_its_own_page_and_boot() {
         RuntimeUpdate::Required,
         "owner",
         path,
-        b"exe",
+        (b"exe", false),
     );
     assert_eq!(
         a.command(path).unwrap(),
@@ -114,7 +124,7 @@ fn platform_login_can_only_restore_its_own_page_and_boot() {
         RuntimeUpdate::Verify,
         "owner",
         path,
-        b"exe",
+        (b"exe", true),
     );
     assert!(b.command(path).is_none());
     assert!(b.matches("owner", path, b"exe", None));
@@ -152,6 +162,7 @@ pub fn awaiting_restart(task: &Task, boot: u64) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ManagerPage {
     Home,
+    Backups,
     Archives,
     Install,
     Doctor,
@@ -165,6 +176,7 @@ impl ManagerPage {
     pub fn route(self) -> &'static str {
         match self {
             Self::Home => "home",
+            Self::Backups => "backups",
             Self::Archives => "archives",
             Self::Install => "install",
             Self::Doctor => "doctor",
@@ -183,7 +195,7 @@ pub(crate) fn manager_page(arg: &str, owner: &str, admin: bool) -> Option<Manage
     }
     use ManagerPage::*;
     [
-        Home, Archives, Install, Doctor, Reports, Removals, Review, Recovery, Software,
+        Home, Backups, Archives, Install, Doctor, Reports, Removals, Review, Recovery, Software,
     ]
     .into_iter()
     .find(|p| p.route() == page)
@@ -256,7 +268,7 @@ fn manager_launch_only_accepts_same_account_elevated_navigation() {
     let sid = "S-1-5-21-123";
     use ManagerPage::*;
     for page in [
-        Home, Archives, Install, Doctor, Reports, Removals, Review, Recovery, Software,
+        Home, Backups, Archives, Install, Doctor, Reports, Removals, Review, Recovery, Software,
     ] {
         let arg = format!("{}:{sid}", page.route());
         assert_eq!(manager_page(&arg, sid, true), Some(page));

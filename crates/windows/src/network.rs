@@ -30,6 +30,35 @@ pub(crate) fn remember(source: &'static str, issue: Transfer) {
     LAST.with(|s| s.replace(Some(data)));
 }
 
+/// Cancellation belongs only to this read-only worker. Never mutate the
+/// installer stop flag or transfer it to a write operation.
+#[derive(Clone, Default)]
+pub struct ProbeGuard(std::sync::Arc<std::sync::atomic::AtomicBool>);
+thread_local! {
+    static CHECK: std::cell::RefCell<Option<ProbeGuard>>=const {std::cell::RefCell::new(None)};
+}
+impl ProbeGuard {
+    pub fn cancel(&self) {
+        self.0.store(true, std::sync::atomic::Ordering::Release);
+    }
+    pub fn cancelled(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::Acquire)
+    }
+    pub fn run<T>(&self, f: impl FnOnce() -> T) -> T {
+        struct Restore(Option<ProbeGuard>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                CHECK.replace(self.0.take());
+            }
+        }
+        let _restore = Restore(CHECK.replace(Some(self.clone())));
+        f()
+    }
+}
+#[cfg(windows)]
+pub(crate) fn cancelled() -> bool {
+    CHECK.with_borrow(|v| v.as_ref().is_some_and(ProbeGuard::cancelled))
+}
 pub fn probe() -> crate::Result<Value> {
     run(None)
 }
@@ -60,12 +89,19 @@ fn run(choice: Option<(Option<AptSource>, Selection, bool)>) -> crate::Result<Va
     let context = checks::context(&catalog, choice);
     let runtime = crate::host::runtime().unwrap_or(crate::Runtime::Unknown);
     let settings = crate::preferences::load()?;
+    let guard = CHECK.with_borrow(|v| v.clone()).unwrap_or_default();
+    let start = std::time::Instant::now();
     Ok(checks::inspect(
         &catalog,
+        &settings.sources,
         context.as_ref(),
         runtime,
         crate::host::online_distributions,
-        |url, kind| download::https::probe(&settings, url, kind),
+        |url, kind| {
+            download::https::probe_until(&settings, url, kind, || {
+                guard.cancelled() || start.elapsed().as_secs() >= 45
+            })
+        },
     ))
 }
 
@@ -106,6 +142,7 @@ mod checks {
         registered: bool,
         distribution: Option<String>,
         apt: Option<AptSource>,
+        sources: wslctl_engine::Sources,
         selection: Selection,
         git_pending: bool,
         codename: Option<String>,
@@ -144,6 +181,7 @@ mod checks {
                 registered: configure,
                 distribution: None,
                 apt: source,
+                sources: Default::default(),
                 selection: selected,
                 git_pending: false,
                 codename: None,
@@ -166,6 +204,7 @@ mod checks {
                 registered: task.registration.is_some(),
                 distribution: task.distribution,
                 apt: software.then_some(task.software.apt_source),
+                sources: task.software.sources,
                 selection: if software {
                     task.software.selection
                 } else {
@@ -301,16 +340,11 @@ mod checks {
         let code = context
             .and_then(|c| c.codename.as_deref())
             .unwrap_or("stable");
-        const USTC: &str = "mirrors.ustc.edu.cn";
-        for (source, name, archive, security) in [
-            (AptSource::Ustc, "中科大", USTC, USTC),
-            (
-                AptSource::Official,
-                "Debian 官方",
-                "deb.debian.org",
-                "security.debian.org",
-            ),
-        ] {
+        for source in AptSource::ONLINE {
+            let Some((archive, security)) = source.hosts() else {
+                continue;
+            };
+            let name = source.label();
             for (id, label, host, repo, suffix) in [
                 ("Main", "主仓库", archive, "debian", ""),
                 ("Updates", "更新仓库", archive, "debian", "-updates"),
@@ -418,7 +452,10 @@ mod checks {
                 "未取得可核验的资源地址或检测未完成。".to_owned(),
             ),
         };
-        if target.method == Probe::GitUploadPack && matches!(target.need, Conditional) {
+        if crate::offline::available()
+            && target.method == Probe::GitUploadPack
+            && matches!(target.need, Conditional)
+        {
             detail.push_str("首次安装遇到可识别的网络故障时可用内置版。");
         }
         if target.id == "wslMsi" {
@@ -439,6 +476,7 @@ mod checks {
 
     pub(super) fn inspect(
         catalog: &Catalog,
+        sources: &wslctl_engine::Sources,
         context: Option<&Context>,
         runtime: Runtime,
         online: impl FnOnce() -> crate::Result<Vec<String>>,
@@ -446,6 +484,33 @@ mod checks {
     ) -> Value {
         let release = runtime_need(context, &runtime);
         let mut targets = targets(catalog, context, release);
+        let mut sources = sources.clone();
+        if let Some(ctx) = context {
+            sources.override_with(&ctx.sources);
+        }
+        targets.retain_mut(|target| {
+            let key = match target.id.as_str() {
+                "node" => &sources.node,
+                "pnpm" => &sources.pnpm,
+                "ohmyzsh" => &sources.ohmyzsh,
+                "fnm" => &sources.fnm,
+                _ => return true,
+            };
+            if key.as_deref() == Some("builtin") {
+                return false;
+            }
+            if target.id == "node" {
+                target.label = format!("Node.js · {}", sources.node_url());
+                target.url = Some(format!("{}/index.json", sources.node_url()))
+            }
+            if target.id == "pnpm"
+                && let Some(url) = &mut target.url
+            {
+                target.label = format!("pnpm · {}", sources.pnpm_url());
+                *url = url.replace("https://registry.npmjs.org", sources.pnpm_url())
+            }
+            true
+        });
         let mut checks = vec![wsl_list(&runtime, context, online)];
         let mut next = 0;
         while next < targets.len() {
@@ -549,6 +614,7 @@ mod checks {
             let called = Mutex::new(Vec::new());
             let report = inspect(
                 &c,
+                &Default::default(),
                 None,
                 Runtime::Installed([2, 5, 9]),
                 || Ok(vec!["Debian".into()]),
@@ -562,7 +628,7 @@ mod checks {
                 },
             );
             let calls = called.into_inner().unwrap();
-            assert_eq!(calls.len(), 12);
+            assert_eq!(calls.len(), 24);
             assert!(calls.iter().all(|(u, kind)| {
                 u.starts_with("https://")
                     && match kind {
@@ -603,6 +669,44 @@ mod checks {
         }
 
         #[test]
+        fn preflight_honors_saved_overrides_and_excludes_embedded_downloads() {
+            let catalog = Catalog::embedded().unwrap();
+            let mut context = Context::choice(
+                Some(AptSource::Tuna),
+                Selection::parse("pnpm").unwrap(),
+                false,
+            )
+            .unwrap();
+            context.sources.node = Some("huawei".into());
+            let prefs = wslctl_engine::Sources {
+                fnm: Some("builtin".into()),
+                ohmyzsh: Some("builtin".into()),
+                pnpm: Some("builtin".into()),
+                node: Some("builtin".into()),
+                ..Default::default()
+            };
+            let report = inspect(
+                &catalog,
+                &prefs,
+                Some(&context),
+                Runtime::Unknown,
+                || panic!(),
+                |_, _| Ok(vec![]),
+            );
+            let rows = report["checks"].as_array().unwrap();
+            for id in ["fnm", "ohmyzsh", "pnpm"] {
+                assert!(!rows.iter().any(|r| r["id"] == id));
+            }
+            assert_eq!(check(&report, "tunaMain")["requirement"], "required");
+            assert!(
+                check(&report, "node")["label"]
+                    .as_str()
+                    .unwrap()
+                    .contains("huaweicloud")
+            );
+        }
+
+        #[test]
         fn unavailable_runtime_never_queries_online_list_or_guesses_msi_address() {
             let c = Catalog::embedded().unwrap();
             let selected = Context::choice(
@@ -612,6 +716,7 @@ mod checks {
             );
             let report = inspect(
                 &c,
+                &Default::default(),
                 selected.as_ref(),
                 Runtime::BootstrapPrompt,
                 || panic!(),
@@ -697,6 +802,7 @@ mod checks {
             let context = Context::pending(&c, task.clone()).unwrap();
             let report = inspect(
                 &c,
+                &Default::default(),
                 Some(&context),
                 Runtime::Installed([2, 4, 5]),
                 || Ok(vec!["Debian".into()]),

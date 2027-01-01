@@ -9,13 +9,50 @@ pub enum AptSource {
     Keep,
     Ustc,
     Official,
+    Tuna,
+    Aliyun,
+    Tencent,
+    Huawei,
 }
 impl AptSource {
+    pub const ONLINE: [Self; 6] = [
+        Self::Ustc,
+        Self::Official,
+        Self::Tuna,
+        Self::Aliyun,
+        Self::Tencent,
+        Self::Huawei,
+    ];
+    pub const fn hosts(self) -> Option<(&'static str, &'static str)> {
+        let host = match self {
+            Self::Keep => return None,
+            Self::Official => return Some(("deb.debian.org", "security.debian.org")),
+            Self::Ustc => "mirrors.ustc.edu.cn",
+            Self::Tuna => "mirrors.tuna.tsinghua.edu.cn",
+            Self::Aliyun => "mirrors.aliyun.com",
+            Self::Tencent => "mirrors.cloud.tencent.com",
+            Self::Huawei => "repo.huaweicloud.com",
+        };
+        Some((host, host))
+    }
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ONLINE.into_iter().find(|v| v.id() == id)
+    }
+    pub fn choice(self) -> i32 {
+        Self::ONLINE
+            .iter()
+            .position(|v| *v == self)
+            .unwrap_or(Self::ONLINE.len()) as i32
+    }
     pub const fn id(self) -> &'static str {
         match self {
             Self::Keep => "keep",
             Self::Ustc => "ustc",
             Self::Official => "official",
+            Self::Tuna => "tuna",
+            Self::Aliyun => "aliyun",
+            Self::Tencent => "tencent",
+            Self::Huawei => "huawei",
         }
     }
     pub const fn label(self) -> &'static str {
@@ -23,6 +60,10 @@ impl AptSource {
             Self::Keep => "保留实例现有源",
             Self::Ustc => "中国科学技术大学镜像源",
             Self::Official => "Debian 官方源",
+            Self::Tuna => "清华大学镜像源",
+            Self::Aliyun => "阿里云镜像源",
+            Self::Tencent => "腾讯云镜像源",
+            Self::Huawei => "华为云镜像源",
         }
     }
 }

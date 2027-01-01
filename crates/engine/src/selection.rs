@@ -2,6 +2,42 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use wslctl_catalog::{Catalog, Component};
 
+/// Report-only evidence. Never use a package name to grant a retry or skip.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct AptAttempt {
+    pub targets: Vec<String>,
+    pub failed_package: Option<String>,
+    pub reason: String,
+}
+
+impl AptAttempt {
+    pub fn valid(&self) -> bool {
+        static PACKAGES: std::sync::OnceLock<BTreeSet<String>> = std::sync::OnceLock::new();
+        let known = PACKAGES.get_or_init(|| {
+            Catalog::embedded()
+                .map(|c| c.base.items.into_iter().flat_map(|i| i.packages).collect())
+                .unwrap_or_default()
+        });
+        self.targets.len() <= 32
+            && self.targets.iter().collect::<BTreeSet<_>>().len() == self.targets.len()
+            && self
+                .targets
+                .iter()
+                .chain(&self.failed_package)
+                .all(|p| known.contains(p))
+            && matches!(
+                self.reason.as_str(),
+                "apt-missing"
+                    | "apt-network"
+                    | "apt-mirror"
+                    | "apt-cache"
+                    | "apt-timeout"
+                    | "apt-removal"
+            )
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Group {

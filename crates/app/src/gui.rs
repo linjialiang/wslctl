@@ -63,10 +63,16 @@ fn setup_language(ui: &Wizard) {
 }
 
 fn tone(status: &str) -> i32 {
+    if matches!(status, "待补装" | "等待依赖" | "已暂缓") {
+        return 4;
+    }
+    if matches!(status, "正在下载" | "正在安装" | "正在解包") {
+        return 1;
+    }
     match i18n::id(status) {
         "gui.processing" | "more.in-progress" | "more.verifying" | "more.configuring" => 1,
         "gui.waiting" | "more.pending" => 2,
-        "gui.failed" | "sys.backup-failed" | "gui.pending" | "gui.blocked" => 3,
+        "gui.failed" | "sys.backup-failed" => 3,
         _ => 0,
     }
 }
@@ -177,6 +183,13 @@ fn log(ui: &Wizard, text: &str) {
 fn update(ui: &Wizard, event: Event, speed: Option<String>) {
     let minimal = ui.get_minimal();
     let (label, fraction) = match event {
+        Event::AptPlan(_) => return,
+        Event::AptPackages { stage, names } => {
+            ui.set_stage_id(stage.into());
+            let action = progress::apt_stage(stage);
+            let label = format!("{action}  ·  {}", names.join(", "));
+            (label, ui.get_fraction())
+        }
         Event::AptFailure(r) => {
             if r.valid() {
                 ui.set_apt_failure(r.summary().into());
@@ -363,7 +376,12 @@ fn result_rows(ui: &Wizard, data: &serde_json::Value) {
         .flatten()
         .filter_map(|v| {
             let mut name = label(v["id"].as_str()?)?.to_string();
+            let apt = super::packages::describe(&v["apt"]);
+            if let Some(description) = &apt {
+                name.push_str(&format!("  ·  {description}"));
+            }
             let state = match v["status"].as_str()? {
+                "verified" if apt.is_some() => "已恢复",
                 "verified" if v["offline"] == true => "离线已核验",
                 "verified" => "已核验",
                 "deferred" => "待补装",
@@ -434,6 +452,11 @@ fn finish(ui: &Wizard, out: Result<Outcome>, auto: bool) {
             return;
         }
         Ok(Outcome::Done(data)) => {
+            ui.set_ssh_deferred(
+                data["deferredComponents"]
+                    .as_array()
+                    .is_some_and(|ids| ids.iter().any(|id| id == "ssh")),
+            );
             result_rows(ui, &data);
             let missing = data["deferredComponents"]
                 .as_array()
@@ -469,11 +492,19 @@ fn finish(ui: &Wizard, out: Result<Outcome>, auto: bool) {
                 }
                 _ => String::new(),
             };
-            let summary = format!(
-                "还有 {} 项待补装，详见下方列表。可先使用当前实例。",
-                data["deferredComponents"]
+            let count = |state: &str| {
+                data["componentResults"]
                     .as_array()
-                    .map_or(1, |v| v.len().max(1))
+                    .into_iter()
+                    .flatten()
+                    .filter(|v| v["status"] == state)
+                    .count()
+            };
+            let summary = format!(
+                "已核验 {} 项  ·  待补装 {} 项  ·  等待依赖 {} 项",
+                count("verified"),
+                count("deferred"),
+                count("blocked")
             );
             let result = if pending {
                 summary.as_str()
@@ -576,6 +607,7 @@ fn launch(ui: &Wizard, job: Job, owner: Option<String>) {
     distribution::clear(ui);
     runtime::clear(ui);
     ui.set_apt_failure("".into());
+    ui.set_ssh_deferred(false);
     ui.set_online_failure(false);
     repair::clear(ui);
     ui.set_plan_path(job.target.location.as_str().into());
@@ -829,6 +861,7 @@ fn start_route(ui: &Wizard, flag: Option<&str>, arg: Option<String>) -> bool {
                     match page {
                         ManagerPage::Home => "refresh",
                         ManagerPage::Software => "apps",
+                        ManagerPage::Backups => "backups",
                         ManagerPage::Archives => "archives",
                         ManagerPage::Install => "install",
                         ManagerPage::Doctor => "doctor",
@@ -964,9 +997,14 @@ pub fn open(flag: Option<&str>, arg: Option<String>) -> ExitCode {
         }
     });
     let weak = ui.as_weak();
-    ui.on_update_omz(move || {
+    ui.on_update_tool(move |update_fnm| {
         let Some(ui) = weak.upgrade() else { return };
-        if !ui.get_can_update() || !ui.get_configuring() || ui.get_page() != 0 {
+        let allowed = if update_fnm {
+            ui.get_can_update_fnm()
+        } else {
+            ui.get_can_update()
+        };
+        if !allowed || !ui.get_configuring() || ui.get_page() != 0 {
             return;
         }
         if let Ok(target) = read_target(&ui) {
@@ -980,6 +1018,7 @@ pub fn open(flag: Option<&str>, arg: Option<String>) -> ExitCode {
                     registration: Some(ui.get_selected_registration().to_string()),
                     configure: true,
                     update: true,
+                    update_fnm,
                     resume: None,
                     auto: false,
                 },
@@ -989,6 +1028,25 @@ pub fn open(flag: Option<&str>, arg: Option<String>) -> ExitCode {
     });
 
     ui.set_version(env!("CARGO_PKG_VERSION").into());
+    ui.set_full_edition(wslctl_windows::offline::available());
+    let weak = ui.as_weak();
+    ui.on_export_notices(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let Some(owner) = runtime::window_handle(&ui) else {
+            return;
+        };
+        match wizard::select_directory(owner) {
+            Ok(Some(dir)) => ui.set_notices_result(
+                if wslctl_windows::offline::export(std::path::Path::new(&dir)).is_ok() {
+                    1
+                } else {
+                    -1
+                },
+            ),
+            Err(_) => ui.set_notices_result(-1),
+            _ => (),
+        }
+    });
     let (tx, rx) = mpsc::channel();
     progress::connect(tx);
     // Workers are serialized. Drain the final events before switching pages,
@@ -1059,7 +1117,7 @@ pub fn open(flag: Option<&str>, arg: Option<String>) -> ExitCode {
     let weak = ui.as_weak();
     ui.on_poll(move || {
         let Some(ui) = weak.upgrade() else { return };
-        if ui.get_page() != 1 && !ui.get_busy() && !ui.get_scanning() {
+        if ui.get_page() != 1 && !ui.get_busy() && !ui.get_scanning() && !ui.get_key_busy() {
             return;
         }
         let mut state = state.borrow_mut();
@@ -1076,13 +1134,22 @@ pub fn open(flag: Option<&str>, arg: Option<String>) -> ExitCode {
         }
         let mut changed = false;
         for event in rx.try_iter() {
+            if ui.get_key_busy() {
+                if let Event::AptPackages { stage, names } = event {
+                    ui.set_key_message(format!("{}  ·  {}", progress::apt_stage(stage), names.join(", ")).into());
+                }
+                continue;
+            }
             if ui.get_page()==14 && matches!(event,Event::Download{..}|Event::Attempt(_)){
                 let speed=steps.observe(&event,ms);
                 update(&ui,event,speed);
             } else if ui.get_page() == 1 {
                 install_clock.observe(&event, secs);
                 let speed = steps.observe(&event, ms);
-                dirty |= matches!(event, Event::Detail { .. } | Event::Component { .. } | Event::Stage(_) | Event::Plan(_));
+                dirty |= matches!(event, Event::Detail { .. } | Event::Component { .. } | Event::Stage(_) | Event::Plan(_) | Event::AptPackages { .. } | Event::AptFailure(_) | Event::AptPlan(_));
+                if matches!(event, Event::AptPackages {..}) && let Some(count) = steps.package_count() {
+                    ui.set_status(count.into());
+                }
                 update(&ui, event, speed)
             } else {
                 if ui.get_page()==14 && matches!(event,Event::Stage(_)){steps.observe(&event,ms);ui.set_download(-1.);}
@@ -1095,7 +1162,7 @@ pub fn open(flag: Option<&str>, arg: Option<String>) -> ExitCode {
         }
         if ui.get_page() == 1 {
             if dirty { render(&ui, &steps); }
-            ui.set_allow_switch(steps.can_switch(ms) && !ui.get_software_question() && !ui.get_pausing());
+            ui.set_allow_switch(wslctl_windows::offline::available() && steps.can_switch(ms) && !ui.get_software_question() && !ui.get_pausing());
             let (text, quiet) = install_clock.display(secs);
             ui.set_detail(if ui.get_pausing(){
                 format!("正在暂停，已用时 {secs} 秒。等待当前系统操作安全结束，期间可打开报告目录。请勿强制结束进程。").into()
@@ -1233,14 +1300,17 @@ pub fn open(flag: Option<&str>, arg: Option<String>) -> ExitCode {
         };
         ui.invoke_reset_clock();
         ui.set_fraction(0.);
-        ui.set_scanning(true);
+        let guard = repair::begin(&ui);
         message(&ui, "检测系统、虚拟化、磁盘和 WSL 运行时…", false);
         let weak = ui.as_weak();
         thread::spawn(move || {
-            let r = inspect(target, detailed);
+            let r = guard.run(|| inspect(target, detailed));
             let _ = weak.upgrade_in_event_loop(move |ui| {
+                if guard.cancelled() {
+                    return;
+                }
                 ui.invoke_poll();
-                ui.set_scanning(false);
+                repair::finish(&ui);
                 match r {
                     Ok((s, err)) => message(&ui, &s, err),
                     Err(e) => message(&ui, e.message, true),
@@ -1386,6 +1456,7 @@ pub fn open(flag: Option<&str>, arg: Option<String>) -> ExitCode {
                 .then(|| ui.get_selected_registration().to_string()),
             configure: ui.get_configuring(),
             update: false,
+            update_fnm: false,
             user,
             resume,
             auto: ui.get_auto(),

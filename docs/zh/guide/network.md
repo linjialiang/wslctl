@@ -37,8 +37,8 @@
 
 1. 在「下载源配置」或「镜像检测与推荐」选择**测试对象**。默认使用本机，也可以选择正在运行的普通实例。已停止的实例排在列表末尾，显示为灰色。受保护或无法核验的实例不可选。
 2. 直接修改设置草稿后点击**测速**。请求从所选对象发出。实例测速使用其中的 `curl`，不会启动实例、安装工具或改用本机代测。测速不改变已保存的配置。
-3. 绿色数字表示有效样本的传输速度，红色文字提示失败。内置 fnm 无需下载。Docker Hub 测速包含鉴权、清单和镜像层采样。安装时仍会完整校验资源。
-4. 点击**镜像检测与推荐**，查看 Node.js、pnpm 与 fnm 检测结果。采用推荐后核对草稿，再点击**保存设置**。
+3. 不同来源可以并行测速，切换页面会取消未完成的检测。绿色数字表示有效样本的传输速度，红色表示失败。选用内置离线版时该行不显示测速按钮。Docker Hub 测速会核对清单并采样镜像层，按需获取授权。安装时仍会完整校验资源。
+4. 「镜像检测与推荐」分别比较 Node.js 和 pnpm 的六个在线来源。采用推荐后核对草稿，再点击**保存设置**。
 
 ~~~powershell
 .\wslctl-cli.exe network show --json
@@ -53,23 +53,26 @@
 
 代理应用到 wsl 管家的资源下载、安装、依赖补装、重试、更新（含 Oh My Zsh）及 APT 修复。Windows 系统信任服务和你在终端中单独运行的程序有各自的网络配置。本机服务的健康检查直接访问本机。
 
-指定代理或选择直连后，平台更新使用官方 x64 MSI。安装发行版时，通过微软清单下载带 SHA-256 摘要的 x64 文件并在本机注册。依赖 Microsoft Store 且缺少可验证文件的发行版不会出现在该列表中。详见 [WSL 平台](platform.md)。
+在线更新平台时，指定代理或选择直连后使用官方 x64 MSI。安装发行版时，通过微软清单下载带 SHA-256 摘要的 x64 文件并在本机注册。依赖 Microsoft Store 且缺少可验证文件的发行版不会出现在该列表中。详见 [WSL 平台](platform.md)。
 
 ## 选择来源
 
 | 资源 | 设置 |
 | --- | --- |
 | 工具代理 | `network set --mode system`、`direct` 或 `manual`。手动模式需 `--address`，可另设 `--wsl-address`。核对后加 `--yes` 保存 |
-| Debian | `--apt-source ustc` 或 `official`。新建采用设置中的默认值，初始为中科大。补装默认保留现有源 |
-| fnm | `--fnm-source github` 或 `builtin` |
-| Node.js 与 pnpm | `--node-source` 与 `--pnpm-source` 均可独立选择 `official`、`npmmirror` 或 `tencent` |
-| Docker Hub | `--docker-source official`（默认）、`daocloud` 或 `1ms` |
+| Debian | `--apt-source` 可选 `ustc`、`official`、`tuna`、`aliyun`、`tencent` 或 `huawei`。新建初始默认中科大，补装默认保留现有源 |
+| fnm | `--fnm-source github` |
+| Node.js | `--node-source` 可选 `official`、`npmmirror`、`tencent`、`aliyun`、`tuna` 或 `huawei` |
+| pnpm | `--pnpm-source` 可选 `official`、`npmmirror`、`tencent`、`tencent-cloud`、`huawei` 或 `huawei-mirror` |
+| Docker Hub | `--docker-source` 可选 `official`（默认）、`daocloud`、`1ms`、`dockerproxy`、`dockerproxy-cool` 或 `1panel` |
 
 APT 先用隔离索引核对签名、发行代号和候选包，将需要变更的文件备份到 `/var/lib/wslctl/apt-backups/`，再启用 `/etc/apt/sources.list.d/wslctl.sources`。发现第三方改动时会停止替换。备份可能包含私有软件源信息。切源回退仅恢复配置文件。
 
 如 APT 中另有按主机设置的第三方代理例外，程序会停止下载。请先核对实例中 `/etc/apt/apt.conf` 及 `/etc/apt/apt.conf.d/` 的代理规则。
 
-fnm 和 Oh My Zsh 提供内置备用资源。fnm 下载停滞后，可按提示切至内置版本。离线补装 Node.js、pnpm 和 APT 软件需要完整且已核验的归档。仅有版本基线时仍需下载。失败后请参阅[修复与续装](recovery.md)。
+需要内置 fnm、Oh My Zsh、Node.js 或 pnpm 时，请在 `wslctl-offline.exe` 的设置中分别选择。在线版和 CLI 不含这些归档。APT 离线补装还需要完整且已核验的依赖缓存。失败后请参阅[修复与续装](recovery.md)。
+
+新装 Debian 开发环境时，只有选用国内镜像才会给日常用户配置对应的 Node.js 或 pnpm 镜像。内置和官方选项沿用工具的官方默认源。日后可在[账号管理](ssh.md)单独切换 root 或其他用户的镜像。fnm 自身的在线更新始终从 GitHub 获取。
 
 ## Docker Hub 镜像源
 
@@ -80,6 +83,9 @@ fnm 和 Oh My Zsh 提供内置备用资源。fnm 下载停滞后，可按提示�
 | `official` | Docker Hub 官方源，不添加加速地址 |
 | `daocloud` | `https://docker.m.daocloud.io` |
 | `1ms` | `https://docker.1ms.run` |
+| `dockerproxy` | `https://dockerproxy.net` |
+| `dockerproxy-cool` | `https://dockerproxy.cool` |
+| `1panel` | `https://hub.1panel.dev` |
 
 在 **设置** 中或通过 `network set` 选择新装 Docker 时的默认来源。命令会同时设置代理模式，请先核对现有代理。下例使用系统代理。针对单个实例，选择 Docker 并给 `install` 或 `configure` 加上 `--docker-source`。要恢复官方源，请选择 `official`。
 

@@ -161,6 +161,7 @@ pub(super) fn execute(cmd: Command, machine: bool) -> Result<Value> {
         } => (
             "backup",
             Request::Backup {
+                preview: None,
                 names: distro,
                 root: output,
             },
@@ -311,7 +312,7 @@ pub(super) fn execute(cmd: Command, machine: bool) -> Result<Value> {
             Request::Restore { name, location, .. } => {
                 eprintln!("{}", wslctl_windows::i18n::cli().render(&format!("仅导入可信备份。将创建 {name} 到 {location}，首次启动前请隔离重复服务。")))
             }
-            Request::Backup { names, root } => {
+            Request::Backup { names, root, .. } => {
                 eprintln!("{}", wslctl_windows::i18n::cli().render(&format!("将停止 {names:?} 并导出至 {root}，请先停止业务写入。备份包含密钥。")))
             }
             Request::Purge { confirm, root, .. } => eprintln!("{}", wslctl_windows::i18n::cli().render(&format!(

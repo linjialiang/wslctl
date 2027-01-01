@@ -33,7 +33,7 @@ fn git(user: &str, write: bool, req: &Request) -> Result<()> {
     identity(user, write, req)?;
     credentials::ensure(user, write, req.git_credential_store)
 }
-fn append(user: &str, path: &str, text: &str) -> Result<()> {
+pub(super) fn append(user: &str, path: &str, text: &str) -> Result<()> {
     run_as(user, &["test", "!", "-L", path])?;
     let mut child = command(user, &["tee", "-a", "--", path])
         .stdin(Stdio::piped())
@@ -237,7 +237,7 @@ fn docker(user: &str, write: bool, req: &Request) -> Result<()> {
     }
     Err(io::Error::other("docker"))
 }
-mod runtime;
+pub(super) mod runtime;
 
 pub(super) fn component(c: &Component, user: &str, write: bool, req: &Request) -> Result<()> {
     match c.id.as_str() {

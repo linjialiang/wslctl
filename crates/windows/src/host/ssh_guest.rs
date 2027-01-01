@@ -244,7 +244,8 @@ impl Guest<'_> {
             }
             let request =
                 zeroize::Zeroizing::new(serde_json::to_vec(req).map_err(|_| incomplete())?);
-            let out = run_input(
+            let manage = action == wslctl_protocol::accounts::MANAGE && uid == 0;
+            let out = run_with_progress(
                 "wsl.exe",
                 &self.args(&[&path, action]),
                 if action == wslctl_protocol::accounts::MANAGE {
@@ -253,7 +254,29 @@ impl Guest<'_> {
                     30
                 },
                 &request,
+                manage,
             )?;
+            if manage
+                && out.code == 1
+                && let Ok(r) = serde_json::from_str::<wslctl_protocol::AptResult>(out.text.trim())
+                && r.valid()
+                && r.frontend == wslctl_protocol::AptFrontend::AptGet
+                && matches!(
+                    r.operation,
+                    wslctl_protocol::AptOperation::Install | wslctl_protocol::AptOperation::Update
+                )
+            {
+                let message = match r.failed_package.as_deref() {
+                    Some("openssh-server") => "openssh-server 安装失败，SSH 配置未完成。",
+                    Some("iproute2") => "iproute2 安装失败，SSH 配置未完成。",
+                    None => {
+                        "SSH 软件包安装失败，具体失败包未确认。请检查 APT 软件源和包管理器状态。"
+                    }
+                    _ => return Err(incomplete()),
+                };
+                progress::send(Event::AptFailure(r));
+                return Err(error("accounts", "accounts.ssh-apt", message));
+            }
             if out.code != 0 || out.text.trim() != success {
                 return Err(incomplete());
             }

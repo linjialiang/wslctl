@@ -18,4 +18,4 @@ Runner 是执行构建任务的机器。流水线配置指定触发条件、运�
 3. 在首次推送前，按上表各站手册完成配置。迁移旧流水线时，清除平台编辑器中保留的标签触发规则。目标为 `main` 的 PR 仅校验构建。
 4. 按[发布步骤](release.md)同步 PR 合并后 GitHub `main` 的提交。各站独立发布。只推送到 Gitea 不会同步到公网。
 
-各站分别校验构建结果。下载 ZIP 时请使用同一站点的校验清单。另见[构建环境](build-environment.md)和[故障排查](troubleshooting.md)。
+各站分别校验构建结果。下载 EXE 时请使用同一站点的校验清单。另见[构建环境](build-environment.md)和[故障排查](troubleshooting.md)。

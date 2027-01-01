@@ -9,16 +9,31 @@ use serde_json::Value;
 #[cfg(test)]
 use serde_json::json;
 use std::sync::atomic::{AtomicBool, Ordering};
-#[cfg(any(windows, test))]
-use wslctl_engine::MIRRORS;
 use wslctl_engine::Sources;
+#[cfg(any(windows, test))]
+use wslctl_engine::{MIRRORS, PNPM_MIRRORS};
 
 pub const UNAVAILABLE: Failure = Failure::new(
     "network",
     "network.sample",
     "网络测试失败，请检查代理、DNS、证书或镜像同步情况",
 );
-pub const LABELS: [&str; 3] = ["官方", "npmmirror", "腾讯云"];
+pub const LABELS: [&str; 6] = [
+    "官方",
+    "npmmirror",
+    "腾讯云",
+    "阿里云",
+    "清华大学",
+    "华为云",
+];
+pub const PNPM_LABELS: [&str; 6] = [
+    "官方",
+    "npmmirror",
+    "腾讯云",
+    "腾讯云 Cloud",
+    "华为云",
+    "华为云 Mirror",
+];
 #[derive(Clone, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Score {
@@ -58,6 +73,7 @@ impl Comparison {
         Sources {
             docker: None,
             fnm: None,
+            ohmyzsh: None,
             node: best(&self.node),
             pnpm: best(&self.pnpm),
         }
@@ -190,6 +206,7 @@ fn verify(items: &[Instance], expected: &Instance) -> Result<()> {
 struct Sampler<'a> {
     settings: &'a Settings,
     cancelled: &'a AtomicBool,
+    deadline: std::time::Instant,
     guest: Option<(&'a Instance, Option<String>)>,
 }
 
@@ -211,10 +228,14 @@ impl<'a> Sampler<'a> {
             settings,
             guest,
             cancelled,
+            deadline: std::time::Instant::now() + std::time::Duration::from_secs(120),
         })
     }
+    fn stopped(&self) -> bool {
+        self.cancelled.load(Ordering::Acquire) || std::time::Instant::now() >= self.deadline
+    }
     fn check(&self) -> Result<()> {
-        if self.cancelled.load(Ordering::Relaxed) {
+        if self.stopped() {
             return Err(UNAVAILABLE);
         }
         if let Some((i, _)) = &self.guest {
@@ -234,9 +255,18 @@ impl<'a> Sampler<'a> {
         };
         self.check().ok()?;
         if let Some((i, proxy)) = &self.guest {
-            crate::host::guest_sample(&i.id, proxy.as_deref(), url, archive, token)
+            crate::host::guest_sample(&i.id, proxy.as_deref(), url, archive, token, || {
+                self.stopped()
+            })
         } else {
-            wslctl_download::https::registry_sample(self.settings, url, archive, token).ok()
+            wslctl_download::https::registry_sample_until(
+                self.settings,
+                url,
+                archive,
+                token,
+                || self.stopped(),
+            )
+            .ok()
         }
     }
 }
@@ -334,8 +364,9 @@ fn run(route: &'static str, get: &Read<'_>) -> Result<Comparison> {
         let roots = Sources {
             docker: None,
             fnm: None,
+            ohmyzsh: None,
             node: Some(key.into()),
-            pnpm: Some(key.into()),
+            pnpm: Some(PNPM_MIRRORS[i].into()),
         };
         let mut node = Score {
             source: key,
@@ -346,6 +377,8 @@ fn run(route: &'static str, get: &Read<'_>) -> Result<Comparison> {
             note: "版本缺失或超时",
         };
         let mut pnpm = Score {
+            source: PNPM_MIRRORS[i],
+            label: PNPM_LABELS[i],
             required: if platform.is_some() { 4 } else { 2 },
             ..node.clone()
         };
@@ -413,7 +446,9 @@ fn run(route: &'static str, get: &Read<'_>) -> Result<Comparison> {
         (node, pnpm)
     };
     let (mut node, mut pnpm): (Vec<_>, Vec<_>) = std::thread::scope(|scope| {
-        let jobs: Vec<_> = (0..3).map(|i| scope.spawn(move || evaluate(i))).collect();
+        let jobs: Vec<_> = (0..MIRRORS.len())
+            .map(|i| scope.spawn(move || evaluate(i)))
+            .collect();
         jobs.into_iter().filter_map(|h| h.join().ok()).unzip()
     });
     rank(&mut node);
@@ -725,7 +760,7 @@ mod fixtures {
         assert!(!r.node_baseline && !r.pnpm_baseline);
         assert_eq!(r.node_version, "26.1.0");
         assert_eq!(r.pnpm_version, "12.0.2");
-        assert_eq!((r.node.len(), r.pnpm.len()), (3, 3));
+        assert_eq!((r.node.len(), r.pnpm.len()), (6, 6));
         assert!(r.node.iter().chain(&r.pnpm).all(Score::ready));
         for s in &mut r.node {
             s.bytes_per_second = match s.source {
@@ -789,11 +824,11 @@ mod fixtures {
             fixture(url, archive)
         })
         .unwrap();
-        assert_eq!(r.pnpm.len(), 3);
+        assert_eq!(r.pnpm.len(), 6);
         assert!(r.recommendation().pnpm.is_none());
         assert!(r.pnpm.iter().all(|s| s.required == 4 && !s.ready()));
         assert_eq!(r.pnpm[0].checks, 3);
-        assert_eq!(r.pnpm[1].checks, 2);
+        assert!(r.pnpm.iter().any(|s| s.checks == 2));
         assert!(r.recommendation().node.is_some());
     }
 
@@ -863,7 +898,8 @@ pub fn sample(
     }
     #[cfg(windows)]
     {
-        let sampler = Sampler::new(settings, target, cancelled)?;
+        let mut sampler = Sampler::new(settings, target, cancelled)?;
+        sampler.deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         let result = sample_with(settings, item, &|url, archive, token| {
             sampler.get(url, archive, token)
         });
@@ -884,18 +920,32 @@ fn sample_with(
     item: &str,
     get: &(impl Fn(&str, bool, Option<&str>) -> Option<Vec<u8>> + Sync),
 ) -> Result<String> {
-    let token = if item == "docker-test" && settings.sources.docker_mirror().is_none() {
-        let url = "https://auth.docker.io/token?service=registry.docker.io&scope=repository:gitea/gitea:pull";
+    // Use fixed anonymous pull challenges for the supported registries only.
+    // Never follow a realm supplied by an untrusted registry or a guest.
+    let auth = match (item, settings.sources.docker.as_deref()) {
+        ("docker-test", None | Some("official")) => Some(
+            "https://auth.docker.io/token?service=registry.docker.io&scope=repository:gitea/gitea:pull",
+        ),
+        ("docker-test", Some("daocloud")) => Some(
+            "https://m.daocloud.io/auth/token?service=docker.m.daocloud.io&scope=repository:gitea/gitea:pull",
+        ),
+        ("docker-test", Some("1ms")) => Some(
+            "https://docker.1ms.run/openapi/v1/auth/token?service=docker.1ms.run&scope=repository:gitea/gitea:pull",
+        ),
+        _ => None,
+    };
+    let token = if let Some(url) = auth {
         let body = get(url, false, None).ok_or(UNAVAILABLE)?;
         let v: Value = serde_json::from_slice(&body).map_err(|_| UNAVAILABLE)?;
         Some(
             v["token"]
                 .as_str()
+                .or_else(|| v["access_token"].as_str())
                 .filter(|s| {
                     !s.is_empty()
                         && s.len() <= 16384
                         && s.bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || b"-._~+/=".contains(&b))
+                            .all(|b| b.is_ascii_alphanumeric() || b"-._~+/=,".contains(&b))
                 })
                 .ok_or(UNAVAILABLE)?
                 .to_owned(),
@@ -922,11 +972,7 @@ fn row_speed(settings: &Settings, item: &str, get: &Read<'_>) -> Result<String> 
         .versions;
     let (url, signature): (String, &[u8]) = match item {
         "apt-test" => {
-            let root = if settings.apt_official {
-                "deb.debian.org"
-            } else {
-                "mirrors.ustc.edu.cn"
-            };
+            let root = settings.apt().hosts().ok_or(UNAVAILABLE)?.0;
             (
                 format!("https://{root}/debian/dists/stable/main/binary-amd64/Packages.xz"),
                 b"\xfd7zXZ\0",
@@ -939,14 +985,18 @@ fn row_speed(settings: &Settings, item: &str, get: &Read<'_>) -> Result<String> 
             ),
             b"PK\x03\x04",
         ),
-        "node-test" => {
+        "ohmyzsh-test" if sources.ohmyzsh.as_deref() != Some("builtin") => (
+            "https://codeload.github.com/ohmyzsh/ohmyzsh/tar.gz/refs/heads/master".into(),
+            b"\x1f\x8b\x08",
+        ),
+        "node-test" if sources.node.as_deref() != Some("builtin") => {
             let v = &versions["node"];
             (
                 format!("{}/v{v}/node-v{v}-linux-x64.tar.gz", sources.node_url()),
                 b"\x1f\x8b\x08",
             )
         }
-        "pnpm-test" => (
+        "pnpm-test" if sources.pnpm.as_deref() != Some("builtin") => (
             format!(
                 "{}/pnpm/-/pnpm-{}.tgz",
                 sources.pnpm_url(),
@@ -1031,7 +1081,12 @@ fn single_source_does_not_visit_alternates_or_time_a_login_page() {
         .is_err()
     );
     prefs.sources.fnm = Some("builtin".into());
-    assert!(row_speed(&prefs, "fnm-test", &|_, _| panic!()).is_err());
+    prefs.sources.ohmyzsh = Some("builtin".into());
+    prefs.sources.node = Some("builtin".into());
+    prefs.sources.pnpm = Some("builtin".into());
+    for id in ["fnm-test", "ohmyzsh-test", "node-test", "pnpm-test"] {
+        assert!(row_speed(&prefs, id, &|_, _| panic!()).is_err());
+    }
 }
 
 #[test]
@@ -1101,8 +1156,12 @@ fn registry_authentication_and_samples_use_the_selected_transport() {
         if url.starts_with("https://registry-1.docker.io/") {
             assert_eq!(token, Some("abc.xyz-123="));
         } else {
+            if url.starts_with("https://m.daocloud.io/auth/token?") {
+                assert!(token.is_none());
+                return Some(br#"{"token":"abc.123,xyz"}"#.to_vec());
+            }
             assert!(url.starts_with("https://docker.m.daocloud.io/"));
-            assert!(token.is_none());
+            assert_eq!(token, Some("abc.123,xyz"));
         }
         None
     };
@@ -1117,5 +1176,5 @@ fn registry_authentication_and_samples_use_the_selected_transport() {
     );
     settings.sources.docker = Some("daocloud".into());
     assert!(sample_with(&settings, "docker-test", &sample).is_err());
-    assert_eq!(calls.lock().unwrap().len(), 3);
+    assert_eq!(calls.lock().unwrap().len(), 4);
 }

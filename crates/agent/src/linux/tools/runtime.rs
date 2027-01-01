@@ -10,6 +10,7 @@ mod unpack;
 
 const BINARY: &str = "/usr/local/bin/fnm";
 const CACHE: &str = "/var/lib/wslctl/developer";
+#[cfg(test)]
 const BUILTIN: &[u8] = include_bytes!("../../../../../assets/fnm/fnm-linux.zip");
 // Legacy installs did not record an extracted binary digest.
 const LEGACY_BINARY: &str = "2b8810b610654de6914a17e3235d3948fbd5c7d4712815ac45724c3f06e8966f";
@@ -49,10 +50,7 @@ fn announce(id: &str, version: &str) {
 
 fn builtin_pin(c: &Component) -> Result<Pin> {
     let pin = metadata::bundled(c, "fnm")?;
-    if !pin.valid("fnm", "")
-        || pin.size != Some(BUILTIN.len() as u64)
-        || pin.digest != format!("{:x}", Sha256::digest(BUILTIN))
-    {
+    if !pin.valid("fnm", "") {
         return Err(integrity("fnm"));
     }
     Ok(pin)
@@ -87,12 +85,15 @@ fn stored_pin(id: &str, node: &str) -> Result<Option<Pin>> {
 // resuming a stopped install must never implicitly pick a different release.
 fn pin(c: &Component, req: &Request, id: &str, node: &str) -> Result<Pin> {
     if let Some(p) = stored_pin(id, node)? {
+        if req.builtin(id) && p != metadata::bundled(c, id)? {
+            return Err(integrity(id));
+        }
         return Ok(p);
     }
-    if req.offline.contains(id) {
+    if req.offline.contains(id) && !req.builtin(id) {
         return Err(issue(id, "cache", false));
     }
-    let baseline = req.baseline.contains(id);
+    let baseline = req.baseline.contains(id) || req.builtin(id);
     let p = if baseline {
         metadata::bundled(c, id)?
     } else {
@@ -172,22 +173,83 @@ fn cache_files(id: &str, pin: &Pin, req: &Request) -> Result<Vec<PathBuf>> {
     Ok(files)
 }
 
+fn runtime_files(c: &Component, id: &str, pin: &Pin, req: &Request) -> Result<Vec<PathBuf>> {
+    if !req.builtin(id) {
+        return cache_files(id, pin, req);
+    }
+    // The installed version lock remains the upstream gzip/SRI pin. Only the
+    // transport differs. The native pnpm archive is repacked after SRI checks.
+    let verified = |name, digest: &str| {
+        let hash = c.sha256.get(digest).ok_or_else(|| integrity(id))?;
+        bundle::verified(req, name, hash).map_err(|_| integrity(id))
+    };
+    match id {
+        "node" => Ok(vec![verified("node.tar.xz", "node-xz")?]),
+        "pnpm" => {
+            let main = bundle::path(req, "pnpm.tgz")?;
+            if !metadata::matches(&main, &pin.digest)? {
+                return Err(integrity(id));
+            }
+            Ok(vec![main, verified("native.tar.xz", "pnpm-native-xz")?])
+        }
+        _ => Err(integrity(id)),
+    }
+}
+
 fn install_fnm(user: &str, c: &Component, req: &Request) -> Result<()> {
-    let builtin = req.sources.fnm.as_deref() == Some("builtin") || req.offline.contains("fnm");
-    let fallback = builtin_pin(c)?;
-    let mut archive = NamedTempFile::new_in(CACHE)?;
-    let pin = if builtin {
+    let builtin = req.builtin("fnm");
+    let expected = if builtin {
         detail("fnm-builtin");
-        announce("fnm", &fallback.version);
-        archive.write_all(BUILTIN)?;
-        fallback
+        builtin_pin(c)?
     } else {
         detail("fnm-download");
-        let p = pin(c, req, "fnm", "")?;
-        announce("fnm", &p.version);
-        transfer::archive(req, "fnm", &p.assets("fnm", req)[0].0, &archive, p.size)?;
-        p
+        pin(c, req, "fnm", "")?
     };
+    publish_fnm(user, req, &expected, builtin, None)
+}
+
+pub(in crate::linux) fn update_fnm(user: &str, req: &Request) -> Result<()> {
+    let current = check_fnm(user)?;
+    // A fully bundled installation does not require curl. Only an explicit
+    // online update needs that dependency, including on older installations.
+    if !installed("curl") {
+        apt::install(
+            &[
+                "-y",
+                "--no-remove",
+                "--no-install-recommends",
+                "install",
+                "curl",
+            ],
+            false,
+            req,
+        )?;
+        require(installed("curl"))?;
+        detail("installed-curl");
+    }
+    let candidate = metadata::latest(req, "fnm", "")?;
+    if metadata::stable(&candidate.version) <= metadata::stable(&current) {
+        return Ok(());
+    }
+    detail("fnm-download");
+    publish_fnm(user, req, &candidate, false, Some(&current))
+}
+
+fn publish_fnm(
+    user: &str,
+    req: &Request,
+    pin: &Pin,
+    builtin: bool,
+    previous: Option<&str>,
+) -> Result<()> {
+    announce("fnm", &pin.version);
+    let mut archive = NamedTempFile::new_in(CACHE)?;
+    if builtin {
+        let path = bundle::path(req, "fnm.zip")?;
+        io::copy(&mut File::open(path)?, &mut archive)?;
+    } else {
+        transfer::archive(req, "fnm", &pin.assets("fnm", req)[0].0, &archive, pin.size)?;
+    }
     if Some(archive.as_file().metadata()?.len()) != pin.size
         || !metadata::matches(archive.path(), &pin.digest)?
     {
@@ -234,7 +296,13 @@ fn install_fnm(user: &str, c: &Component, req: &Request) -> Result<()> {
         &pin.version,
         true,
     )?;
-    path.persist_noclobber(BINARY).map_err(|e| e.error)?;
+    if let Some(version) = previous {
+        // Never replace an unowned binary or a concurrently changed version.
+        require(check_fnm(user)? == version)?;
+        path.persist(BINARY).map_err(|e| e.error)?;
+    } else {
+        path.persist_noclobber(BINARY).map_err(|e| e.error)?;
+    }
     Ok(())
 }
 
@@ -248,7 +316,7 @@ fn binary_digest(path: &Path) -> Result<String> {
     Ok(format!("{:x}", h.finalize()))
 }
 
-fn check_fnm(user: &str) -> Result<()> {
+fn check_fnm(user: &str) -> Result<String> {
     let path = Path::new(BINARY);
     require(regular(path)?)?;
     let hash = binary_digest(path)?;
@@ -265,7 +333,7 @@ fn check_fnm(user: &str) -> Result<()> {
         return Err(integrity("fnm"));
     }
     announce("fnm", &v);
-    Ok(())
+    Ok(v)
 }
 
 fn node_version(user: &str, bin: &str) -> Result<String> {
@@ -296,8 +364,13 @@ fn install_node(
         detail("node-install");
         let pin = pin(c, req, "node", "")?;
         announce("node", &pin.version);
-        let files = cache_files("node", &pin, req)?;
-        unpack::node(user, &pin, &files[0], req.offline.contains("node"))?;
+        let files = runtime_files(c, "node", &pin, req)?;
+        unpack::node(
+            user,
+            &pin,
+            &files[0],
+            req.offline.contains("node") || req.builtin("node"),
+        )?;
     }
     let v = node_version(user, bin)?;
     if stored_pin("node", "")?.is_some_and(|p| p.version != v) {
@@ -321,8 +394,14 @@ fn install_pnpm(
         detail("pnpm-install");
         let pin = pin(c, req, "pnpm", node)?;
         announce("pnpm", &pin.version);
-        let files = cache_files("pnpm", &pin, req)?;
-        unpack::pnpm(user, &pin, bin, &files, req.offline.contains("pnpm"))?;
+        let files = runtime_files(c, "pnpm", &pin, req)?;
+        unpack::pnpm(
+            user,
+            &pin,
+            bin,
+            &files,
+            req.offline.contains("pnpm") || req.builtin("pnpm"),
+        )?;
     }
     let version = run_as(user, &[&global, "--version"])?;
     if !pnpm_matches(&version, stored_pin("pnpm", node)?.as_ref()) {
@@ -358,6 +437,9 @@ pub(super) fn install(user: &str, c: &Component, write: bool, req: &Request) -> 
         let node = install_node(c, user, write, req, &bin)?;
         if req.selection.has("pnpm") {
             install_pnpm(c, user, write, req, &bin, &node)?;
+        }
+        if write {
+            manage::mirrors::initialize(user, req)?;
         }
     }
     Ok(())
@@ -422,7 +504,8 @@ mod tests {
                 .starts_with("https://mirrors.cloud.tencent.com/nodejs-release/")
         );
         let mut bad = c.clone();
-        bad.sha256.insert("linux".to_owned(), "0".repeat(64));
+        assert_eq!(p.digest, format!("{:x}", Sha256::digest(BUILTIN)));
+        bad.sha256.insert("linux".to_owned(), "0".repeat(61));
         assert!(builtin_pin(&bad).is_err());
     }
     #[test]

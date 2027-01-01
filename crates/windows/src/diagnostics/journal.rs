@@ -29,6 +29,10 @@ pub(super) enum Source {
     AptKeep,
     AptUstc,
     AptOfficial,
+    AptTuna,
+    AptAliyun,
+    AptTencent,
+    AptHuawei,
     OhMyZsh,
     Fnm,
     Node,
@@ -131,12 +135,18 @@ pub(super) struct ComponentResult {
     pub(super) id: String,
     pub(super) status: String,
     pub(super) offline: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) apt: Option<wslctl_engine::AptAttempt>,
     reason: Option<String>,
     blocked_by: Vec<String>,
 }
 impl ComponentResult {
     pub(super) fn valid(&self) -> bool {
         option_id(&self.id)
+            && self
+                .apt
+                .as_ref()
+                .is_none_or(wslctl_engine::AptAttempt::valid)
             && matches!(self.status.as_str(), "verified" | "deferred" | "blocked")
             && self.reason.as_deref().is_none_or(valid_cause)
             && self.blocked_by.len() <= wslctl_engine::SOFTWARE.len()
@@ -392,6 +402,10 @@ impl Journal {
             return Some(match self.apt_source {
                 Some(AptSource::Ustc) => Source::AptUstc,
                 Some(AptSource::Official) => Source::AptOfficial,
+                Some(AptSource::Tuna) => Source::AptTuna,
+                Some(AptSource::Aliyun) => Source::AptAliyun,
+                Some(AptSource::Tencent) => Source::AptTencent,
+                Some(AptSource::Huawei) => Source::AptHuawei,
                 Some(AptSource::Keep) => Source::AptKeep,
                 None => Source::DebianApt,
             });
@@ -522,6 +536,17 @@ impl Journal {
                 }
             }
             Event::AptFailure(r) if r.valid() => self.apt_result = Some(r.clone()),
+            Event::AptPackages { stage, names } => {
+                self.source_id = Some(Source::DebianApt);
+                self.detail_id = detail_id(stage);
+                self.push("detail", None, "");
+                for name in names {
+                    if let Some(id) = detail_id(&format!("pkg-{name}")) {
+                        self.detail_id = Some(id);
+                        self.push("detail", None, "");
+                    }
+                }
+            }
             Event::Waiting { seconds } => self.push("waiting", Some(*seconds), ""),
             Event::Attempt(n) => {
                 self.new_attempt((*n).try_into().ok());

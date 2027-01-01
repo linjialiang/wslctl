@@ -2,6 +2,7 @@
 use super::*;
 use wslctl_protocol::{AGENT, Action, AptIssue, ComponentIssue, Receipt, Request, VERSION};
 use wslctl_storage::GuestStep;
+mod bundle;
 mod choices;
 thread_local! {
     static SWITCH_CONFIRMED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -77,6 +78,25 @@ impl Guest<'_> {
         }
         Ok(())
     }
+    fn temporary(&self) -> Result<String> {
+        // stat (without -L) also rejects /opt being a symlink. No other
+        // user may replace the staging directory or its parent.
+        self.identity()?;
+        let stat = self.cmd(&["/usr/bin/stat", "-c", "%u:%f", "/opt"])?;
+        if stat
+            .strip_prefix("0:")
+            .and_then(|s| u32::from_str_radix(s, 16).ok())
+            .is_none_or(|mode| mode & 0o170022 != 0o040000)
+        {
+            return Err(failure());
+        }
+        let dir = self.cmd(&["/usr/bin/mktemp", "-d", "/opt/.wslctl.XXXXXXXXXX"])?;
+        let token = dir.strip_prefix("/opt/.wslctl.").ok_or_else(failure)?;
+        if wslctl_protocol::bundle::directory(token).as_deref() != Some(dir.as_str()) {
+            return Err(failure());
+        }
+        Ok(dir)
+    }
     fn transfer(&self) -> Result<()> {
         self.identity()?;
         let exists = run("wsl.exe", &self.args(&["/usr/bin/test", "-e", AGENT]), 30)?;
@@ -86,13 +106,7 @@ impl Guest<'_> {
         if exists.code != 1 {
             return Err(failure());
         }
-        let dir = self.cmd(&["/usr/bin/mktemp", "-d", "/opt/.wslctl.XXXXXXXXXX"])?;
-        if !dir
-            .strip_prefix("/opt/.wslctl.")
-            .is_some_and(|s| s.len() == 10 && s.bytes().all(|b| b.is_ascii_alphanumeric()))
-        {
-            return Err(failure());
-        }
+        let dir = self.temporary()?;
         let path = format!("{dir}/agent");
         let result = (|| {
             let mut p = Command::new(native::system()?.join("wsl.exe"))
@@ -135,7 +149,11 @@ impl Guest<'_> {
                     self.0.registration.as_deref().ok_or_else(invalid)?,
                 )?;
             }
-            let result = self.invoke_once(c, action, user, req);
+            let result = if action == Action::Finish {
+                self.with_payload(req, user, |req| self.invoke_once(c, action, user, req))
+            } else {
+                self.invoke_once(c, action, user, req)
+            };
             req.refresh = false;
             match result {
                 Err(e)
@@ -164,7 +182,7 @@ impl Guest<'_> {
     ) -> Result<Receipt> {
         self.identity()?;
         self.matches(AGENT)?;
-        let items = req.selection.items(c, req.pending);
+        let items = req.install_items(c);
         progress::send(Event::Plan(
             c.base
                 .items
@@ -174,6 +192,21 @@ impl Guest<'_> {
                 .map(|(n, _)| n as i32)
                 .collect(),
         ));
+        if matches!(action, Action::Prepare | Action::Finish) && !req.update {
+            let mut packages = Vec::new();
+            for item in &items {
+                for package in &item.packages {
+                    if !(packages.contains(package)
+                        || item.id == "fnm"
+                            && package == "curl"
+                            && req.package_owner(&item.id, package).is_none())
+                    {
+                        packages.push(package.clone());
+                    }
+                }
+            }
+            progress::send(Event::AptPlan(packages));
+        }
         progress::send(Event::Stage("等待 Debian 部署程序响应"));
         SWITCH_CONFIRMED.set(false);
         let out = run_input(
@@ -370,7 +403,7 @@ impl Guest<'_> {
             };
             return Err(error("guest", code, message));
         }
-        if out.code != 0 || !r.matches_items(&req.selection.items(c, req.pending), action, user) {
+        if out.code != 0 || !r.matches_items(&items, action, user) {
             return Err(failure());
         }
         Ok(r)
@@ -485,6 +518,34 @@ fn save_step(
     Ok(())
 }
 
+/// Capture choices before a reboot or elevation can hand the task to another
+/// edition. Only newly requested tools take their defaults from this program.
+pub(super) fn select_sources(sw: &mut Software, installed: Option<&Software>) -> Result<()> {
+    let current = crate::preferences::resolve(&sw.sources)?;
+    let previous = installed.map(Software::effective);
+    for (id, value, default, target) in [
+        ("fnm", current.fnm, "github", &mut sw.sources.fnm),
+        (
+            "ohmyzsh",
+            current.ohmyzsh,
+            "github",
+            &mut sw.sources.ohmyzsh,
+        ),
+        ("node", current.node, "official", &mut sw.sources.node),
+        ("pnpm", current.pnpm, "official", &mut sw.sources.pnpm),
+    ] {
+        *target = if sw.selection.has(id) && !previous.as_ref().is_some_and(|p| p.has(id)) {
+            Some(value.unwrap_or_else(|| default.into()))
+        } else {
+            None
+        };
+        if !crate::offline::available() && target.as_deref() == Some("builtin") {
+            return Err(bundle::unavailable());
+        }
+    }
+    Ok(())
+}
+
 fn request(task: &Task, sw: &Software, mode: &str, refresh: bool) -> Result<Request> {
     let selection = sw.effective();
     let mut req = Request {
@@ -501,7 +562,9 @@ fn request(task: &Task, sw: &Software, mode: &str, refresh: bool) -> Result<Requ
         } else {
             Some(decode(sw)?)
         },
-        update: mode == "update",
+        update: matches!(mode, "update" | "update-fnm"),
+        update_fnm: mode == "update-fnm",
+        bundle: None,
         sources: sw.sources.clone(),
         proxy: None,
         offline: sw.offline.clone(),
@@ -510,7 +573,12 @@ fn request(task: &Task, sw: &Software, mode: &str, refresh: bool) -> Result<Requ
         rechecked: sw.rechecked.clone(),
     };
     if mode != "check" {
-        req.sources = crate::preferences::resolve(&sw.sources)?;
+        // The previous receipt records how OMZ was installed. Only the current
+        // preference controls an explicit update.
+        if mode == "update" {
+            req.sources.ohmyzsh = crate::preferences::load()?.sources.ohmyzsh;
+            req.offline.remove("ohmyzsh");
+        }
         crate::diagnostics::software_route(&req.sources);
     }
     req.sources.docker = sw
@@ -570,7 +638,7 @@ pub(super) fn base(
     )?;
     let guest = Guest(task);
     let save = |sw: &Software, step| save_step(store, task, sw, step, previous);
-    if mode != "check" && mode != "update" {
+    if !matches!(mode, "check" | "update" | "update-fnm") {
         progress::send(Event::Stage("部署 Linux 原生程序"));
         guest.transfer()?;
         if matches!(task.guest_step, None | Some(GuestStep::Prepare)) {
@@ -592,6 +660,7 @@ pub(super) fn base(
             save(&sw, GuestStep::Configure)?;
         }
         if task.guest_step != Some(GuestStep::Check) {
+            let mut auto_defer = std::collections::BTreeSet::new();
             loop {
                 if req.gitea.is_some()
                     && !req.rechecked.contains("docker")
@@ -609,8 +678,18 @@ pub(super) fn base(
                 // No user decision can be applied to an unbound or stale task.
                 guest.identity()?;
                 sw.rechecked.extend(receipt.passed);
+                if issue.apt_issue().is_some() {
+                    sw.apt_attempts.insert(
+                        issue.id.clone(),
+                        wslctl_engine::AptAttempt {
+                            targets: issue.packages.clone(),
+                            failed_package: receipt.apt_result.and_then(|info| info.failed_package),
+                            reason: issue.reason.clone(),
+                        },
+                    );
+                }
                 save(&sw, GuestStep::Configure)?;
-                let refresh = choices::apply(&mut sw, previous, issue, c)?;
+                let refresh = choices::apply(&mut sw, previous, issue, c, &mut auto_defer)?;
                 if sw.effective() != req.selection {
                     // fnm may be skipped after the Zsh template was installed.
                     sw.rechecked.remove("zsh");
@@ -623,9 +702,13 @@ pub(super) fn base(
             sw.offline.clone_from(&req.offline);
             save(&sw, GuestStep::Check)?;
         }
-    } else if mode == "update" {
+    } else if req.update {
         guest.invoke(c, Action::Finish, user, &mut req)?;
+        if !req.update_fnm {
+            sw.sources.ohmyzsh.clone_from(&req.sources.ohmyzsh);
+        }
         req.update = false;
+        req.update_fnm = false;
     }
     if !guest.default_user(user)? {
         return Err(invalid());
@@ -653,6 +736,12 @@ pub(super) fn base(
             sw.offline.remove("ohmyzsh");
         }
     }
+    // Recovered downloads belong to the current report only. Keep unresolved
+    // evidence with the saved selection so a future repair can show it.
+    let component_results = choices::results(&sw);
+    let package_results = progress::package_results(&component_results);
+    let unresolved = sw.missing();
+    sw.apt_attempts.retain(|id, _| unresolved.contains(id));
     task.software = sw;
     let sw = &task.software;
     let missing = sw.missing();
@@ -663,7 +752,8 @@ pub(super) fn base(
     Ok(gitea::report(
         json!({
             "verified":missing.is_empty(),"gitPending":sw.pending,"components":sw.selection,
-            "deferredComponents":missing,"blockedComponents":blocked,"componentResults":choices::results(sw),
+            "deferredComponents":missing,"blockedComponents":blocked,"componentResults":component_results,
+            "packageResults":package_results,
             "ohmyzsh":result.ohmyzsh,"distro":task.target.distro,"distribution":task.distribution,
             "debian":task.codename,"versionId":task.version_id,"aptSource":task.software.apt_source,
             "wslVersion":2,"profile":"base","user":user,"passed":result.passed

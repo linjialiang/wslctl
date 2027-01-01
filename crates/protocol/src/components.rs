@@ -17,14 +17,38 @@ pub fn package_owner<'a>(group: &'a str, package: &'a str) -> Option<&'a str> {
     }
 }
 impl Request {
+    pub fn install_items(&self, catalog: &Catalog) -> Vec<wslctl_catalog::Component> {
+        let mut items = self.selection.items(catalog, self.pending);
+        if self.bundle.is_some()
+            && !self.update
+            && (self.needs_bundle("node") || self.needs_bundle("pnpm"))
+            && let Some(group) = items.iter_mut().find(|item| item.id == "fnm")
+        {
+            group.packages.push("xz-utils".into());
+        }
+        items
+    }
     /// The builtin binary is extracted with unzip. curl, tar and gzip may
     /// still be needed for the requested Node.js and pnpm downloads.
     pub fn package_owner<'a>(&self, group: &'a str, pkg: &'a str) -> Option<&'a str> {
+        if group == "fnm" && pkg == "xz-utils" {
+            return Some(if self.needs_bundle("node") {
+                "node"
+            } else {
+                "pnpm"
+            });
+        }
         if group == "fnm"
             && pkg == "curl"
             && (self.sources.fnm.as_deref() == Some("builtin") || self.offline.contains("fnm"))
         {
-            return self.selection.has("node").then_some("node");
+            return if self.selection.has("node") && !self.builtin("node") {
+                Some("node")
+            } else if self.selection.has("pnpm") && !self.builtin("pnpm") {
+                Some("pnpm")
+            } else {
+                None
+            };
         }
         package_owner(group, pkg)
     }
@@ -36,6 +60,9 @@ pub struct ComponentIssue {
     pub id: String,
     pub reason: String,
     pub offline: bool,
+    /// Requested archives, not evidence that a particular archive failed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub packages: Vec<String>,
 }
 impl ComponentIssue {
     pub fn new(id: &str, reason: &str, offline: bool) -> Self {
@@ -43,7 +70,18 @@ impl ComponentIssue {
             id: id.to_owned(),
             reason: reason.to_owned(),
             offline,
+            packages: Vec::new(),
         }
+    }
+    /// Optional APT archives only. A simulated removal, an upgrade or an
+    /// alternative involving a bundled tool still needs its own decision.
+    pub fn auto_deferrable(&self) -> bool {
+        !self.packages.is_empty()
+            && self.id != "upgrade"
+            && matches!(
+                self.reason.as_str(),
+                "apt-missing" | "apt-network" | "apt-timeout" | "apt-mirror" | "apt-cache"
+            )
     }
     pub fn apt_issue(&self) -> Option<AptIssue> {
         Some(match self.reason.as_str() {
@@ -60,6 +98,14 @@ impl ComponentIssue {
             return false;
         };
         if !req.selection.has(&self.id) || r.action != Action::Finish || req.update || r.restart {
+            return false;
+        }
+        if !self.packages.is_empty()
+            && (self.apt_issue().is_none()
+                || group == "upgrade"
+                || self.packages.len() > 32
+                || self.packages.iter().collect::<BTreeSet<_>>().len() != self.packages.len())
+        {
             return false;
         }
         if let Some(apt) = self.apt_issue() {
@@ -80,13 +126,22 @@ impl ComponentIssue {
             } else {
                 AptOperation::Install
             };
+            // Older receipts had no request group. A new group may trigger a
+            // session decision, so insist on matching evidence. A local cache
+            // miss is determined before invoking the installer.
+            if !self.packages.is_empty() && self.reason != "apt-cache" && r.apt_result.is_none() {
+                return false;
+            }
             if r.apt_result.as_ref().is_some_and(|a| {
-                !matches!(a.stage, AptStage::Start | AptStage::Download)
-                    || a.operation != op
-                    || a.output_truncated
-                    || a.dpkg_exit_code.is_some()
-                    || a.cause.is_some()
-                    || a.phase != Some(AptPhase::Download)
+                if a.missing_candidate() {
+                    return apt != AptIssue::PackageMissing
+                        || group == "upgrade"
+                        || !a
+                            .failed_package
+                            .as_ref()
+                            .is_some_and(|name| self.packages.contains(name));
+                }
+                !a.acquisition_failure(op)
             }) {
                 return false;
             }
@@ -94,8 +149,12 @@ impl ComponentIssue {
                 return self.id == "upgrade" && !self.offline && r.apt_result.is_some();
             }
             return Catalog::embedded().is_ok_and(|c| {
-                req.selection.items(&c, req.pending).iter().any(|i| {
+                req.install_items(&c).iter().any(|i| {
                     i.id == group
+                        && self.packages.iter().all(|name| {
+                            i.packages.contains(name)
+                                && req.package_owner(group, name) == Some(self.id.as_str())
+                        })
                         && i.packages
                             .iter()
                             .any(|p| req.package_owner(group, p) == Some(self.id.as_str()))
@@ -116,11 +175,9 @@ impl ComponentIssue {
                             .is_some_and(|v| v.starts_with("socks4://"))
             }
             ("zsh", "ohmyzsh", "network" | "no-git") => {
-                self.offline
-                    && !req.offline.contains("ohmyzsh")
-                    && (self.reason == "no-git") == req.pending
+                self.offline && !req.builtin("ohmyzsh") && (self.reason == "no-git") == req.pending
             }
-            ("zsh", "ohmyzsh", "builtin") => !self.offline && req.offline.contains("ohmyzsh"),
+            ("zsh", "ohmyzsh", "builtin") => !self.offline && req.builtin("ohmyzsh"),
             ("fnm", "fnm", "switch") => {
                 self.offline && req.sources.fnm.as_deref() != Some("builtin")
             }
@@ -146,6 +203,44 @@ impl std::error::Error for ComponentIssue {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn missing_candidate_must_belong_to_selected_optional_component() {
+        let req = Request {
+            selection: wslctl_engine::Selection::parse("compose").unwrap(),
+            ..Default::default()
+        };
+        let mut r = Receipt::new(Action::Finish, "dev");
+        r.bind(&req);
+        r.failed = Some("docker".into());
+        let mut issue = ComponentIssue::new("compose", "apt-missing", false);
+        issue.packages = vec!["docker-compose".into()];
+        assert!(issue.auto_deferrable());
+        r.component = Some(issue);
+        r.apt = Some(AptIssue::PackageMissing);
+        assert!(!r.bound(&req, Action::Finish, "dev"));
+        r.apt_result = Some(AptResult {
+            frontend: AptFrontend::AptCache,
+            operation: AptOperation::Policy,
+            phase: Some(AptPhase::Query),
+            stage: AptStage::Start,
+            failed_package: Some("docker-compose".into()),
+            exit_code: None,
+            dpkg_exit_code: None,
+            cause: None,
+            script_exit_code: None,
+            script_failure: None,
+            elapsed_ms: 0,
+            retries_allowed: 0,
+            output_truncated: false,
+        });
+        assert!(r.bound(&req, Action::Finish, "dev"));
+        r.apt_result.as_mut().unwrap().failed_package = Some("sudo".into());
+        assert!(!r.bound(&req, Action::Finish, "dev"));
+        r.component.as_mut().unwrap().packages = vec!["sudo".into()];
+        assert!(!r.bound(&req, Action::Finish, "dev"));
+        assert!(!ComponentIssue::new("upgrade", "apt-removal", false).auto_deferrable());
+    }
+
     #[test]
     fn docker_route_failure_matches_the_attempted_proxy() {
         let mut req = Request {

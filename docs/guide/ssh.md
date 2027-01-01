@@ -2,6 +2,8 @@
 
 ## Manage local users
 
+Managed Debian setup can create a daily user. On other distributions, complete initialization first, then use **Accounts** to create users, set passwords and keys, and configure SSH as needed. These distributions skip automatic Debian developer setup.
+
 Open **My instances → Manage → Accounts**. Inspecting a stopped instance asks for permission to start it. The list includes root and verified local users with UIDs of 1000 or higher, excluding reserved accounts. Users with interactive login disabled are included. Refresh after creating an account in a terminal to see the actual UID, login shell and password status.
 
 - Choose **Add user**, enter an unused username and select an available shell. The new account starts with password login disabled and receives no automatic sudo or Docker privileges.
@@ -24,13 +26,17 @@ List users again to confirm the UID. The following commands assume UID 1001 and 
 
 Use the wizard to set a password, or supply one line through a secure pipe to `accounts password` with `--distro`, `--uid`, `--password-stdin` and `--yes`. Keep credentials out of command arguments. Use `accounts disable-password` to disable passwords. For `accounts delete`, also supply `--confirm-user` and the exact username.
 
+## Set mirrors for one Debian user
+
+Open **Accounts → Edit → User mirrors** for root or the chosen daily user. Select the Node.js distribution source and pnpm registry separately. Open a new shell to use the settings. wslctl checks the UID, login name and home directory, then loads `FNM_NODE_DIST_MIRROR` and `pnpm_config_registry` for that user. Choosing the official source removes only the corresponding override managed by wslctl. Other accounts, npm, `.npmrc` and proxy settings stay unchanged.
+
 ## Connect using a shortcut
 
-The installation wizard selects **Enable SSH shortcuts** by default. You can also choose **Set up SSH** in Accounts. The default port is `22`. Each instance needs its own port, shared by all its users. If port 22 is taken, choose a free one such as `2201`. Avoid ports used by Windows services and Gitea.
+The managed Debian installation wizard selects **Enable SSH shortcuts** by default. You can also choose **Set up SSH** in Accounts. The default port is `22`. Each instance needs its own port, shared by all its users. If port 22 is taken, choose a free one such as `2201`. Avoid ports used by Windows services and Gitea.
 
 Automatic setup requires an initialized WSL 2 instance running `systemd` as PID 1. Check with `cat /proc/1/comm` in the instance. Support depends on the installed packages and service configuration.
 
-- On Debian, Ubuntu and other systems with `apt-get`, setup installs `openssh-server` and `iproute2` if needed.
+- On Debian, Ubuntu and other systems with `apt-get`, setup installs `openssh-server` and `iproute2` if needed. Manual SSH setup uses the existing repositories and reports the package or group if installation fails. Resolve the failure before retrying.
 - On Fedora and other systems with `dnf`, setup installs `openssh-server` and `iproute` if needed.
 - On other distributions, install `sshd` and `ss` first. The system must provide `ssh.service` or `sshd.service`, and OpenSSH must read `/etc/ssh/sshd_config.d/00-wslctl.conf`.
 

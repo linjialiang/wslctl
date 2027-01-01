@@ -14,7 +14,7 @@ use std::{
     thread,
     time::Duration,
 };
-use wslctl_engine::{MIRRORS, Sources};
+use wslctl_engine::{AptSource, MIRRORS, PNPM_MIRRORS, Sources};
 use wslctl_windows::{
     Result,
     management::Instance,
@@ -92,16 +92,24 @@ fn show(ui: &Wizard, s: Settings) {
         Mode::Direct => 1,
         Mode::System => 0,
     });
-    ui.set_apt_choice(i32::from(s.apt_official));
+    ui.set_apt_choice(s.apt().choice());
     show_proxies(ui, &s.windows, &s.guest);
-    ui.set_fnm_choice(i32::from(s.sources.fnm.as_deref() == Some("builtin")));
+    ui.set_has_bundle(wslctl_windows::offline::available());
     choices(ui, &s.sources);
 }
 
 fn choices(ui: &Wizard, s: &Sources) {
-    let pos = |id: &str| MIRRORS.iter().position(|s| *s == id).unwrap_or_default() as i32;
-    ui.set_node_choice(s.node.as_deref().map(pos).unwrap_or_default());
-    ui.set_pnpm_choice(s.pnpm.as_deref().map(pos).unwrap_or_default());
+    let pos = |source: &Option<String>, ids: &[&str]| match source.as_deref() {
+        Some("builtin") if ui.get_has_bundle() => ids.len() as i32,
+        value => ids
+            .iter()
+            .position(|s| Some(*s) == value)
+            .unwrap_or_default() as i32,
+    };
+    ui.set_fnm_choice(pos(&s.fnm, &["github"]));
+    ui.set_omz_choice(pos(&s.ohmyzsh, &["github"]));
+    ui.set_node_choice(pos(&s.node, &MIRRORS));
+    ui.set_pnpm_choice(pos(&s.pnpm, &PNPM_MIRRORS));
     ui.set_docker_choice(docker_choice(s.docker.as_deref()));
 }
 
@@ -112,7 +120,15 @@ fn read(ui: &Wizard) -> Result<Settings> {
         2 => Mode::Manual,
         _ => return Err(prefs::INVALID),
     };
-    let source = |i: i32| MIRRORS.get(i as usize).map(|s| s.to_string());
+    let source = |i: i32, ids: &[&str]| {
+        if ui.get_has_bundle() && i as usize == ids.len() {
+            Ok(Some("builtin".into()))
+        } else {
+            ids.get(i as usize)
+                .map(|s| Some(s.to_string()))
+                .ok_or(prefs::INVALID)
+        }
+    };
     let s = Settings {
         mode,
         windows: if mode == Mode::Manual {
@@ -136,17 +152,16 @@ fn read(ui: &Wizard) -> Result<Settings> {
             String::new()
         },
         apt_official: ui.get_apt_choice() == 1,
+        apt_source: Some(
+            *AptSource::ONLINE
+                .get(ui.get_apt_choice() as usize)
+                .ok_or(prefs::INVALID)?,
+        ),
         sources: Sources {
-            fnm: Some(
-                if ui.get_fnm_choice() == 1 {
-                    "builtin"
-                } else {
-                    "github"
-                }
-                .into(),
-            ),
-            node: source(ui.get_node_choice()),
-            pnpm: source(ui.get_pnpm_choice()),
+            ohmyzsh: source(ui.get_omz_choice(), &["github"])?,
+            fnm: source(ui.get_fnm_choice(), &["github"])?,
+            node: source(ui.get_node_choice(), &MIRRORS)?,
+            pnpm: source(ui.get_pnpm_choice(), &PNPM_MIRRORS)?,
             docker: docker_source(ui.get_docker_choice()),
         },
     };
@@ -163,11 +178,12 @@ struct MirrorTest {
     targets: RefCell<Vec<Instance>>,
     #[cfg(windows)]
     inventory: slint::Timer,
-    active: Cell<Option<usize>>,
+    rows: [slint::Timer; PROBES.len()],
+    tokens: [RefCell<Option<Arc<AtomicBool>>>; PROBES.len()],
     cancelled: RefCell<Arc<AtomicBool>>,
 }
 
-const PROBES: [&str; 5] = ["apt", "fnm", "node", "pnpm", "docker"];
+const PROBES: [&str; 6] = ["apt", "fnm", "node", "pnpm", "docker", "ohmyzsh"];
 
 impl MirrorTest {
     fn update(&self, ui: &Wizard, index: Option<usize>, value: &str) {
@@ -266,8 +282,17 @@ impl MirrorTest {
     #[cfg(not(windows))]
     fn refresh(&self, _: &Wizard) {}
 
+    fn stop_row(&self, ui: &Wizard, index: usize) {
+        self.rows[index].stop();
+        if let Some(token) = self.tokens[index].take() {
+            token.store(true, Ordering::Release);
+        }
+        ui.set_testing(self.tokens.iter().any(|t| t.borrow().is_some()));
+    }
     fn probe(self: &Rc<Self>, ui: &Wizard, index: usize) {
-        self.invalidate(ui);
+        if self.tokens[index].borrow().is_some() {
+            return;
+        }
         let (settings, target) = match read(ui).and_then(|s| Ok((s, self.target(ui)?))) {
             Ok(request) => request,
             Err(e) => {
@@ -277,12 +302,12 @@ impl MirrorTest {
             }
         };
         let action = format!("{}-test", PROBES[index]);
-        self.active.set(Some(index));
+        let cancelled = Arc::new(AtomicBool::new(false));
+        self.tokens[index].replace(Some(cancelled.clone()));
         self.update(ui, Some(index), "…");
         ui.set_network_message("".into());
         ui.set_testing(true);
         let token = self.generation.get();
-        let cancelled = self.cancelled.borrow().clone();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let result = mirrors::sample(&settings, &action, target.as_ref(), &cancelled);
@@ -290,7 +315,7 @@ impl MirrorTest {
         });
         let weak = ui.as_weak();
         let test = Rc::downgrade(self);
-        self.timer.start(
+        self.rows[index].start(
             slint::TimerMode::Repeated,
             Duration::from_millis(120),
             move || {
@@ -309,9 +334,7 @@ impl MirrorTest {
                     Err(mpsc::TryRecvError::Empty) => return,
                     Err(mpsc::TryRecvError::Disconnected) => Err(mirrors::UNAVAILABLE),
                 };
-                test.active.set(None);
-                test.timer.stop();
-                ui.set_testing(false);
+                test.stop_row(&ui, index);
                 if let Err(e) = result {
                     ui.set_network_message(e.message.into());
                     if e.reason == mirrors::TARGET_CHANGED.reason {
@@ -325,8 +348,11 @@ impl MirrorTest {
     fn invalidate(&self, ui: &Wizard) {
         self.cancelled.take().store(true, Ordering::Relaxed);
         self.timer.stop();
-        if let Some(index) = self.active.take() {
-            self.update(ui, Some(index), "");
+        for index in 0..PROBES.len() {
+            if self.tokens[index].borrow().is_some() {
+                self.stop_row(ui, index);
+                self.update(ui, Some(index), "");
+            }
         }
         self.generation.set(self.generation.get().wrapping_add(1));
         self.recommendation.take();
@@ -416,8 +442,30 @@ fn save(ui: &Wizard) -> Result<()> {
 }
 
 pub(super) fn connect(ui: &Wizard) {
+    if wslctl_windows::offline::available()
+        && let Ok(c) = wslctl_catalog::Catalog::embedded()
+    {
+        let list = PROBES
+            .iter()
+            .map(|id| {
+                c.base
+                    .items
+                    .iter()
+                    .find_map(|row| row.versions.get(*id))
+                    .map(|v| {
+                        slint::SharedString::from(if *id == "ohmyzsh" {
+                            v.get(..10).unwrap_or(v)
+                        } else {
+                            v
+                        })
+                    })
+                    .unwrap_or_default()
+            })
+            .collect::<Vec<_>>();
+        ui.set_bundle_versions(slint::ModelRc::new(slint::VecModel::from(list)));
+    }
     if let Ok(s) = prefs::load() {
-        ui.set_apt_default(i32::from(s.apt_official));
+        ui.set_apt_default(s.apt().choice());
         if !ui.get_resuming() && !ui.get_configuring() {
             ui.set_source_choice(ui.get_apt_default());
         }
@@ -473,13 +521,11 @@ pub(super) fn connect(ui: &Wizard) {
                     .iter()
                     .position(|id| Some(*id) == op.strip_suffix("-changed"))
                 {
-                    if test.active.get() == Some(index) {
-                        test.invalidate(&ui);
-                    }
+                    test.stop_row(&ui, index);
                     test.update(&ui, Some(index), "");
                 }
             }
-            ("prefs", op) if !ui.get_testing() && op.ends_with("-test") => {
+            ("prefs", op) if op.ends_with("-test") => {
                 if let Some(index) = PROBES
                     .iter()
                     .position(|id| Some(*id) == op.strip_suffix("-test"))
@@ -496,7 +542,7 @@ pub(super) fn connect(ui: &Wizard) {
                 test.update(&ui, None, "");
                 ui.set_test_target(0);
                 super::paths::show(&ui, true);
-                show(&ui, Settings::default());
+                show(&ui, Settings::edition_default());
                 ui.set_network_message("点击保存后生效。".into());
             }
             ("prefs", "save") => match save(&ui) {
@@ -559,6 +605,7 @@ pub(super) fn choose(
         .map(|o| o.name)
         .unwrap_or("软件组件");
     let reason = reason.to_owned();
+    let allow_similar = can_skip && issue.auto_deferrable();
     let offline = issue.offline;
     let baseline = issue.reason == "baseline";
     let online = matches!(issue.reason.as_str(), "apt-cache" | "builtin" | "cache");
@@ -576,6 +623,8 @@ pub(super) fn choose(
         ui.set_offer_online(online);
         ui.set_software_error(reason.into());
         ui.set_allow_skip(can_skip);
+        ui.set_allow_defer_similar(allow_similar);
+        ui.set_defer_similar(false);
         let weak = ui.as_weak();
         ui.on_answer_software(move |answer| {
             let Some(ui) = weak.upgrade() else { return };
@@ -587,7 +636,13 @@ pub(super) fn choose(
             }
             let choice = match answer.as_str() {
                 "builtin" if offline && ui.get_offer_offline() => Ok("builtin"),
-                "skip" if can_skip && !ui.get_offer_offline() => Ok("skip"),
+                "skip" if can_skip && !ui.get_offer_offline() => {
+                    Ok(if allow_similar && ui.get_defer_similar() {
+                        "skip-similar"
+                    } else {
+                        "skip"
+                    })
+                }
                 "retry" if !ui.get_offer_offline() => Ok("retry"),
                 "online" if online && !ui.get_offer_offline() => Ok("online"),
                 "pause" => {
@@ -688,4 +743,81 @@ fn stale_test_target_never_becomes_a_windows_probe() {
     assert!(cancelled.load(Ordering::Relaxed));
     ui.set_test_target(0);
     assert!(probe.target(&ui).unwrap().is_none());
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn bundled_choices_round_trip_while_online_fields_stay_independent() {
+    use super::{Headless, MinimalSoftwareWindow, RepaintBufferType};
+    let win = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    slint::platform::set_platform(Box::new(Headless(win.clone()))).unwrap();
+    let ui = Wizard::new().unwrap();
+    win.set_size(slint::PhysicalSize::new(960, 680));
+    connect(&ui);
+    ui.show().unwrap();
+    ui.invoke_preferences("open".into());
+    ui.set_has_bundle(true);
+    let bundle = Some("builtin".to_string());
+    let selection = Sources {
+        fnm: bundle.clone(),
+        ohmyzsh: bundle.clone(),
+        node: bundle.clone(),
+        pnpm: bundle,
+        docker: Some("1panel".into()),
+    };
+    choices(&ui, &selection);
+    for lang in [true, false] {
+        ui.set_chinese(lang);
+        slint::platform::update_timers_and_animations();
+        assert_eq!(read(&ui).unwrap().sources, selection);
+    }
+    ui.set_node_choice(3);
+    assert_eq!(read(&ui).unwrap().sources.node.as_deref(), Some("aliyun"));
+    assert_eq!(read(&ui).unwrap().sources.pnpm.as_deref(), Some("builtin"));
+    ui.set_has_bundle(false);
+    choices(&ui, &selection);
+    assert_eq!(ui.get_fnm_choice(), 0);
+    assert_eq!(ui.get_omz_choice(), 0);
+    assert_eq!(ui.get_node_choice(), 0);
+    assert_eq!(ui.get_pnpm_choice(), 0);
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn all_online_rows_run_independently_until_navigation() {
+    use super::{Headless, MinimalSoftwareWindow, RepaintBufferType, click};
+    use slint::Model;
+    let win = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    slint::platform::set_platform(Box::new(Headless(win.clone()))).unwrap();
+    let ui = Wizard::new().unwrap();
+    win.set_size(slint::PhysicalSize::new(960, 680));
+    connect(&ui);
+    ui.show().unwrap();
+    ui.invoke_preferences("open".into());
+    ui.set_connection(1);
+    slint::platform::update_timers_and_animations();
+    for item in PROBES {
+        ui.invoke_preferences(format!("{item}-test").into());
+    }
+    assert!(ui.get_testing());
+    assert_eq!(
+        ui.get_readings()
+            .iter()
+            .filter(|s| s.as_str() == "…")
+            .count(),
+        6
+    );
+    ui.invoke_preferences("node-changed".into());
+    assert_eq!(
+        ui.get_readings()
+            .iter()
+            .filter(|s| s.as_str() == "…")
+            .count(),
+        5
+    );
+    click(&ui, 70., 132.);
+    assert!(ui.get_workspace_view().is_empty());
+    assert!(!ui.get_testing());
+    i_slint_core::tests::slint_mock_elapsed_time(180);
+    assert!(ui.get_readings().iter().all(|r| r.is_empty()));
 }

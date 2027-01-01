@@ -272,7 +272,13 @@ fn delete_user(user: &Identity, write: bool) -> Result<()> {
     if !write {
         return Ok(());
     }
+    let mirror_path = policy::Mirrors::path(user.uid);
+    let remove_mirrors =
+        read(&mirror_path)?.is_some_and(|script| policy::Mirrors::read(user, &script).is_some());
     apply(&["userdel", &user.name])?;
+    if remove_mirrors {
+        fs::remove_file(mirror_path)?;
+    }
     if remove {
         fs::remove_file(shell_marker)?;
     }
@@ -286,6 +292,7 @@ fn operation(change: Change) -> Result<()> {
             check(&user)?;
             match edit {
                 Edit::Default { replace } => switch_user(&user, replace),
+                Edit::Mirrors { expected, desired } => mirrors::apply(&user, &expected, &desired),
                 Edit::CheckDelete => delete_user(&user, false),
                 Edit::Delete => delete_user(&user, true),
                 Edit::Password(value) => password(&user, &value),
@@ -331,9 +338,16 @@ pub(crate) fn entry() -> ExitCode {
         println!("applied");
         ExitCode::SUCCESS
     } else {
+        if let Some(r) = super::apt::failure()
+            && r.valid()
+            && let Ok(json) = serde_json::to_string(&r)
+        {
+            println!("{json}");
+        }
         ExitCode::FAILURE
     }
 }
+pub(super) mod mirrors;
 mod ssh;
 #[cfg(test)]
 mod tests {

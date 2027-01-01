@@ -81,7 +81,7 @@
     {
       "id": "zsh",
       "title": "Zsh 与所选插件",
-      "versions": {"ohmyzsh":"85eb471f60886ff4344dc7ede65b247640ccb287"},
+      "versions": {"ohmyzsh":"632ed7fc4db05c69070e0aae261a16c0401ce89a"},
       "order": 50,
       "packages": [
         "zsh",
@@ -130,17 +130,19 @@
         "libatomic1"
       ],
       "sha256": {
+        "node-xz": "382e7f8a496c242fcfa2063d23d7904cb5b0629a6cb059e26548f047511e41ae",
+        "pnpm-native-xz": "90596148f3b6c10456835aefe32aa56fbef12e199bd819d7b7a591690eef8ec1",
         "linux": "7807664f39d39fc518da1c35ba0181e4b3267603c4b1dedeb4b5fc6ae440a224",
         "node": "1866b4e5a0116e006cdffd40c32980429760613406df18fa5e8900efd0a662cd"
       },
       "integrity": {
-        "pnpm": "sha512-0JdxXTt7A5M0KP4GdNvOvY/rpz0IoF2eAoATiEa0rv7PVti/gJ/KDNfnNi8o4Wy1/dX82e/9W0QmnamJXUrHqQ==",
-        "pnpm-linux-x64": "sha512-WMPwIwsKex7d1yHcJt+cbaDV3cgqG26kVf3+0D4lk0UbjdPwi2OpTh2lj7XaeC9yLvcY4ymwwDaK6P+TLrP5aQ=="
+        "pnpm": "sha512-kM3+6MZe+YIIFSUmk7DKFNFrsVKD+1cp2Cs33DPEb2mg3CU5wMyop/c3paHiCjUdYwYRzggJUE+CTap+NvS50A==",
+        "pnpm-linux-x64": "sha512-FbXjzFxWxRxmNgeD6M6/YIHQuA+z3/hyvlPqCvrfe8aN0vekv+QUp7FrutIwqd2iqhOSuZWQHCTulRdCV/Qz6g=="
       },
       "versions": {
         "fnm": "1.39.0",
         "node": "26.15.1",
-        "pnpm": "12.30.1"
+        "pnpm": "12.31.0"
       }
     }
   ]

@@ -84,3 +84,6 @@ KIMI.md
 .marscodeignore
 .comate/
 .comateignore
+
+# Verified release inputs prepared by scripts/ci/setup/resources.mjs
+/assets/offline/

@@ -137,6 +137,16 @@ fn run(program: &str, args: &[&str], seconds: u64) -> Result<Output> {
     run_input(program, args, seconds, &[])
 }
 fn run_input(program: &str, args: &[&str], seconds: u64, input: &[u8]) -> Result<Output> {
+    run_with_progress(program, args, seconds, input, false)
+}
+
+fn run_with_progress(
+    program: &str,
+    args: &[&str],
+    seconds: u64,
+    input: &[u8],
+    account_agent: bool,
+) -> Result<Output> {
     let failure = error("windows", "windows.command", "无法执行 Windows 系统程序");
     native::checkpoint()?;
     // Guest checks and recovery can also be requested from the CLI without
@@ -180,7 +190,7 @@ fn run_input(program: &str, args: &[&str], seconds: u64, input: &[u8]) -> Result
     }
     let out = child.stdout.take().map(drain);
     let diag = child.stderr.take().map(|stderr| {
-        if program != "wsl.exe" || !args.contains(&wslctl_protocol::AGENT) {
+        if program != "wsl.exe" || !(account_agent || args.contains(&wslctl_protocol::AGENT)) {
             return drain(stderr);
         }
         thread::spawn(move || {
@@ -199,6 +209,11 @@ fn run_input(program: &str, args: &[&str], seconds: u64, input: &[u8]) -> Result
                         if len < buf.len()
                             && let Some(event) = progress::component(&buf[..len])
                         {
+                            if account_agent && !matches!(&event, Event::AptPackages { names, .. }
+                                if names.iter().all(|n| matches!(*n, "openssh-server" | "iproute2"))) {
+                                len = 0;
+                                continue;
+                            }
                             match &event {
                                 Event::Detail { id, status } => {
                                     transfer = (*status == "detail"
@@ -274,7 +289,9 @@ fn run_input(program: &str, args: &[&str], seconds: u64, input: &[u8]) -> Result
             progress::send(Event::Waiting { seconds: elapsed });
             next_report = elapsed + 30;
         }
-        if interruptible && let Err(stop) = native::checkpoint() {
+        if (interruptible || crate::network::cancelled())
+            && let Err(stop) = native::checkpoint()
+        {
             let _ = child.kill();
             let _ = child.wait();
             return Err(stop);
@@ -587,7 +604,9 @@ impl Host for Windows<'_> {
             // Windows Update cannot apply a per-process route. Use only the local
             // component store when the requested route cannot be delegated.
             let mut args = vec!["/Online", "/Enable-Feature", &opt, "/All", "/NoRestart"];
-            if crate::preferences::load()?.controlled().unwrap_or(true) {
+            if crate::offline::available()
+                || crate::preferences::load()?.controlled().unwrap_or(true)
+            {
                 args.push("/LimitAccess");
             }
             let r = run("dism.exe", &args, 0)?;
@@ -791,7 +810,7 @@ fn execute_bound(
         report["targetEmpty"] = json!(empty(Path::new(&t.location)).is_ok());
         return Ok(report);
     }
-    if matches!(mode, "check" | "configure" | "update") {
+    if matches!(mode, "check" | "configure" | "update" | "update-fnm") {
         wizard::platform::gate()?;
         let target = target.ok_or(STATE)?;
         // check can start the guest. Never race a backup or unregister.
@@ -872,10 +891,14 @@ fn execute_bound(
                 task.base_user = Some(u.to_owned());
             }
             task.software.apt_source = software.apt_source;
+            guest::select_sources(&mut software, Some(&task.software))?;
             task.software.merge_choices(&software);
             task.software.protected = software.protected;
             task.software.fallback = software.fallback;
             task.software.noninteractive = software.noninteractive;
+        }
+        if mode == "update-fnm" && !task.software.effective().has("fnm") {
+            return Err(failure("software.selection"));
         }
         if mode == "update" && (!task.software.effective().has("ohmyzsh") || task.software.pending)
         {
@@ -1089,6 +1112,9 @@ fn execute_bound(
         ("install", None, Some(target)) => {
             let mut t = Task::new(target, owner);
             t.base_user = user.map(str::to_owned);
+            if user.is_some() {
+                guest::select_sources(&mut software, None)?;
+            }
             t.software = software;
             t
         }
@@ -1218,10 +1244,19 @@ pub(crate) fn guest_sample(
     url: &str,
     archive: bool,
     token: Option<&str>,
+    stopped: impl Fn() -> bool,
 ) -> Option<Vec<u8>> {
     use std::io::Write;
     if !debian::registration_id(guid)
-        || token.is_some() && !url.starts_with("https://registry-1.docker.io/v2/gitea/gitea/")
+        || stopped()
+        || token.is_some()
+            && ![
+                "registry-1.docker.io",
+                "docker.m.daocloud.io",
+                "docker.1ms.run",
+            ]
+            .iter()
+            .any(|host| url.starts_with(&format!("https://{host}/v2/gitea/gitea/")))
     {
         return None;
     }
@@ -1252,8 +1287,13 @@ pub(crate) fn guest_sample(
     if let Some(p) = proxy {
         cmd.args(["--proxy", p]);
     }
+    let limit = if archive {
+        https::sample_limit(url) as u64
+    } else {
+        8 << 20
+    };
     if archive {
-        cmd.args(["--range", "0-524287"]);
+        cmd.args(["--range", &format!("0-{}", limit - 1)]);
     }
     if url.contains("/v2/gitea/gitea/manifests/") {
         cmd.args(["--header", "Accept: application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json"]);
@@ -1277,7 +1317,6 @@ pub(crate) fn guest_sample(
         });
     }
     let out = p.stdout.take()?;
-    let limit = if archive { 512 * 1024 } else { 8 << 20 };
     let reader = thread::spawn(move || {
         let mut data = Vec::new();
         out.take(if archive { limit } else { limit + 1 })
@@ -1290,7 +1329,7 @@ pub(crate) fn guest_sample(
         if let Some(s) = p.try_wait().ok()? {
             break s;
         }
-        if start.elapsed() > Duration::from_secs(13) {
+        if stopped() || start.elapsed() > Duration::from_secs(13) {
             let _ = p.kill();
             let _ = p.wait();
             return None;
@@ -1298,7 +1337,7 @@ pub(crate) fn guest_sample(
         thread::sleep(Duration::from_millis(25))
     };
     while !reader.is_finished() {
-        if start.elapsed() > Duration::from_secs(14) {
+        if stopped() || start.elapsed() > Duration::from_secs(14) {
             return None;
         }
         thread::sleep(Duration::from_millis(10))

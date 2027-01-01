@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.0-rc.10 — Unreleased / 尚未发布
+
+- Choose a lightweight GUI, an offline GUI with four developer tools, or the lightweight CLI. Releases include setup instructions and SHA-256 checksums. The offline GUI can verify a separate Microsoft WSL installer.
+- The four-step installer separates Windows features from the WSL update. The GUI backs up, restores and removes one instance at a time. Restore reads previous backups and checks for name conflicts.
+- Test sources in parallel and change Node.js and pnpm mirrors per Debian account. APT reports package progress, identifies failures when possible and lets you defer eligible optional packages.
+- 发布附件为精简图形版、内置四款工具的离线图形版、精简命令行版、使用说明和 SHA-256 校验清单。离线图形版支持核验单独下载的微软 WSL 安装包。
+- 四步向导分别处理 Windows 功能与 WSL 运行时更新。图形界面改为逐个备份、恢复和卸载。恢复时兼容旧备份并检查实例重名。
+- 下载源可并行测速。Debian 可为单个账号切换 Node.js 和 pnpm 镜像。APT 显示软件包进度、可识别的失败包和补装清单，符合条件的可选包允许暂缓。
+
 ## 0.1.0-rc.9 — Unreleased / 尚未发布
 
 - All WSL network modes allow installation, updates and removal. Auto prefers Mirrored and displays the mode WSL actually uses after fallback.

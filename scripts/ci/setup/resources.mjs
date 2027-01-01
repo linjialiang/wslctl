@@ -96,8 +96,16 @@ async function prepare() {
 
 try {
   await prepare();
+  if (!process.argv.includes("--fnm-only")) {
+    const { runtime } = await import("./runtime-resources.mjs");
+    try {
+      runtime(catalog.items.find(item => item.id === "fnm"));
+    } catch (e) {
+      throw new ResourceError(e.code || e.message);
+    }
+  }
 } catch (error) {
   const detail = error instanceof ResourceError ? error.message : error.code || "unexpected error";
-  console.error(`Resource preparation failed for fnm ${version}: ${detail}`);
+  console.error(`Resource preparation failed: ${detail}`);
   process.exitCode = 1;
 }

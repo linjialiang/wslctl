@@ -1,6 +1,7 @@
+import { NodeSource, PnpmSource } from "localized-combo.slint";
 import { Ui } from "labels.slint";
-import { Theme, ActionButton as Button } from "theme.slint";
-import { CheckBox, ComboBox, LineEdit, ListView, ScrollView } from "std-widgets.slint";
+import { Field, Theme, ActionButton as Button } from "theme.slint";
+import { CheckBox, ComboBox, ListView, ScrollView } from "std-widgets.slint";
 
 export struct AccountRow {
     name: string, uid: string, shell: string, password: string, is-default: bool, authorized: bool,
@@ -27,7 +28,7 @@ component Secret inherits Rectangle {
     in-out property <string> value;
     in property <string> hint;
     height: 38px;
-    LineEdit { width: parent.width - 41px; x: 0; height: 100%; text <=> root.value;
+    Field { width: parent.width - 41px; x: 0; height: 100%; text <=> root.value;
         input-type: eye.revealed ? text : password; placeholder-text: root.hint; }
     eye := SwitchVisibility { x: parent.width - 36px; }
 }
@@ -47,6 +48,9 @@ export component AccountPanel inherits Rectangle {
     in-out property <string> repeat-pass;
     in-out property <string> filename;
     in-out property <bool> checked;
+    in property <bool> can-mirror;
+    in-out property <int> node;
+    in-out property <int> pnpm;
     in-out property <string> mode;
     in-out property <string> extra;
     in-out property <string> port;
@@ -74,7 +78,7 @@ export component AccountPanel inherits Rectangle {
     }
     pure function title()->string {
         return root.summary ? (root.busy ? Ui.acct-progress : root.ready ? Ui.acct-complete : Ui.acct-incomplete) : root.plan ? Ui.acct-plan : root.mode == "edit" ? Ui.acct-edit :
-            root.mode == "create" ? Ui.acct-create : root.mode == "password" ? Ui.acct-reset : root.mode == "disable" ? Ui.acct-disable :
+            root.mode == "mirrors" ? Ui.acct-mirrors : root.mode == "create" ? Ui.acct-create : root.mode == "password" ? Ui.acct-reset : root.mode == "disable" ? Ui.acct-disable :
             root.mode == "rotate" ? Ui.acct-rotate : root.mode == "authorize" ? Ui.create-key : root.mode == "clear" ? Ui.acct-unbind :
             root.mode == "delete" ? Ui.acct-delete : root.mode == "bind" ? Ui.acct-bind : root.mode == "default" ? Ui.acct-set-default :
             root.mode == "retry-key" ? Ui.acct-resume-key : root.mode == "service" ? Ui.acct-service : Ui.acct-accounts;
@@ -102,16 +106,16 @@ export component AccountPanel inherits Rectangle {
                     if root.native: CheckBox { x: 0; y: 0; width: 706px; height: 32px; text: Ui.acct-minimal; checked <=> root.minimal;  enabled: !root.busy; }
                     if !root.minimal: Rectangle {
                         Caption { x: 0; y: 48px; width: 180px; text: Ui.acct-default; }
-                        LineEdit { x: 192px; y: 45px; width: 520px; height: 38px; text <=> root.edit-name; read-only: !root.native || root.busy; }
+                        Field { x: 192px; y: 45px; width: 520px; height: 38px; text <=> root.edit-name; read-only: !root.native || root.busy; }
                         Caption { x: 0; y: 98px; width: 180px; text: Ui.acct-users; }
-                        LineEdit { x: 192px; y: 95px; width: 520px; height: 38px; text <=> root.extra; placeholder-text: Ui.acct-extra;  enabled: !root.busy; }
+                        Field { x: 192px; y: 95px; width: 520px; height: 38px; text <=> root.extra; placeholder-text: Ui.acct-extra;  enabled: !root.busy; }
                         CheckBox { x: 0; y: 153px; width: 700px; height: 32px; text: Ui.acct-root-password; checked <=> root.checked;  enabled: !root.busy; }
                         Hint { x: 0; y: 193px; height: 48px; width: 712px; text: Ui.acct-plan-info; }
                         Rectangle {
                             x: 0; y: 256px; width: 732px; height: 136px; background: #eff7f5; border-radius: 9px;
                             CheckBox { x: 16px; y: 13px; height: 38px; width: 392px; text: Ui.acct-enable; checked <=> root.ssh;  enabled: !root.busy; }
                             Caption { x: 455px; y: 16px; width: 112px; text: Ui.acct-port; }
-                            LineEdit { x: 570px; y: 13px; width: 140px; height: 38px; enabled: root.ssh && !root.busy; text <=> root.port; input-type: number; }
+                            Field { x: 570px; y: 13px; width: 140px; height: 38px; enabled: root.ssh && !root.busy; text <=> root.port; input-type: number; }
                             Hint { x: 16px; y: 58px; width: 700px; height: 66px; text: Ui.acct-ssh-info; }
                         }
                     }
@@ -147,7 +151,7 @@ export component AccountPanel inherits Rectangle {
                 if root.panel == "keys" && (root.mode == "edit" || root.mode == "create"): Rectangle {
                     x: 26px; y: 76px; width: 732px; height: 405px;
                     Caption { x: 0; y: 0; width: 116px; text: Ui.acct-name; }
-                    LineEdit { x: 128px; y: 0; width: 258px; height: 36px; text <=> root.edit-name; read-only: root.mode != "create"; enabled: !root.busy; }
+                    Field { x: 128px; y: 0; width: 258px; height: 36px; text <=> root.edit-name; read-only: root.mode != "create"; enabled: !root.busy; }
                     Caption { x: 400px; y: 0; width: 108px; text: Ui.acct-shell; }
                     ComboBox { x: 513px; y: 0; width: 217px; height: 36px; model: root.shells; current-index <=> root.shell; enabled: !root.busy && !root.blocked && (root.mode == "create" || root.current.uid != "0"); }
                     if root.mode == "create": Hint { x: 0; y: 50px; width: 724px; height: 60px; text: Ui.acct-add-info; }
@@ -171,7 +175,7 @@ export component AccountPanel inherits Rectangle {
                             for item[n] in [root.current.login,root.current.private-path,root.current.public-path]: Rectangle {
                                 x: 14px; y: 45px + n * 39px; height: 32px; width: 700px;
                                 Caption { x: 0; width: 136px; text: [Ui.acct-alias,Ui.acct-private,Ui.acct-public][n]; }
-                                LineEdit { x: 142px; width: 554px; height: 32px; read-only: true; text: item != "" ? item : Ui.acct-not-created; }
+                                Field { x: 142px; width: 554px; height: 32px; read-only: true; text: item != "" ? item : Ui.acct-not-created; }
                             }
                             for item[n] in [root.current.private-path == "" ? Ui.create-key : Ui.reuse-key,Ui.acct-bind,Ui.acct-rotate,Ui.acct-unbind]: Button {
                                 x: 14px + n * 178px; y: 178px; height: 36px; width: 171px; text: item;
@@ -184,6 +188,7 @@ export component AccountPanel inherits Rectangle {
                                 enabled: !root.busy && root.current.pending-action != ""; clicked => {root.action("retry-key");}
                             }
                         }
+                        if root.can-mirror: Button { x: 400px; y: 364px; width: 143px; height: 36px; enabled: !root.busy; text: Ui.acct-mirrors; clicked => {root.action("mirrors");} }
                         if root.current.uid != "0": Button { x: 0; y: 364px; width: 175px; height: 36px; enabled: !root.busy; destructive: true; text: Ui.acct-delete; clicked => {root.action("delete");} }
                         if root.current.uid != "0" && !root.current.is-default: Button { x: 190px; y: 364px; width: 198px; height: 36px; enabled: !root.busy; text: Ui.acct-set-default; clicked => {root.action("default");} }
                     }
@@ -195,23 +200,32 @@ export component AccountPanel inherits Rectangle {
                     if root.mode == "retry-key": Rectangle {
                         Caption { x: 24px; y: 24px; width: 680px; font-weight: 600;
                             text: "UID " + root.current.uid + "   ·   " + (root.current.pending-action == "rotate" ? Ui.acct-rotate : root.current.pending-action == "bind" ? Ui.acct-bind : Ui.create-key); }
-                        LineEdit { x: 24px; y: 78px; width: 680px; height: 36px; read-only: true; text: root.current.fingerprint; }
-                        LineEdit { x: 24px; y: 130px; width: 680px; height: 36px; read-only: true; text: root.current.public-path; }
+                        Field { x: 24px; y: 78px; width: 680px; height: 36px; read-only: true; text: root.current.fingerprint; }
+                        Field { x: 24px; y: 130px; width: 680px; height: 36px; read-only: true; text: root.current.public-path; }
                         Hint { x: 24px; y: 185px; width: 680px; height: 90px; text: Ui.acct-resume-info; }
                     }
                     if root.mode == "bind": Rectangle {
                         Caption { x: 24px; y: 35px; width: 674px; text: Ui.acct-open; }
-                        LineEdit { x: 24px; y: 82px; width: 550px; height: 38px; text <=> root.filename; }
+                        Field { x: 24px; y: 82px; width: 550px; height: 38px; text <=> root.filename; }
                         Button { x: 588px; y: 82px; width: 112px; height: 38px; text: Ui.browse; enabled: !root.busy; clicked => {root.action("browse");} }
+                    }
+                    if root.mode == "mirrors" && root.can-mirror: Rectangle {
+                        x: 24px; y: 22px; width: 676px; height: 264px;
+                        Hint { width: parent.width; height: 56px; text: Ui.acct-mirrors-tip; }
+                        Caption { x: 0; y: 72px; width: 152px; text: "Node.js · fnm"; }
+                        NodeSource { x: 164px; y: 70px; width: 374px; height: 38px; current-index <=> root.node; enabled: !root.busy; }
+                        Caption { x: 0; y: 132px; width: 152px; text: "pnpm"; }
+                        PnpmSource { x: 164px; y: 130px; width: 374px; height: 38px; current-index <=> root.pnpm; enabled: !root.busy; }
+                        Button { x: 164px; y: 194px; width: 204px; height: 38px; text: Ui.acct-mirrors-reset; enabled: !root.busy; clicked => { root.node = 0; root.pnpm = 0; } }
                     }
                     if root.mode == "service": Rectangle {
                         Caption { x: 24px; y: 35px; width: 160px; text: Ui.acct-port; }
-                        LineEdit { x: 204px; y: 35px; width: 220px; height: 38px; text <=> root.port; input-type: number; }
+                        Field { x: 204px; y: 35px; width: 220px; height: 38px; text <=> root.port; input-type: number; }
                         Hint { x: 24px; y: 98px; width: 660px; height: 76px; text: Ui.acct-service-info; }
                     }
                     if root.dangerous: Hint { x: 24px; y: 28px; width: 684px; height: 78px; color: Theme.danger;
                         text: root.mode == "disable" ? Ui.acct-disable-info : root.mode == "delete" ? Ui.acct-delete-help : Ui.acct-unlink; }
-                    if root.mode == "delete": LineEdit { x: 24px; y: 134px; width: 440px; height: 38px; text <=> root.edit-name; placeholder-text: root.current.name; }
+                    if root.mode == "delete": Field { x: 24px; y: 134px; width: 440px; height: 38px; text <=> root.edit-name; placeholder-text: root.current.name; }
                     if root.mode == "clear": CheckBox { x: 24px; y: 134px; width: 680px; height: 38px; checked <=> root.checked; text: Ui.acct-erase; }
                     if root.pair: CheckBox { x: 24px; y: 26px; width: 680px; height: 36px; checked <=> root.checked; text: Ui.acct-require-pass; enabled: root.mode == "rotate" || root.current.private-path == ""; }
                     if root.pair && !root.checked: Hint { x: 24px; y: 86px; width: 650px; height: 86px;
@@ -236,7 +250,7 @@ export component AccountPanel inherits Rectangle {
                             for item[n] in [row.name,row.generated,row.private-path,row.public-path,row.login]: Rectangle {
                                 x: 16px; y: 38px + 41px*n; height: 34px; width: 680px;
                                 Caption { x: 0; width: 135px; text: [Ui.acct-name,Ui.acct-password,Ui.acct-private,Ui.acct-public,Ui.acct-alias][n]; }
-                                if n!=1: LineEdit { x: 138px; width: 445px; height: 34px; text: item != "" ? item : Ui.acct-not-created; read-only: true; }
+                                if n!=1: Field { x: 138px; width: 445px; height: 34px; text: item != "" ? item : Ui.acct-not-created; read-only: true; }
                                 if n==1: Rectangle {
                                     Caption { x: 138px; width: 404px;
                                         text: item != "" ? (reveal.revealed ? item : "••••••••••••••••") :
@@ -249,10 +263,10 @@ export component AccountPanel inherits Rectangle {
                             }
                         }
                     }
-                    if root.rows.length == 0 && !root.ready && !root.busy: LineEdit { x: 0; y: 94px; width: 712px; height: 36px; text: "wsl.exe -d " + root.instance; read-only: true; }
+                    if root.rows.length == 0 && !root.ready && !root.busy: Field { x: 0; y: 94px; width: 712px; height: 36px; text: "wsl.exe -d " + root.instance; read-only: true; }
                 }
                 Hint { x: 26px; y: 484px; width: 732px; height: 44px; color: root.failed ? Theme.danger : Theme.muted;
-                    text: root.busy && root.summary ? Ui.acct-progress : root.info != "" ? root.info : root.summary ? Ui.acct-export-info :
+                    text: root.info != "" ? root.info : root.busy && root.summary ? Ui.acct-progress : root.summary ? Ui.acct-export-info :
                         root.no-login && (root.mode == "edit" || root.mode == "create") ? Ui.acct-shell-warning : ""; }
                 if !root.summary: Button { x: 26px; y: 535px; width: 132px; height: 38px; text: root.mode == "list" || root.mode == "edit" ? Ui.back : Ui.cancel;
                     enabled: !root.busy; clicked => {root.action("close");} }

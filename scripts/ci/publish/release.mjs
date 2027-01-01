@@ -114,7 +114,7 @@ export async function publish(provider, { tag, commit }, files) {
   if (!release) {
     const body = [
       "Windows x64 · Unsigned / 未签名", `Source: ${commit}`, "",
-      "Download the ZIP and verify SHA256SUMS. / 建议下载完整 ZIP 并核对 SHA256SUMS。",
+      "Choose a program using README.md and verify SHA256SUMS. / 请根据 README.md 选择程序并核对 SHA256SUMS。",
       "", "```", manifest, "```",
     ].join("\n");
     console.log(`Creating release ${tag}`);
@@ -158,7 +158,7 @@ if (import.meta.main) {
   let stage = "checking repository and credentials";
   try {
     const remote = client(platform);
-    // Do not pass the platform token to git or unzip.
+    // Do not pass the platform token to git.
     delete process.env.GH_TOKEN;
     delete process.env.WSLCTL_GITEE_TOKEN;
     delete process.env.CNB_TOKEN;
@@ -167,6 +167,11 @@ if (import.meta.main) {
     const info = metadata(platform);
     stage = "verifying Windows bundle";
     const files = readBundle(info);
+    if (platform === "gitee") {
+      for (const [name, bytes] of files) {
+        if (bytes.length > 100_000_000) throw new ReleaseError(`${name} exceeds the Gitee 100M limit`);
+      }
+    }
     stage = "publishing the tag and release";
     const result = await publish(remote, info, files);
     console.log(`${platform} ${info.tag} ${result}: ${remote.releasesUrl}/tag/${info.tag}`);

@@ -35,13 +35,13 @@ fn unavailable(issue: &ComponentIssue) -> Failure {
         ("fnm", "network") => "base.fnm.network",
         ("fnm", "stalled") => "base.fnm.stalled",
         ("fnm", "builtin" | "cache") => "base.fnm.builtin",
-        ("node", _) => "base.node.install",
-        ("pnpm", _) => "base.pnpm.install",
         (_, "apt-removal") => "base.apt.removal-required",
         (_, "apt-missing") => "base.apt.missing",
         (_, "apt-network") => "base.apt.network",
         (_, "apt-timeout") => "base.apt.timeout",
         (_, "apt-mirror") => "base.apt.mirror",
+        ("node", _) => "base.node.install",
+        ("pnpm", _) => "base.pnpm.install",
         _ => "base.component-pending",
     };
     error("guest", code, explain(issue))
@@ -105,7 +105,17 @@ pub(super) fn apply(
     previous: Option<&Software>,
     issue: &ComponentIssue,
     c: &Catalog,
+    auto_defer: &mut std::collections::BTreeSet<String>,
 ) -> Result<bool> {
+    // A recoverable APT cache is independent of the Windows executable.
+    let mut offered = issue.clone();
+    if !crate::offline::available()
+        && issue.apt_issue().is_none()
+        && matches!(issue.id.as_str(), "fnm" | "ohmyzsh")
+    {
+        offered.offline = false;
+    }
+    let issue = &offered;
     let id = issue.id.as_str();
     let apt = issue.apt_issue().is_some();
     let index = SOFTWARE
@@ -125,6 +135,19 @@ pub(super) fn apply(
             .all(|i| !old.selection.has(i) || prior_missing.contains(i))
     });
     let mut reason = explain(issue).to_owned();
+    if apt && let Some(attempt) = sw.apt_attempts.get(id) {
+        let target = if let Some(name) = &attempt.failed_package {
+            format!("失败软件包 {name}")
+        } else if !attempt.targets.is_empty() {
+            format!(
+                "目标软件包 {}，具体失败包未确认",
+                attempt.targets.join(", ")
+            )
+        } else {
+            "具体失败包未确认".into()
+        };
+        reason = format!("{target}\n{reason}");
+    }
     if issue.offline && issue.reason != "baseline" {
         if apt {
             reason.push_str(" 本地 APT 包及全部依赖已通过校验。");
@@ -155,7 +178,20 @@ pub(super) fn apply(
     } else if !skip {
         reason.push_str(" 已登记的组件不可直接跳过。");
     }
-    let action = select(issue, sw, &reason, skip)?;
+    // Only this invocation can reuse an explicit skip for the same class of
+    // acquisition failure. Re-evaluate the receipt and dependency guard first.
+    let eligible = skip && issue.auto_deferrable();
+    let action = if eligible && auto_defer.contains(&issue.reason) {
+        "skip"
+    } else {
+        match select(issue, sw, &reason, skip)? {
+            "skip-similar" if eligible => {
+                auto_defer.insert(issue.reason.clone());
+                "skip"
+            }
+            choice => choice,
+        }
+    };
     let restore = apt && (action == "online" || action == "retry" && issue.reason != "apt-cache");
     let step = match action {
         "builtin" if issue.offline => {
@@ -173,6 +209,11 @@ pub(super) fn apply(
         }
         "skip" if skip => {
             *sw = next;
+            if apt
+                && let Some(event) = progress::apt_event("apt-deferred", &issue.packages.join(","))
+            {
+                progress::send(event);
+            }
             if id == "git" {
                 progress::send(Event::Stage("Git 待补装"))
             }
@@ -182,8 +223,18 @@ pub(super) fn apply(
             sw.offline.remove(id);
             sw.cached_packages.remove(id);
             sw.baseline.remove(id);
-            if id == "fnm" {
-                sw.sources.fnm = Some("github".into())
+            if !apt {
+                match id {
+                    "fnm" => sw.sources.fnm = Some("github".into()),
+                    "ohmyzsh" => sw.sources.ohmyzsh = Some("github".into()),
+                    "node" if sw.sources.node.as_deref() == Some("builtin") => {
+                        sw.sources.node = Some("official".into())
+                    }
+                    "pnpm" if sw.sources.pnpm.as_deref() == Some("builtin") => {
+                        sw.sources.pnpm = Some("official".into())
+                    }
+                    _ => {}
+                }
             }
             "component.retry"
         }
@@ -208,6 +259,8 @@ pub(super) fn results(sw: &Software) -> Value {
         let offline = sw.offline.contains(id)
             || sw.cached_packages.contains(id)
             || id == "fnm" && sw.sources.fnm.as_deref() == Some("builtin")
+            || id == "node" && sw.sources.node.as_deref() == Some("builtin")
+            || id == "pnpm" && sw.sources.pnpm.as_deref() == Some("builtin")
             || id == "ohmyzsh"
                 && sw
                     .ohmyzsh
@@ -215,6 +268,7 @@ pub(super) fn results(sw: &Software) -> Value {
                     .is_some_and(|s| s.starts_with("builtin:"));
         rows.push(
             json!({"id":id,"status":state,"offline":offline && state=="verified",
+            "apt":sw.apt_attempts.get(id),
             "reason":sw.deferred_reasons.get(id),"blockedBy":sw.blocked_by(id)}),
         );
     }

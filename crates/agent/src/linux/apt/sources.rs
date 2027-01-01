@@ -24,7 +24,10 @@ fn known_uri(uri: &str) -> bool {
         return false;
     };
     matches!(scheme, "http" | "https")
-        && (host == "mirrors.ustc.edu.cn" || host.ends_with(".debian.org"))
+        && (AptSource::ONLINE
+            .iter()
+            .any(|s| s.hosts().is_some_and(|(a, b)| host == a || host == b))
+            || host.ends_with(".debian.org"))
         && !host.contains(['@', ':'])
         && matches!(path.trim_end_matches('/'), "debian" | "debian-security")
 }

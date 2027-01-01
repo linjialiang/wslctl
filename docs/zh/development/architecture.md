@@ -1,6 +1,6 @@
 # 架构设计
 
-两个 Windows x64 程序共用 Rust 规划引擎，并分别内嵌为 x86-64 Linux musl 构建的静态程序。Windows 端负责待办与实例登记，Linux 助手在指定实例内执行有界请求。
+三个 Windows x64 程序共用 Rust 规划引擎，并分别内嵌为 x86-64 Linux musl 构建的静态程序。Windows 端负责待办与实例登记，Linux 助手在指定实例内执行有界请求。
 
 ## 模块职责
 

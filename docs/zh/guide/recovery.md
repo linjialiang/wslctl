@@ -26,6 +26,8 @@
 
 对于已经注册的待办实例，`recovery inspect-guest --distro Debian-work --json` 会启动实例，检查账号、锁、可用空间与 inode、APT 源、软件包审计及依赖。运行前请核对目标。
 
+若上次任务显示部分完成，核对 `packageResults` 中的失败包、目标包组和原因，再到[软件管理](software.md)补装待处理组件。暂缓选择只对当次任务生效，补装时会重新检查。选择内置资源的待办请使用原离线图形版继续。
+
 遇到 `base.apt.interrupted` 或 `ca-certificates` 故障，查看 `guestHealth.caPackageState`、`auditClean` 和 `aptResult`。即使证书文件存在，包配置事务仍可能没有完成。等待锁释放，安全腾出空间并核对模拟结果。请先备份，再确认工具提供的修复。禁止删除锁或绕过签名检查。确认软件包状态为 `installed`、审计干净、依赖检查通过后，以 `resume --yes` 继续原任务。
 
 账号尚未绑定时发生冲突，可按提示改名或跳过。跳过会保留发行版。独立执行 `configure` 中断后，使用原账号和参数再次执行。

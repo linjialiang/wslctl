@@ -273,6 +273,11 @@ impl Backend for WindowsManager {
         }
         Ok(())
     }
+    fn autostart(&self, item: &Instance) -> Option<bool> {
+        library::enabled(std::slice::from_ref(item))
+            .ok()
+            .map(|items| items.contains(&item.id))
+    }
     fn estimate(&self, i: &Instance) -> Result<u64> {
         let files = fs::read_dir(&i.location).map_err(|_| disk())?;
         let mut bytes = 0u64;

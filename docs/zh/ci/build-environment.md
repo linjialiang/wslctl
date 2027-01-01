@@ -40,6 +40,14 @@
 
 升级 fnm 时，对照上游发行信息核验 Linux x64 原始 ZIP，以新版本号命名并通过普通 Git 提交到 `scripts/ci/vendor/`。同步更新清单版本及摘要、资源脚本中的 ZIP 大小及源码摘要、`assets/fnm/` 中的对应源码和许可证，以及相关测试。
 
+## 离线资源
+
+运行 `node scripts/ci/setup/resources.mjs`，准备 Debian x64 离线安装所需的资源。文档构建工具和程序内置的运行时分别锁定版本。
+
+- 脚本先核验 `assets/offline/` 下的现有资源。可将 `WSLCTL_RUNTIME_CACHE` 指向预先保存完整原包的目录，文件名为 `node.tar.xz`、`pnpm.tgz` 和 `native.tgz`。后两者分别来自 pnpm 和同版本的 `@pnpm/exe.linux-x64`。显式缓存不完整时停止构建。
+- 缺少本地输入且未配置缓存时，Gitee 依次尝试 npmmirror、腾讯和上游。其他环境直接使用 Node.js 和 npm 官方源。构建检查包大小、Node.js SHA-256 和两个 npm 包的 SHA-512 SRI，再将原生依赖按 `xz -6 -T1` 重新压缩并校验输出摘要。版本更新时同步复核 `catalog/base.json`、资源脚本的预期大小、许可文件和测试。
+- 仅 `wslctl-offline.exe` 包含四种开发软件。微软 WSL 安装包单独下载。准备发行版时运行 `node scripts/ci/setup/wsl.mjs`，复核 `catalog/wsl.json` 中三个原包的地址、大小和摘要及新版本的内部包结构。流水线按已提交的清单生成下载说明。
+
 ## 本地隔离检查
 
 在已具备依赖的隔离构建机上，从仓库根目录执行以下命令。生成的包会标注为本地工作区构建。
@@ -50,4 +58,4 @@ bash scripts/ci/build/validate.sh
 node scripts/ci/package/bundle.mjs --local
 ~~~
 
-完整检查覆盖发布模拟、Rust 检查、文档检查和 Windows 构建。只需编译时使用 `bash scripts/ci/build/windows.sh`。脚本先编译 Linux 静态程序，再通过 `WSLCTL_AGENT` 将其绝对路径传给 Cargo。打包脚本检查 PE 架构、两个子系统、内嵌程序、ZIP 内容及 SHA-256 清单。产物位于 `dist/`。详见[版本发布流程](release.md)。
+完整检查覆盖发布模拟、Rust 检查、文档检查和 Windows 构建。只需编译时使用 `bash scripts/ci/build/windows.sh`。脚本先编译 Linux 静态程序，再通过 `WSLCTL_AGENT` 将其绝对路径传给 Cargo。打包脚本检查 PE 架构、两个子系统、共享助手、离线资源隔离、生成的 README 及 SHA-256 清单。产物位于 `dist/`。详见[版本发布流程](release.md)。

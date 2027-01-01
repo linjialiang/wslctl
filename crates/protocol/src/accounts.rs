@@ -24,11 +24,96 @@ pub struct Identity {
 #[serde(deny_unknown_fields)]
 pub enum Edit {
     Default { replace: Option<Identity> },
+    Mirrors { expected: Mirrors, desired: Mirrors },
     Shell(String),
     Password(String),
     DisablePassword,
     CheckDelete,
     Delete,
+}
+
+/// The account editor uses online choices only. An offline archive affects
+/// installation, never the user's future downloads.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Mirrors {
+    pub node: String,
+    pub pnpm: String,
+}
+impl Default for Mirrors {
+    fn default() -> Self {
+        Self {
+            node: "official".into(),
+            pnpm: "official".into(),
+        }
+    }
+}
+impl Mirrors {
+    pub fn new(node: &str, pnpm: &str) -> Option<Self> {
+        (wslctl_engine::MIRRORS.contains(&node) && wslctl_engine::PNPM_MIRRORS.contains(&pnpm))
+            .then(|| Self {
+                node: node.into(),
+                pnpm: pnpm.into(),
+            })
+    }
+    pub fn path(uid: u32) -> String {
+        format!("/var/lib/wslctl/user-mirrors-{uid}")
+    }
+    /// This file is sourced by login shells. Only emit fixed registry URLs,
+    /// never a URL or shell fragment from the request or a user's config file.
+    pub fn render(&self, user: &Identity) -> Option<String> {
+        Self::new(&self.node, &self.pnpm)?;
+        if !crate::ssh::valid_user(&user.name, user.uid)
+            || !crate::ssh::safe_home(&user.home, user.uid)
+        {
+            return None;
+        }
+        let mut script = format!(
+            "# wslctl {} {} {} {} {}\n",
+            user.uid, user.name, user.home, self.node, self.pnpm
+        );
+        let sources = wslctl_engine::Sources {
+            node: Some(self.node.clone()),
+            pnpm: Some(self.pnpm.clone()),
+            ..Default::default()
+        };
+        if self.node != "official" {
+            script.push_str(&format!(
+                "export FNM_NODE_DIST_MIRROR='{}'\n",
+                sources.node_url()
+            ));
+        }
+        if self.pnpm != "official" {
+            script.push_str(&format!(
+                "export pnpm_config_registry='{}/'\n",
+                sources.pnpm_url()
+            ));
+        }
+        Some(script)
+    }
+    pub fn read(user: &Identity, script: &str) -> Option<Self> {
+        if script.is_empty() {
+            return Some(Self::default());
+        }
+        let header = script
+            .lines()
+            .next()?
+            .split_ascii_whitespace()
+            .collect::<Vec<_>>();
+        let ["#", "wslctl", _, _, _, node, pnpm] = header[..] else {
+            return None;
+        };
+        let mirrors = Self::new(node, pnpm)?;
+        (mirrors.render(user)?.trim_end_matches('\n') == script.trim_end_matches('\n'))
+            .then_some(mirrors)
+    }
+}
+
+pub fn debian(os_release: &str) -> bool {
+    let mut ids = os_release
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("ID="));
+    matches!(ids.next(), Some("debian" | "\"debian\"" | "'debian'")) && ids.next().is_none()
 }
 
 pub fn valid_password(value: &str) -> bool {
@@ -93,6 +178,27 @@ pub fn users(passwd: &str) -> Option<Vec<Identity>> {
 mod tests {
     use super::*;
     const ROWS: &str = "root:x:0:0::/root:/bin/sh\nsvc:x:997:997::/home/svc:/bin/sh\nuser:x:1004:10::/home/user:/bin/false\nnobody:x:65534:9::/home/nobody:/bin/sh\nops:x:70000:10::/var/home/ops:/usr/sbin/nologin\n";
+    #[test]
+    fn mirrors_are_uid_bound_and_render_only_curated_user_overrides() {
+        let list = users(ROWS).unwrap();
+        let current = &list[1];
+        for node in wslctl_engine::MIRRORS {
+            for pnpm in wslctl_engine::PNPM_MIRRORS {
+                let choice = Mirrors::new(node, pnpm).unwrap();
+                let text = choice.render(current).unwrap();
+                assert_eq!(text.contains("FNM_NODE_DIST_MIRROR="), node != "official");
+                assert_eq!(text.contains("pnpm_config_registry="), pnpm != "official");
+                assert_eq!(Mirrors::read(current, text.trim_end()), Some(choice));
+                assert!(Mirrors::read(&list[0], &text).is_none());
+                assert!(Mirrors::read(current, &format!("{text}export X=1")).is_none());
+            }
+        }
+        assert!(Mirrors::new("builtin", "official").is_none());
+        assert!(Mirrors::new("official", "a; echo").is_none());
+        assert!(debian("ID=\"debian\"\nVERSION_ID=13"));
+        assert!(!debian("ID=ubuntu\nID_LIKE=debian"));
+        assert!(!debian("ID=debian\nID=other"));
+    }
     #[test]
     fn listing_and_login_have_different_requirements() {
         let result = users(ROWS).unwrap();

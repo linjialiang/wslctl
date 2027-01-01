@@ -317,7 +317,7 @@ fn launch(parameters: &str, wait: bool, hidden: bool) -> Result<u8> {
     }
 }
 
-pub fn microsoft(path: &Path) -> bool {
+pub fn microsoft(path: &Path, offline: bool) -> bool {
     let name = wide(path.as_os_str());
     let mut file = WINTRUST_FILE_INFO {
         cbStruct: size_of::<WINTRUST_FILE_INFO>() as u32,
@@ -331,6 +331,11 @@ pub fn microsoft(path: &Path) -> bool {
         dwUnionChoice: WTD_CHOICE_FILE,
         Anonymous: WINTRUST_DATA_0 { pFile: &mut file },
         dwStateAction: WTD_STATEACTION_VERIFY,
+        dwProvFlags: if offline {
+            WTD_CACHE_ONLY_URL_RETRIEVAL
+        } else {
+            0
+        },
         ..Default::default()
     };
     let mut action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
@@ -407,7 +412,7 @@ pub fn set_stop(stop: bool) {
     STOP.store(stop, Ordering::Relaxed);
 }
 pub fn stopped() -> bool {
-    STOP.load(Ordering::Relaxed)
+    STOP.load(Ordering::Relaxed) || crate::network::cancelled()
 }
 pub fn checkpoint() -> Result<()> {
     if stopped() {
@@ -538,10 +543,18 @@ fn pick(owner: isize, folder: bool) -> Result<Option<String>> {
                 dialog.SetOptions(common | FOS_PICKFOLDERS)?;
             } else {
                 dialog.SetOptions(common | FOS_FILEMUSTEXIST)?;
-                dialog.SetFileTypes(&[Common::COMDLG_FILTERSPEC {
-                    pszName: w!("Microsoft WSL x64 MSI"),
-                    pszSpec: w!("*.msi"),
-                }])?;
+                let filter = if crate::offline::available() {
+                    Common::COMDLG_FILTERSPEC {
+                        pszName: w!("Microsoft WSL x64"),
+                        pszSpec: w!("*.msi;*.msixbundle"),
+                    }
+                } else {
+                    Common::COMDLG_FILTERSPEC {
+                        pszName: w!("Microsoft WSL x64 MSI"),
+                        pszSpec: w!("*.msi"),
+                    }
+                };
+                dialog.SetFileTypes(&[filter])?;
             }
             if let Err(e) = dialog.Show(Some(HWND(owner as _))) {
                 if e.code().0 as u32 == 0x800704c7 {

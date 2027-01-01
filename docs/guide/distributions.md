@@ -19,13 +19,13 @@ Choose a local fixed disk and an empty or absent folder. Avoid directory links a
 
 - **Managed Debian** creates a WSL 2 instance and checks the registration, architecture and actual Debian release. Debian 13 corresponds to trixie. A different supported release needs confirmation. Review the account, [APT source](network.md) and [components](software.md). `--components none` still prepares the required base.
 - **Distribution only** skips user and software setup. The distribution may prompt for a new user on first launch.
-- **Another distribution** uses WSL native installation. The wizard also supports local accounts on these external instances.
+- **Another distribution** uses WSL native installation. After first-run initialization, [create accounts, set passwords and keys, and configure SSH](ssh.md) manually on these external instances. Debian developer tools and per-user mirror setup are skipped.
 
 After review, replace `--dry-run` with `--yes` for the chosen plan only. List the result with `instances --json`. If registration may have succeeded, [inspect the pending task](recovery.md) before retrying.
 
 ## Accounts and SSH in the wizard
 
-Choose a default username and enter any additional users separated by commas. The wizard generates a random password for each new user and preserves existing passwords. A local root password is optional. **Enable SSH shortcuts** is selected by default and sets up keys and aliases on supported distributions. The default port is 22. Choose a free alternative if another service uses it. Root uses key-only SSH authentication. If the distribution requires first-run setup, run `wsl.exe -d Ubuntu-lab` with the correct instance name in a regular terminal. Complete its prompts and retry setup in the wizard.
+For managed Debian, choose a default username and enter any additional users separated by commas. The wizard generates a random password for each new user and preserves existing passwords. A local root password is optional. **Enable SSH shortcuts** is selected by default and sets up keys and aliases on supported distributions. The default port is 22. Choose a free alternative if another service uses it. Root uses key-only SSH authentication. If the distribution requires first-run setup, run `wsl.exe -d Ubuntu-lab` with the correct instance name in a regular terminal. Complete the prompts and return to **Accounts**.
 
 The completion panel lists accounts, key paths and commands such as `ssh debian-work-dev`. Only passwords assigned during this setup are available. Copy a field, copy everything or export a CSV before clicking **I understand**. If setup is interrupted, open My instances to review unacknowledged credentials. Acknowledging clears the temporary credentials.
 

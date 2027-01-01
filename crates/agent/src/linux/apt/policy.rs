@@ -203,12 +203,14 @@ impl Scope {
             .unwrap_or_else(|| Path::new("/var/lib/apt/lists"));
         for (suffix, label) in REPOS {
             detail(label);
-            let (host, repo) = match (req.apt_source, suffix) {
-                (AptSource::Ustc, "-security") => ("mirrors.ustc.edu.cn", "debian-security"),
-                (AptSource::Ustc, _) => ("mirrors.ustc.edu.cn", "debian"),
-                (AptSource::Official, "-security") => ("security.debian.org", "debian-security"),
-                (AptSource::Official, _) => ("deb.debian.org", "debian"),
-                _ => return Err(io::Error::other(SourceConflict)),
+            let (archive, security) = req
+                .apt_source
+                .hosts()
+                .ok_or_else(|| io::Error::other(SourceConflict))?;
+            let (host, repo) = if suffix == "-security" {
+                (security, "debian-security")
+            } else {
+                (archive, "debian")
             };
             let suite = format!("{code}{suffix}");
             let index = lists.join(format!("{host}_{repo}_dists_{suite}_InRelease"));
@@ -248,7 +250,7 @@ impl Scope {
             // Only missing essentials can block the repository transaction.
             // Check optional candidates immediately before their own install.
             if !candidate(&policy, name) {
-                detail(&format!("pkg-{name}"));
+                candidate_failure(name);
                 return Err(io::Error::other(PackageMissing));
             }
         }
@@ -489,7 +491,7 @@ mod tests {
     #[test]
     fn all_apt_processes_share_the_selected_source() {
         let mut req = Request::default();
-        for source in [AptSource::Keep, AptSource::Ustc, AptSource::Official] {
+        for source in std::iter::once(AptSource::Keep).chain(AptSource::ONLINE) {
             req.apt_source = source;
             let cmd = Scope::active(&req).cmd("/usr/bin/apt").unwrap();
             for flag in [

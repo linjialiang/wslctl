@@ -856,7 +856,7 @@ fn install_preview_selects_each_download_source_without_writing_settings() {
             "--components",
             "pnpm",
             "--fnm-source",
-            "builtin",
+            "github",
             "--node-source",
             "npmmirror",
             "--pnpm-source",
@@ -868,7 +868,7 @@ fn install_preview_selects_each_download_source_without_writing_settings() {
     );
     assert_eq!(
         out["plan"]["downloadSources"],
-        serde_json::json!({"fnm":"builtin","node":"npmmirror","pnpm":"tencent"})
+        serde_json::json!({"fnm":"github","node":"npmmirror","pnpm":"tencent"})
     );
 }
 #[test]

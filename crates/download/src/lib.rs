@@ -45,14 +45,37 @@ pub struct Msi {
     pub size: u64,
     pub sha256: String,
 }
-/// Microsoft's official x64 asset metadata, pinned for offline selection.
-/// https://api.github.com/repos/microsoft/WSL/releases/tags/3.0.5
+/// The three official assets are refreshed together with the release handbook.
+#[derive(Deserialize)]
+pub struct RuntimeAsset {
+    pub name: String,
+    pub url: String,
+    pub size: u64,
+    pub sha256: String,
+}
+#[derive(Deserialize)]
+pub struct RuntimePins {
+    pub version: String,
+    pub assets: [RuntimeAsset; 3],
+}
+pub fn runtime_pins() -> &'static RuntimePins {
+    static PINS: std::sync::OnceLock<RuntimePins> = std::sync::OnceLock::new();
+    PINS.get_or_init(|| {
+        serde_json::from_str(include_str!("../../../catalog/wsl.json")).expect("WSL manifest")
+    })
+}
 pub fn bundled_msi() -> Msi {
+    let pin = &runtime_pins().assets[0];
+    let v = runtime_pins()
+        .version
+        .split('.')
+        .map(|x| x.parse::<u32>().unwrap())
+        .collect::<Vec<_>>();
     Msi {
-        version: [3, 0, 5],
-        url: "https://github.com/microsoft/WSL/releases/download/3.0.5/wsl.3.0.5.0.x64.msi".into(),
-        size: 367_788_032,
-        sha256: "2313efc5873e3f8552f42e77f950fabd913c0289078fa89d2100f3421a525eaa".into(),
+        version: v.try_into().expect("WSL version"),
+        url: pin.url.clone(),
+        size: pin.size,
+        sha256: pin.sha256.clone(),
     }
 }
 pub fn msi_release(raw: &[u8]) -> Result<Msi> {
@@ -190,7 +213,7 @@ pub mod https {
     pub use route::Route;
     use route::{Request, send};
 
-    fn run<T>(future: impl Future<Output = Result<T>>, stopped: fn() -> bool) -> Result<T> {
+    fn run<T>(future: impl Future<Output = Result<T>>, stopped: impl Fn() -> bool) -> Result<T> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -297,6 +320,14 @@ pub mod https {
 
     /// Single read-only request with a total deadline and per-resource bounds.
     pub fn probe(route: &impl Route, url: &str, kind: Probe) -> Result<Vec<u8>> {
+        probe_until(route, url, kind, || false)
+    }
+    pub fn probe_until(
+        route: &impl Route,
+        url: &str,
+        kind: Probe,
+        stopped: impl Fn() -> bool,
+    ) -> Result<Vec<u8>> {
         run(
             async {
                 let r = send(route, url, Request::Probe(kind)).await?;
@@ -309,7 +340,7 @@ pub mod https {
                     Probe::Head => Ok(vec![]),
                 }
             },
-            || false,
+            stopped,
         )
     }
     /// Bound both time and data even if a server ignores the Range header.
@@ -323,9 +354,27 @@ pub mod https {
         archive: bool,
         token: Option<&str>,
     ) -> Result<Vec<u8>> {
+        registry_sample_until(route, url, archive, token, || false)
+    }
+    // Registry probes already verify the manifest before sampling a layer.
+    // Keep the payload small enough for slower mirrors in the same time budget.
+    pub fn sample_limit(url: &str) -> usize {
+        if url.contains("/v2/gitea/gitea/blobs/") {
+            64 * 1024
+        } else {
+            512 * 1024
+        }
+    }
+    pub fn registry_sample_until(
+        route: &impl Route,
+        url: &str,
+        archive: bool,
+        token: Option<&str>,
+        stopped: impl Fn() -> bool,
+    ) -> Result<Vec<u8>> {
         run(
             async {
-                let limit = 512 * 1024;
+                let limit = sample_limit(url);
                 let mut r = send(route, url, Request::Sample { archive, token }).await?;
                 if !(r.status() == reqwest::StatusCode::OK
                     || archive && r.status() == reqwest::StatusCode::PARTIAL_CONTENT)
@@ -345,7 +394,7 @@ pub mod https {
                 nonempty(data.len() as u64)?;
                 Ok(data)
             },
-            || false,
+            stopped,
         )
     }
     pub fn msi(

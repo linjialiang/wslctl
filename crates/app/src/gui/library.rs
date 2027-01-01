@@ -74,21 +74,31 @@ fn online(ui: &Wizard) {
         ui.set_platform_state(PlatformState::Restart);
         return;
     }
+    ui.set_local_ready(false);
     catalog::begin(ui);
+    let seq = ui.get_probe_generation().wrapping_add(1);
+    ui.set_probe_generation(seq);
+    let guard = repair::register(ui);
     let weak = ui.as_weak();
     thread::spawn(move || {
         let mut detected = None;
-        let result = library::catalog(|action| {
-            detected = Some(action);
-            if matches!(action, wslctl_windows::runtime::Action::Reuse(_)) {
-                let _ = weak.upgrade_in_event_loop(move |ui| {
-                    if ui.get_page() == 14 {
-                        catalog::detected(&ui, action);
-                    }
-                });
-            }
+        let result = guard.run(|| {
+            library::catalog(|action| {
+                detected = Some(action);
+                if matches!(action, wslctl_windows::runtime::Action::Reuse(_)) {
+                    let _ = weak.upgrade_in_event_loop(move |ui| {
+                        if ui.get_page() == 14 && ui.get_probe_generation() == seq {
+                            catalog::detected(&ui, action);
+                        }
+                    });
+                }
+            })
         });
         let _ = weak.upgrade_in_event_loop(move |ui| {
+            if guard.cancelled() || ui.get_probe_generation() != seq {
+                return;
+            }
+            repair::finish(&ui);
             if ui.get_page() != 14 {
                 ui.set_querying(false);
                 return;
@@ -126,6 +136,20 @@ pub(super) fn restore(ui: &Wizard, saved: wizard::PlatformResume, login: Option<
     ui.set_platform_verifying(saved.update == wslctl_storage::RuntimeUpdate::Verify);
     ui.set_platform_resumed(true);
     ui.set_platform_force(true);
+    ui.set_features_done(true);
+    let source = if saved.offline && !ui.get_platform_verifying() {
+        ui.set_platform_source(2);
+        let Some(source) =
+            library::bundle_near_executable().and_then(|file| Source::parse(&file).ok())
+        else {
+            message(ui, "请重新选择离线运行时安装包。", false);
+            return;
+        };
+        ui.set_platform_source(4);
+        source
+    } else {
+        Source::Native
+    };
     let Some(token) = login else {
         return;
     };
@@ -137,7 +161,7 @@ pub(super) fn restore(ui: &Wizard, saved: wizard::PlatformResume, login: Option<
                 update: true,
                 continuation: Some(token),
             },
-            Source::Native,
+            source,
             "正在继续重启后的 WSL 平台更新…",
         );
         return;
@@ -161,10 +185,62 @@ pub(super) fn restore(ui: &Wizard, saved: wizard::PlatformResume, login: Option<
 }
 pub(super) fn open(ui: &Wizard) {
     init(ui);
-    online(ui);
+    inspect_platform(ui);
+}
+
+fn inspect_platform(ui: &Wizard) {
+    if !ui.get_restart_hint().is_empty() {
+        ui.set_platform_state(PlatformState::Restart);
+        return;
+    }
+    catalog::begin(ui);
+    ui.set_features_done(false);
+    ui.set_platform_resumed(false);
+    let weak = ui.as_weak();
+    let seq = ui.get_probe_generation().wrapping_add(1);
+    ui.set_probe_generation(seq);
+    let guard = repair::register(ui);
+    thread::spawn(move || {
+        let state = guard.run(library::platform);
+        let bundle = library::bundle_near_executable().is_some();
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            if guard.cancelled() || ui.get_probe_generation() != seq || ui.get_page() != 14 {
+                return;
+            }
+            repair::finish(&ui);
+            ui.set_querying(false);
+            if wslctl_windows::offline::available() {
+                ui.set_platform_source(if bundle { 4 } else { 2 });
+            }
+            match state {
+                Ok((enabled, action)) => {
+                    ui.set_features_done(enabled);
+                    if enabled {
+                        catalog::detected(&ui, action);
+                        if let wslctl_windows::runtime::Action::Reuse(v) = action {
+                            if v < wslctl_windows::runtime::offline_version() {
+                                ui.set_platform_state(PlatformState::Outdated);
+                            } else if wslctl_windows::offline::available() {
+                                ui.set_local_ready(true);
+                            } else {
+                                online(&ui);
+                            }
+                        }
+                    } else {
+                        ui.set_platform_state(PlatformState::Missing);
+                    }
+                }
+                Err(e) => {
+                    ui.set_features_done(e.reason == "library.update-required");
+                    catalog::finish(&ui, Err(e));
+                }
+            }
+        });
+    });
 }
 fn init(ui: &Wizard) {
     ui.set_page(14);
+    ui.set_local_ready(false);
     ui.set_install_draft(false);
     ui.set_configuring(false);
     ui.set_preferred("".into());
@@ -186,13 +262,29 @@ fn work(ui: &Wizard, req: Request, source: Source, status: &str) {
     ui.invoke_reset_clock();
     ui.set_download(-1.);
     ui.set_status("".into());
+    if ui.get_querying() {
+        ui.invoke_cancel_probe();
+    }
+    let guard = matches!(req, Request::Scan { .. }).then(|| repair::begin(ui));
     ui.set_scanning(true);
     message(ui, status, false);
     let weak = ui.as_weak();
     thread::spawn(move || {
-        let result =
-            wslctl_windows::runtime::with_options(source, None, || library::execute(req, false));
-        let _ = weak.upgrade_in_event_loop(move |ui| finished(&ui, result));
+        let execute =
+            || wslctl_windows::runtime::with_options(source, None, || library::execute(req, false));
+        let result = match &guard {
+            Some(g) => g.run(execute),
+            None => execute(),
+        };
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            if let Some(guard) = guard {
+                if guard.cancelled() {
+                    return;
+                }
+                repair::finish(&ui);
+            }
+            finished(&ui, result);
+        });
     });
 }
 fn finished(ui: &Wizard, result: Result<serde_json::Value>) {
@@ -231,7 +323,20 @@ fn finished(ui: &Wizard, result: Result<serde_json::Value>) {
             return message(ui, &format!("{}  [{}]", e.message, e.reason), true);
         }
     };
-    if let Some(entries) = v["disks"].as_array() {
+    if v["featuresEnabled"] == true {
+        inspect_platform(ui);
+    } else if v["offlineRuntime"] == true {
+        catalog::clear(ui);
+        ui.set_platform_force(false);
+        ui.set_platform_verifying(false);
+        ui.set_platform_resumed(false);
+        ui.set_features_done(true);
+        ui.set_local_ready(true);
+        if let Ok(version) = serde_json::from_value::<[u32; 3]>(v["runtime"].clone()) {
+            catalog::detected(ui, wslctl_windows::runtime::Action::Reuse(version));
+        }
+        message(ui, "", false);
+    } else if let Some(entries) = v["disks"].as_array() {
         let values = |key: &str| {
             model(
                 entries
@@ -283,15 +388,6 @@ fn finished(ui: &Wizard, result: Result<serde_json::Value>) {
             clear_disks(ui);
             format!("已关联 {name}。启动前请检查默认用户和服务配置。可到「我的实例」设置自启。")
         } else {
-            if let Some(id) = v["registration"].as_str() {
-                super::keys::finish(
-                    ui,
-                    &name,
-                    id,
-                    v["target"]["location"].as_str().unwrap_or(""),
-                    true,
-                );
-            }
             format!("已安装 {name}。请在「我的实例」中管理账号和 SSH。")
         };
         message(ui, &text, false);
@@ -324,6 +420,7 @@ fn action(ui: &Wizard, op: &str) -> Result<()> {
             ui.set_library_index(0);
             generate(ui);
             if !linking
+                && !ui.get_local_ready()
                 && !ui.get_querying()
                 && ui.get_debians().row_count() + ui.get_others().row_count() == 0
             {
@@ -348,13 +445,32 @@ fn action(ui: &Wizard, op: &str) -> Result<()> {
                 clear_disks(ui);
             }
         }
+        "inspect" => inspect_platform(ui),
         "online" => online(ui),
         "settings" if ui.get_platform_state() == PlatformState::Ready && !ui.get_querying() => {
             ui.set_platform_settings(true);
         }
         "return" => ui.set_platform_settings(false),
         "prepare" | "force-update" if ui.get_administrator() && ui.get_can_prepare() => {
+            if !ui.get_features_done() {
+                work(
+                    ui,
+                    Request::Features {
+                        reopen: ui.get_platform_auto(),
+                    },
+                    Source::Native,
+                    "正在检查 Windows 功能和 WSL 运行时…",
+                );
+                return Ok(());
+            }
             let source = match ui.get_platform_source() {
+                4 if wslctl_windows::offline::available() => {
+                    let Some(file) = library::bundle_near_executable() else {
+                        ui.set_platform_source(2);
+                        return Err(crate::bad("请重新选择离线运行时安装包。"));
+                    };
+                    Source::parse(&file)?
+                }
                 1 => Source::Github,
                 2 => {
                     let Some(owner) = runtime::window_handle(ui) else {
@@ -368,7 +484,10 @@ fn action(ui: &Wizard, op: &str) -> Result<()> {
                 3 => Source::Web,
                 _ => Source::Native,
             };
-            let update = op == "force-update" || ui.get_platform_force() || source == Source::Web;
+            let update = ui.get_platform_state() == PlatformState::Outdated
+                || op == "force-update"
+                || ui.get_platform_force()
+                || source == Source::Web;
             if update {
                 catalog::clear(ui);
                 ui.set_platform_force(true);
@@ -428,9 +547,6 @@ fn action(ui: &Wizard, op: &str) -> Result<()> {
                     ui.set_install_root(root);
                     ui.invoke_manage("debian-settings".into());
                 } else {
-                    if super::keys::offer(ui, &target, Some(&choice)) {
-                        return Ok(());
-                    }
                     work(
                         ui,
                         Request::Native {

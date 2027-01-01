@@ -6,28 +6,45 @@
 
 ## 下载与校验
 
-在 GitHub、Gitee 或 CNB 的 wslctl 仓库中打开**发行版（Releases）**，试用候选版时，请在预发布列表中查找对应标签。从同一发行版下载 `wslctl-<版本>-windows-x64.zip` 和 `SHA256SUMS`。建议使用完整 ZIP。用命令行设置登录自启时，两个程序需放在同一目录。局域网 Gitea 仅托管源码。
+在 GitHub、Gitee 或 CNB 的 wslctl 仓库打开**发行版（Releases）**。候选版在预发布列表中。按需下载程序，以及**同一平台、同一版本**的 `README.md` 和 `SHA256SUMS`。平台自动生成的源码包仅用于获取源码。
 
-在下载目录运行第一条命令，确认 ZIP 的摘要与清单一致后再解压。进入解压目录运行后两条，逐一核对程序摘要。任何摘要不匹配时请停止。请核对发行说明中的签名状态。
+| 文件 | 用途 |
+| --- | --- |
+| `wslctl.exe` | 精简图形版，在线安装开发工具 |
+| `wslctl-offline.exe` | 离线图形版，内置 fnm、Oh My Zsh、Node.js 长期支持版和 pnpm，可分别选用 |
+| `wslctl-cli.exe` | 精简命令行版，支持自动化、标准输入、退出码与 JSON |
+
+在下载目录打开 PowerShell，按文件名逐一对照 `SHA256SUMS` 中的完整摘要。这些程序未签名，请先核对发布账号、仓库和标签。来源不明或摘要不符时停止。
 
 ~~~powershell
-$archive = Read-Host "ZIP"
-certutil -hashfile "$archive" SHA256
-certutil -hashfile wslctl.exe SHA256
-certutil -hashfile wslctl-cli.exe SHA256
+Get-FileHash .\wslctl*.exe, .\README.md -Algorithm SHA256
 ~~~
+
+用命令行设置登录自启需在同目录保留一个图形版。离线图形版使用另行下载的 WSL 安装包。启用 Windows 功能、获取发行版、安装 APT 依赖和拉取容器镜像仍可能需要网络。
+
+## WSL 运行时
+
+将原名不变的双架构包或 x64 MSI 放在 `wslctl-offline.exe` 同目录，或在[安装第 2 步](docs/zh/guide/platform.md)浏览选择。
+
+只需选择一个与设备匹配的包。下表链接指向离线版可核验的微软原始文件，摘要见发布附件 `README.md`。查看后续版本请访问[微软 WSL 最新正式版](https://github.com/microsoft/WSL/releases/latest)。
+
+| 下载微软官方安装包 | 适用设备与用法 |
+| --- | --- |
+| [x64 MSI](https://github.com/microsoft/WSL/releases/download/3.0.5/wsl.3.0.5.0.x64.msi) | Intel 或 AMD 的 x64 Windows。只需要在本机安装时，下载这个文件更小 |
+| [ARM64 MSI](https://github.com/microsoft/WSL/releases/download/3.0.5/wsl.3.0.5.0.arm64.msi) | Windows on Arm 设备手动安装。wsl 管家程序只支持 Windows x64 |
+| [x64 + ARM64 MSIXBundle](https://github.com/microsoft/WSL/releases/download/3.0.5/Microsoft.WSL_3.0.5.0_x64_ARM64.msixbundle) | 两种架构共用的安装包，适合跨设备保留一份。wsl 管家只使用其中的 x64 安装程序 |
 
 ## 首次使用
 
 准备 Windows 10/11 x64（内部版本 19041 及以上）、硬件虚拟化、网络连接和至少 4 GiB 目标磁盘空间。变更 Windows 功能前请保存工作，启用功能与更新平台可能需要管理员授权和重启。
 
-1. 双击 `wslctl.exe`，在右上角的语言下拉菜单中选择**简体中文**。向导会为当前 Windows 账号保存语言选择。
-2. 在左侧栏选择**安装前检查**。按提示准备 WSL 平台，再选择发行版、未使用的名称和本地目录。
+1. 双击选定的图形程序，在右上角的语言下拉菜单中选择**简体中文**。向导会为当前 Windows 账号保存语言选择。
+2. 在左侧栏选择**安装前检查**。按向导依次启用 Windows 功能、确认或更新 WSL 运行时、选择发行版，最后配置 Debian 开发环境。
 3. 在**设置**中核对安装根目录、备份目录、代理及下载源。点击标题栏的网络按钮，查看或切换 [WSL 2 网络模式](docs/zh/guide/instances.md)。
 4. 创建受管 Debian 时，核对 Linux 账号、软件源和组件后确认。重启续装期间请保留程序原位置。
 5. 设置[账号和 SSH 快捷登录](docs/zh/guide/ssh.md)。默认使用端口 22，多实例请分别选择可用端口。确认安装完成前请妥善保存一次性账号信息，导出的 CSV 含明文密码。
 
-新装 Git 时，日常账号默认以**明文**保存 HTTPS 凭据，可取消此选项。需要自建代码服务时，单独勾选 [Gitea](docs/zh/guide/software.md)，向导会自动带入本地 Docker Engine。[Docker Hub 镜像源](docs/zh/guide/network.md)默认使用官方源，各实例也可单独选择 DaoCloud 或 1ms。
+新装 Git 时，日常账号默认以**明文**保存 HTTPS 凭据，可取消此选项。需要自建代码服务时，单独勾选 [Gitea](docs/zh/guide/software.md)，向导会自动带入本地 Docker Engine。[Docker Hub 镜像源](docs/zh/guide/network.md)默认使用官方源，也可为各实例单独选择五个镜像之一。
 
 自动化使用 `wslctl-cli.exe`。每次运行默认为英文，可单独指定中文。先进行只读检测和预览。
 

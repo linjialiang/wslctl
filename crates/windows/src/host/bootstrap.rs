@@ -51,6 +51,16 @@ fn local_copy(path: &str) -> Result<tempfile::TempPath> {
         .suffix(".msi")
         .tempfile()
         .map_err(local_error)?;
+    if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("msixbundle"))
+    {
+        if metadata.len() != download::runtime_pins().assets[2].size {
+            return Err(DIGEST);
+        }
+        crate::msix::extract(source, &mut out, native::checkpoint)?;
+        return Ok(out.into_temp_path());
+    }
     let mut buf = vec![0u8; 256 * 1024];
     loop {
         native::checkpoint()?;
@@ -79,6 +89,15 @@ impl Windows<'_> {
         loop {
             native::checkpoint()?;
             let result = match step {
+                _ if step != RuntimeUpdate::Verify
+                    && crate::offline::available()
+                    && matches!(source, Source::Local(_)) =>
+                {
+                    let Source::Local(ref path) = source else {
+                        unreachable!()
+                    };
+                    return self.offline_runtime(path);
+                }
                 RuntimeUpdate::Verify => policy::update_result(0, verify_updated),
                 _ if crate::preferences::load()?.controlled()? => {
                     let local = if let Source::Local(path) = &source {
@@ -91,8 +110,7 @@ impl Windows<'_> {
                         _ => Ok(Outcome::UpdateRestart),
                     })
                 }
-                RuntimeUpdate::Required => run_update(UpdateCommand::Native),
-                RuntimeUpdate::Retry => match &source {
+                RuntimeUpdate::Required | RuntimeUpdate::Retry => match &source {
                     Source::Native => run_update(UpdateCommand::Native),
                     Source::Web => run_update(UpdateCommand::Web),
                     Source::Github | Source::Local(_) => {
@@ -125,10 +143,6 @@ impl Windows<'_> {
                     ) =>
                 {
                     crate::diagnostics::runtime_failure(e.reason);
-                    if step == RuntimeUpdate::Required && source != Source::Native {
-                        step = RuntimeUpdate::Retry;
-                        continue;
-                    }
                     if !self.wizard {
                         return Err(e);
                     }
@@ -142,11 +156,27 @@ impl Windows<'_> {
             }
         }
     }
+    fn offline_runtime(&self, path: &str) -> Result<Outcome> {
+        if let Action::Reuse(v) = policy::plan(installed_runtime()?)?
+            && v >= download::bundled_msi().version
+        {
+            return Ok(Outcome::Ready(v));
+        }
+        self.install_msi(Some(path), true).map(|out| match out {
+            Outcome::Restart(_) => Outcome::UpdateRestart,
+            other => other,
+        })
+    }
     pub(super) fn prepare_runtime(&self) -> Result<Outcome> {
         let mut source = policy::selected();
         loop {
             native::checkpoint()?;
             stage("查询本机 WSL 版本");
+            if let Source::Local(ref path) = source
+                && crate::offline::available()
+            {
+                return self.offline_runtime(path);
+            }
             let action = policy::plan(runtime()?)?;
             if let Action::Reuse(v) = action {
                 stage("复用本机 WSL 运行时");
@@ -239,6 +269,9 @@ impl Windows<'_> {
         }
         let digest = format!("{:x}", hash.finalize());
         if local.is_some() && (size != expected.size || digest != expected.sha256) {
+            if crate::offline::available() {
+                return Err(DIGEST);
+            }
             expected = self.latest_msi()?;
             stage("核对 WSL x64 MSI 大小与 SHA-256");
         }
@@ -247,7 +280,7 @@ impl Windows<'_> {
         }
         stage("验证 Microsoft 安装包签名");
         native::checkpoint()?;
-        if !native::microsoft(&file) {
+        if !native::microsoft(&file, local.is_some() && crate::offline::available()) {
             return Err(error(
                 "runtime",
                 "windows.signature",
@@ -256,7 +289,9 @@ impl Windows<'_> {
         }
         // Version may have changed during the download. Never downgrade.
         if let Action::Reuse(v) = policy::plan(installed_runtime()?)?
-            && (!repair || v > expected.version)
+            && (!repair
+                || v > expected.version
+                || (local.is_some() && crate::offline::available() && v == expected.version))
         {
             stage("复用本机 WSL 运行时");
             return Ok(Outcome::Ready(v));

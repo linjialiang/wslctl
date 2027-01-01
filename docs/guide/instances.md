@@ -29,7 +29,7 @@ Replace `auto` with a mode from the table to select it directly. The original `n
 
 ## Inspect an instance
 
-In **My instances**, select **Manage** on the relevant row to start or stop the instance, inspect its details, manage accounts, change sign-in startup or back up the instance. Windows can reuse a name after removal. wslctl verifies the registration ID, version, account and location before applying changes.
+In **My instances**, review the total number of instances and the running and stopped counts. Select **Refresh** to update the list, then choose **Manage** on the relevant row to start or stop the instance, inspect its details, manage [accounts](ssh.md), change sign-in startup or [back it up](backup.md). Windows can reuse a name after removal. wslctl verifies the registration ID, version, account and location before applying changes.
 
 **Restart instances** appears to the left of **Refresh**. Save your work and review the list before confirming. Each listed instance stops and starts in turn, interrupting its processes and sessions. Stopped, linked, protected and unidentified instances are skipped. If no eligible instance is running, the button is disabled. Review the individual results if a step fails.
 
@@ -40,7 +40,7 @@ The default distribution and sign-in startup settings are preserved. This action
 | Managed | Review the installation record, check the guest and add software |
 | External | Manage as a separate distribution, with extra confirmation for removal |
 | Restored | Keep the new registration separate from its source |
-| Linked | Back up the original disk. Individual removal is blocked, bulk removal skips it and platform purge is blocked |
+| Linked | Back up the original disk. Its registration blocks instance removal and WSL removal |
 | Protected or unknown | Investigate ownership before attempting changes |
 
 WSL DevKit has a separate state directory. Continue its pending tasks and manage its keys with that program. Ordinary DevKit distributions appear as external. Preserve DevKit's original disk protection records so wslctl can recognize previously linked disks. If identity or protection is uncertain, stop and verify the original disk.

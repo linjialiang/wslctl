@@ -38,7 +38,8 @@ impl Task {
         );
         let saved_choices =
             supports_choices && self.migrating_configuration() && self.phase == Phase::Verify;
-        if !self.software.legacy_services()
+        if !self.software.apt_attempts.is_empty()
+            || !self.software.legacy_services()
             || self.release_confirmed
             || self.runtime_update.is_some()
             || (!supports_choices && !self.software.sources.is_empty())

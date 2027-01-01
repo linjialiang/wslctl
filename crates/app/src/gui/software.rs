@@ -4,7 +4,7 @@ use std::{cell::RefCell, rc::Rc};
 use wslctl_engine::{Gitea, Group, Preset, SOFTWARE, SoftwareDraft};
 use wslctl_storage::Software;
 
-const DOCKER_SOURCES: [&str; 3] = ["official", "daocloud", "1ms"];
+use wslctl_engine::DOCKER_SOURCES;
 
 pub(super) fn docker_choice(source: Option<&str>) -> i32 {
     DOCKER_SOURCES

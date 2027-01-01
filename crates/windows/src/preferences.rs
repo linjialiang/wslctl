@@ -34,10 +34,37 @@ pub struct Settings {
     pub sources: Sources,
     #[serde(default)]
     pub apt_official: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub apt_source: Option<wslctl_engine::AptSource>,
 }
 impl Settings {
+    pub fn apt(&self) -> wslctl_engine::AptSource {
+        self.apt_source.unwrap_or(if self.apt_official {
+            wslctl_engine::AptSource::Official
+        } else {
+            wslctl_engine::AptSource::Ustc
+        })
+    }
+    pub fn edition_default() -> Self {
+        Settings::default().select_edition(None, crate::offline::available())
+    }
+    fn select_edition(mut self, offline_sources: Option<Sources>, offline: bool) -> Self {
+        if offline {
+            let docker = self.sources.docker.take();
+            self.sources = offline_sources.unwrap_or_else(|| Sources {
+                fnm: Some("builtin".into()),
+                ohmyzsh: Some("builtin".into()),
+                node: Some("builtin".into()),
+                pnpm: Some("builtin".into()),
+                docker: None,
+            });
+            self.sources.docker = docker;
+        }
+        self
+    }
     pub fn validate(&self) -> Result<()> {
-        if !self.sources.valid()
+        if self.apt() == wslctl_engine::AptSource::Keep
+            || !self.sources.valid()
             || (self.mode == Mode::Manual && !valid_proxy(&self.windows))
             || (!self.windows.is_empty() && !valid_proxy(&self.windows))
             || (!self.guest.is_empty() && !valid_proxy(&self.guest))
@@ -145,25 +172,119 @@ pub fn save_language(language: crate::i18n::Language) -> std::io::Result<()> {
     let (settings, _) = key().create_subkey(KEY)?;
     settings.set_value("Language", &language.tag())
 }
+// Preserve the existing V1 payload while keeping offline preferences separate.
+// Both editions share the same atomic registry value, including proxy and Docker.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[cfg(any(windows, test))]
+struct Profiles {
+    online: Settings,
+    #[serde(default)]
+    offline: Option<Sources>,
+}
+#[cfg(any(windows, test))]
+impl Profiles {
+    fn parse(raw: &str) -> Result<Self> {
+        let mut p: Self = serde_json::from_str(raw)
+            .or_else(|_| {
+                serde_json::from_str::<Settings>(raw).map(|online| Self {
+                    online,
+                    offline: None,
+                })
+            })
+            .map_err(|_| INVALID)?;
+        p.online.validate()?;
+        if p.offline.as_ref().is_some_and(|s| !s.valid()) {
+            return Err(INVALID);
+        }
+        // Legacy V1 exposed fnm builtin to all users. Keep that preference for
+        // the full program only. Existing recorded tasks retain their own pins.
+        for choice in [
+            &mut p.online.sources.fnm,
+            &mut p.online.sources.ohmyzsh,
+            &mut p.online.sources.node,
+            &mut p.online.sources.pnpm,
+        ] {
+            if choice.as_deref() == Some("builtin") {
+                *choice = None;
+            }
+        }
+        Ok(p)
+    }
+    fn update(&mut self, s: &Settings, offline: bool) {
+        let mut next = s.clone();
+        if offline {
+            self.offline = Some(Sources {
+                docker: None,
+                ..s.sources.clone()
+            });
+            next.sources = Sources {
+                docker: s.sources.docker.clone(),
+                ..self.online.sources.clone()
+            };
+        }
+        self.online = next;
+    }
+}
+#[test]
+fn shared_network_keeps_source_choices_independent_across_editions() {
+    let mut p = Profiles::parse(
+        r#"{"mode":"system","aptOfficial":true,"sources":{"fnm":"builtin","node":"tuna"}}"#,
+    )
+    .unwrap();
+    assert_eq!(p.online.apt(), wslctl_engine::AptSource::Official);
+    assert_eq!(p.online.sources.fnm, None);
+    assert_eq!(p.online.sources.node.as_deref(), Some("tuna"));
+    let mut full = p.online.clone().select_edition(None, true);
+    for source in [
+        &full.sources.fnm,
+        &full.sources.ohmyzsh,
+        &full.sources.node,
+        &full.sources.pnpm,
+    ] {
+        assert_eq!(source.as_deref(), Some("builtin"));
+    }
+    full.sources.docker = Some("daocloud".into());
+    full.sources.node = Some("official".into());
+    full.mode = Mode::Direct;
+    p.update(&full, true);
+    let mut p = Profiles::parse(&serde_json::to_string(&p).unwrap()).unwrap();
+    assert_eq!(p.online.sources.node.as_deref(), Some("tuna"));
+    assert_eq!(p.online.sources.docker, full.sources.docker);
+    assert!(p.online.mode == Mode::Direct);
+    let mut slim = p.online.clone();
+    slim.sources.pnpm = Some("tencent".into());
+    slim.sources.docker = None;
+    p.update(&slim, false);
+    let restored = p.online.select_edition(p.offline, true);
+    assert_eq!(restored.sources.docker, None);
+    assert_eq!(restored.sources.node, full.sources.node);
+    assert_eq!(restored.sources.pnpm, full.sources.pnpm);
+}
+
 #[cfg(windows)]
-pub fn load() -> Result<Settings> {
+fn profiles() -> Result<Profiles> {
     let raw: std::io::Result<String> = key()
         .open_subkey(KEY)
         .and_then(|k| k.get_value("NetworkV1"));
     match raw {
-        Ok(s) if s.len() <= 4096 => {
-            let prefs: Settings = serde_json::from_str(&s).map_err(|_| INVALID)?;
-            prefs.validate()?;
-            Ok(prefs)
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Settings::default()),
+        Ok(s) if s.len() <= 4096 => Profiles::parse(&s),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Profiles::default()),
         _ => Err(INVALID),
     }
 }
 #[cfg(windows)]
+pub fn load() -> Result<Settings> {
+    let p = profiles()?;
+    Ok(p.online
+        .select_edition(p.offline, crate::offline::available()))
+}
+#[cfg(windows)]
 pub fn save(prefs: &Settings) -> Result<()> {
     prefs.validate()?;
-    let raw = serde_json::to_string(prefs).map_err(|_| INVALID)?;
+    let mut p = profiles()?;
+    p.update(prefs, crate::offline::available());
+    let raw = serde_json::to_string(&p).map_err(|_| INVALID)?;
     if raw.len() > 4096 {
         return Err(INVALID);
     }
@@ -325,11 +446,9 @@ fn system(url: Option<&str>) -> Result<Routing> {
     Ok(Routing::Direct)
 }
 pub fn apt_default() -> wslctl_engine::AptSource {
-    if load().is_ok_and(|s| s.apt_official) {
-        wslctl_engine::AptSource::Official
-    } else {
-        wslctl_engine::AptSource::Ustc
-    }
+    load()
+        .map(|s| s.apt())
+        .unwrap_or(wslctl_engine::AptSource::Ustc)
 }
 
 #[cfg(not(windows))]

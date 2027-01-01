@@ -27,6 +27,8 @@ pub struct User {
     pub password: String,
     pub default: bool,
     pub primary: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mirrors: Option<wslctl_protocol::accounts::Mirrors>,
     pub authorized: bool,
     pub alias: String,
     pub private_key: String,
@@ -68,6 +70,7 @@ pub enum Action<'a> {
     Create { user: &'a str, shell: &'a str },
     Default(u32),
     Delete(u32),
+    Mirrors(u32, &'a str, &'a str),
     Shell(u32, &'a str),
     Password(u32, &'a str),
     DisablePassword(u32),

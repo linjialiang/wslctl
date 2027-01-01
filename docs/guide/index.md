@@ -5,6 +5,8 @@ Resize or maximize the window to expand the workspace. Press **F11** to toggle f
 ## Find a task
 
 - Use **Preflight checks** to review virtualization, disk space and WSL prerequisites. Check the [WSL 2 network mode](instances.md) in the title bar before making changes.
+- **Install** shows four steps for Windows features, the WSL runtime, distribution installation and developer tools. The progress bar distinguishes completed, active and upcoming steps. On other distributions, complete initialization and set up users and SSH in [Accounts](ssh.md).
+- **Backup and restore** has separate tabs for one instance or one saved backup. **Uninstall** removes one instance at a time. [Verify the backup](backup.md) first.
 - **Export diagnostics** saves a local snapshot or diagnostic archive to help investigate failures. Review it before sharing.
 - **Repair & resume** inspects pending setup and offers the appropriate recovery action.
 - **Settings** lets you browse for the installation root and backup folder. Paste a path in the address bar to jump to a hidden folder. Defaults are `%LOCALAPPDATA%\wslctl\instances` and `%LOCALAPPDATA%\wslctl\backups`. **Restore defaults** changes the draft. **Save** applies the folders and network settings to subsequent work.
@@ -14,7 +16,7 @@ Use a regular Windows account to [verify and open the application](installation.
 
 ## Inspect before changing anything
 
-Run these commands from the folder containing both programs.
+Run these commands from the folder containing `wslctl-cli.exe`.
 
 ~~~powershell
 .\wslctl-cli.exe doctor --json

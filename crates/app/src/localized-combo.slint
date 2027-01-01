@@ -23,6 +23,24 @@ export component LocalizedCombo inherits Rectangle {
 }
 
 export component DockerSource inherits LocalizedCombo {
-    english: [En.official, En.daocloud, En.one-ms];
-    chinese: [Zh.official, Zh.daocloud, Zh.one-ms];
+    english: [En.official, En.daocloud, En.one-ms, "dockerproxy.net", "dockerproxy.cool", "1Panel"];
+    chinese: [Zh.official, Zh.daocloud, Zh.one-ms, "dockerproxy.net", "dockerproxy.cool", "1Panel"];
+}
+
+export component NodeSource inherits LocalizedCombo {
+    in property <bool> extended;
+    english: extended ? [En.official, En.npmmirror, En.tencent, En.aliyun, En.tuna, En.huawei, En.offline-package] : [En.official, En.npmmirror, En.tencent, En.aliyun, En.tuna, En.huawei];
+    chinese: extended ? [Zh.official, Zh.npmmirror, Zh.tencent, Zh.aliyun, Zh.tuna, Zh.huawei, Zh.offline-package] : [Zh.official, Zh.npmmirror, Zh.tencent, Zh.aliyun, Zh.tuna, Zh.huawei];
+}
+
+export component PnpmSource inherits LocalizedCombo {
+    in property <bool> extended;
+    english: extended ? [En.official, En.npmmirror, En.tencent, En.tencent + " · Cloud", En.huawei, En.huawei + " · Mirror", En.offline-package] : [En.official, En.npmmirror, En.tencent, En.tencent + " · Cloud", En.huawei, En.huawei + " · Mirror"];
+    chinese: extended ? [Zh.official, Zh.npmmirror, Zh.tencent, Zh.tencent + " · Cloud", Zh.huawei, Zh.huawei + " · Mirror", Zh.offline-package] : [Zh.official, Zh.npmmirror, Zh.tencent, Zh.tencent + " · Cloud", Zh.huawei, Zh.huawei + " · Mirror"];
+}
+
+export component AptSource inherits LocalizedCombo {
+    in property <bool> extended;
+    english: extended ? [En.ustc, En.debian, En.tuna, En.aliyun, En.tencent, En.huawei, En.keep-source] : [En.ustc, En.debian, En.tuna, En.aliyun, En.tencent, En.huawei];
+    chinese: extended ? [Zh.ustc, Zh.debian, Zh.tuna, Zh.aliyun, Zh.tencent, Zh.huawei, Zh.keep-source] : [Zh.ustc, Zh.debian, Zh.tuna, Zh.aliyun, Zh.tencent, Zh.huawei];
 }

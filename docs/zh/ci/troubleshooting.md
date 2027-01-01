@@ -4,12 +4,12 @@
 | --- | --- |
 | 没有触发发布 | 核对对应的**公网仓库**是否收到 `main` 推送。启用发布流水线，清除旧的标签筛选条件。PR 和 GitHub 手动校验不会发布。 |
 | GitHub 只有构建产物 | 在 **Windows release** 中分别检查 **Check main branch protection** 和 **build**。保护检查失败时，启用保护规则并在下一次合并 PR 时验证。若 **publish** 失败，核对 `contents: write` 和创建标签权限。 |
-| 构建成功但提示 `Skipping … already published` | 四个附件已通过校验。对比日志中的标签提交与本次提交。若新提交沿用了旧 RC，检查提交仓库的 `core.hooksPath`，按[自动递增 RC](release.md#自动递增-rc) 补升版本并提交。重跑旧提交不会递增。 |
+| 构建成功但提示 `Skipping … already published` | 五个附件已通过校验。对比日志中的标签提交与本次提交。若新提交沿用了旧 RC，检查提交仓库的 `core.hooksPath`，按[自动递增 RC](release.md#自动递增-rc) 补升版本并提交。重跑旧提交不会递增。 |
 | 远端 main 已前移 | 比较触发提交与公网分支最新提交。检查最近的构建记录，确认三站收到同一提交。 |
 | 排队或中途终止 | 检查构建时长余额、节点架构、并发、可用内存、临时磁盘及超时设置。改用容量更大的隔离节点或降低 `CARGO_BUILD_JOBS`。 |
 | APT、Rust、npm 或 fnm 下载失败 | 检查 HTTPS 出口、代理、CA 信任和[镜像](build-environment.md)。核对 fnm 清单摘要，再把可信原始 ZIP 预置到干净节点的缓存中。 |
 | 缺少目标或资源编译器 | 核对 `rustup target list --installed`、`llvm-rc`、`llvm-ar`、`clang` 及 `x86_64-w64-mingw32-windres`。在临时节点重新准备环境。 |
-| 未内嵌程序或 PE 格式错误 | 在同一检出目录执行 `bash scripts/ci/build/windows.sh`，重新编译 musl 静态程序和两个 x64 程序。保持 `CARGO_TARGET_DIR` 一致。 |
+| 未内嵌程序或 PE 格式错误 | 在同一检出目录执行 `bash scripts/ci/build/windows.sh`，重新编译 musl 静态程序和三个 x64 程序。保持 `CARGO_TARGET_DIR` 一致。 |
 | HTTP 401 或 403 | 遇到 401，检查任务是否获得有效令牌。遇到 403，核对目标仓库、发行版权限和受保护标签规则。 |
 | HTTP 404 | 首次发布前，查询标签或发行版可能返回 404。其他请求请核对仓库路径、访问权限和附件标识。 |
 | CNB HTTP 406 | 查看失败操作并核对 [CNB API 请求头](cnb.md)。若新版本日志在 `Checking` 之后、`Creating` 之前停止，检查标签、发行版和 `main` 查询。不能凭 406 判定标签不存在。 |

@@ -60,10 +60,14 @@ fn source_label(source: Source) -> &'static str {
         Source::AptKeep => "APT · 保留实例现有源",
         Source::AptUstc => "APT · 中国科学技术大学镜像源",
         Source::AptOfficial => "APT · Debian 官方源",
-        Source::OhMyZsh => "GitHub · Oh My Zsh",
-        Source::Fnm => "GitHub · fnm",
-        Source::Node => "Node.js 官方源",
-        Source::Npm => "npm 官方源",
+        Source::AptTuna => "APT · 清华大学镜像源",
+        Source::AptAliyun => "APT · 阿里云镜像源",
+        Source::AptTencent => "APT · 腾讯云镜像源",
+        Source::AptHuawei => "APT · 华为云镜像源",
+        Source::OhMyZsh => "Oh My Zsh",
+        Source::Fnm => "fnm · Linux x64",
+        Source::Node => "Node.js 发行文件",
+        Source::Npm => "pnpm 安装包",
     }
 }
 
@@ -332,6 +336,7 @@ pub(super) fn report(rows: &[Row], source: &str, created: u64, skipped: usize) -
             "lastWaitSeconds":if last.step=="waiting"{last.value}else{None}});
         result["aptSources"] = source_actions(events, last);
         result["componentResults"] = json!(last.software_results);
+        result["packageResults"] = crate::progress::package_results(&result["componentResults"]);
         for (key, states) in [
             ("deferredComponents", &["deferred", "blocked"][..]),
             ("blockedComponents", &["blocked"][..]),

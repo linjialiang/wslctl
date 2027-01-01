@@ -73,3 +73,44 @@ export component ActionButton inherits Rectangle {
         clicked => { root.clicked(); }
     }
 }
+
+// A stable selection palette and single-line horizontal scrolling, including
+// read-only fields. The inner editor retains native clipboard and IME support.
+export component Field inherits Rectangle {
+    in-out property <string> text <=> editor.text;
+    in property <string> placeholder-text;
+    in property <string> field-label: root.placeholder-text;
+    in property <InputType> input-type <=> editor.input-type;
+    in property <bool> enabled: true;
+    in property <bool> read-only <=> editor.read-only;
+    callback edited();
+    public function paste() { if root.enabled && !root.read-only { editor.paste(); } }
+    forward-focus: editor;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: editor.has-focus ? Theme.focus : #d4dfe8;
+    background: !enabled ? #f0f4f7 : read-only ? #f8fafc : white;
+    Rectangle {
+        clip: true; x: 11px; width: parent.width - 22px; height: parent.height - 2px;
+        if root.text == "" && editor.preedit-text == "": Text {
+            x: 0; width: parent.width; text: root.placeholder-text;
+            font-size: 14px; color: Theme.muted; overflow: elide; vertical-alignment: center;
+        }
+        editor := TextInput {
+            accessible-role: text-input;
+            accessible-label: root.field-label;
+            private property <length> offset;
+            x: max(min(0px, parent.width - self.preferred-width - 3px), min(0px, self.offset));
+            y: 0; height: parent.height; width: max(parent.width, self.preferred-width + 3px);
+            vertical-alignment: center; horizontal-alignment: left;
+            single-line: true; wrap: no-wrap; font-size: 14px;
+            enabled: root.enabled;
+            color: root.enabled ? Theme.ink : Theme.muted;
+            selection-foreground-color: #122d45; selection-background-color: #b8ddff;
+            edited => { root.edited(); }
+            cursor-position-changed(pos) => {
+                self.offset = clamp(self.x, -pos.x, parent.width - pos.x - 3px);
+            }
+        }
+    }
+}

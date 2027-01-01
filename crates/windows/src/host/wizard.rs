@@ -67,6 +67,8 @@ pub struct Job {
     pub configure: bool,
     pub registration: Option<String>,
     pub update: bool,
+    #[serde(default)]
+    pub update_fnm: bool,
     pub target: Target,
     pub user: Option<String>,
     pub resume: Option<String>,
@@ -110,10 +112,19 @@ pub fn manager_page(arg: &str) -> Result<ManagerPage> {
         )
     })
 }
+fn executable_hash(path: &Path) -> io::Result<[u8; 32]> {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    io::copy(&mut File::open(path)?, &mut hash)?;
+    Ok(hash.finalize().into())
+}
 pub fn fingerprint(t: &Task) -> Result<String> {
     let read = |e| recovery::io_error(e, "state.read");
     let exe = std::env::current_exe().map_err(read)?;
-    Ok(ticket::fingerprint(t, &fs::read(exe).map_err(read)?))
+    Ok(ticket::fingerprint_hash(
+        t,
+        &executable_hash(&exe).map_err(read)?,
+    ))
 }
 pub(super) fn checked_task(dir: &Path, owner: &str) -> Result<Option<Task>> {
     path_check(&dir.join("pending.json"))?;
@@ -173,6 +184,7 @@ fn resume_job(t: Task, login: Option<&str>) -> Result<Job> {
         configure: false,
         registration: None,
         update: false,
+        update_fnm: false,
         user: t.base_user,
         resume: Some(key),
         auto: login.is_some(),
@@ -472,6 +484,9 @@ pub fn run(job: Job, caller: Option<String>) -> Result<Outcome> {
     )
 }
 fn run_job(job: Job, caller: Option<String>) -> Result<Outcome> {
+    if job.update_fnm && !(job.update && job.configure) {
+        return Err(STATE);
+    }
     // A platform checkpoint must still prevent new work before requesting UAC.
     if job.resume.is_none() {
         platform::gate()?;
@@ -541,7 +556,13 @@ fn run_job(job: Job, caller: Option<String>) -> Result<Outcome> {
         }
         return execute_bound(
             &c,
-            if job.update { "update" } else { "configure" },
+            if job.update_fnm {
+                "update-fnm"
+            } else if job.update {
+                "update"
+            } else {
+                "configure"
+            },
             Some(job.target),
             caller.as_deref(),
             job.user.as_deref(),

@@ -4,13 +4,18 @@ use super::*;
 use sha2::{Digest, Sha256};
 
 pub(super) fn healthy(scope: &Scope) -> Result<()> {
+    // Preserve the original download evidence only when the health checks
+    // pass. A subsequent lock or dependency failure has its own cause.
+    let original = failure();
     let audit = command("root", &["/usr/bin/dpkg", "--audit"])
         .stderr(Stdio::piped())
         .output()?;
     if !audit.status.success() || !audit.stdout.is_empty() || !audit.stderr.is_empty() {
         return Err(io::Error::other(AptIssue::Interrupted));
     }
-    scope.run(APT_CHECK)
+    scope.run(APT_CHECK)?;
+    FAILURE.replace(original);
+    Ok(())
 }
 
 fn recoverable(issue: AptIssue, info: Option<&AptResult>) -> bool {
@@ -21,14 +26,14 @@ fn recoverable(issue: AptIssue, info: Option<&AptResult>) -> bool {
             | AptIssue::Timeout
             | AptIssue::GitMissing
             | AptIssue::PackageMissing
-    ) && info.is_none_or(|r| {
-        r.operation == AptOperation::Install
-            && r.phase == Some(AptPhase::Download)
-            && r.cause.is_none()
-            && matches!(r.stage, AptStage::Start | AptStage::Download)
-            && !r.output_truncated
-            && r.dpkg_exit_code.is_none()
-    })
+    ) && match info {
+        // A cache miss does not invoke apt install.
+        None => issue == AptIssue::PackageMissing,
+        Some(r) => {
+            (issue == AptIssue::PackageMissing && r.missing_candidate())
+                || r.acquisition_failure(AptOperation::Install)
+        }
+    }
 }
 
 pub(in crate::linux) fn upgrade(req: &Request) -> Result<()> {
@@ -57,14 +62,8 @@ pub(in crate::linux) fn upgrade(req: &Request) -> Result<()> {
             _ => return Err(err),
         };
         if !FAILURE.with_borrow(|f| {
-            f.as_ref().is_some_and(|i| {
-                i.operation == AptOperation::DistUpgrade
-                    && i.phase == Some(AptPhase::Download)
-                    && i.cause.is_none()
-                    && matches!(i.stage, AptStage::Start | AptStage::Download)
-                    && !i.output_truncated
-                    && i.dpkg_exit_code.is_none()
-            })
+            f.as_ref()
+                .is_some_and(|i| i.acquisition_failure(AptOperation::DistUpgrade))
         }) {
             return Err(err);
         }
@@ -172,7 +171,7 @@ pub(in crate::linux) fn optional(
     } else if id == "git" {
         install(&args, true, req)
     } else if let Some(p) = scope.missing(names)? {
-        detail(&format!("pkg-{p}"));
+        candidate_failure(p);
         Err(io::Error::other(AptIssue::PackageMissing))
     } else {
         scope.run(&args)
@@ -195,11 +194,9 @@ pub(in crate::linux) fn optional(
                 _ => "apt-mirror",
             }
         };
-        return Err(io::Error::other(ComponentIssue::new(
-            id,
-            reason,
-            !offline && cached(&scope, names)?,
-        )));
+        let mut issue = ComponentIssue::new(id, reason, !offline && cached(&scope, names)?);
+        issue.packages = names.iter().map(|s| (*s).to_string()).collect();
+        return Err(io::Error::other(issue));
     }
     // APT still authenticates the files. No retry/skip after dpkg may have run.
     if id == "docker" {
@@ -242,6 +239,10 @@ mod tests {
             output_truncated: false,
         };
         assert!(recoverable(AptIssue::Network, Some(&result)));
+        assert!(!recoverable(AptIssue::Network, None));
+        result.exit_code = None;
+        assert!(!recoverable(AptIssue::Network, Some(&result)));
+        result.exit_code = Some(100);
         assert!(!recoverable(AptIssue::Integrity, Some(&result)));
         result.stage = AptStage::Unpack;
         assert!(!recoverable(AptIssue::Mirror, Some(&result)));

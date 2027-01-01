@@ -10,6 +10,8 @@ Verify folder selection, live proxy resolution, per-source throughput and stale 
 
 Run automated checks in isolation. Only an authorized, recoverable Windows test machine can supply hardware results. The user's successful Windows 11 LTSC install was WSL DevKit. Record wslctl acceptance independently.
 
+On disposable test instances, block the network and test the local WSL installer and four bundled tools. Cover invalid digests, architecture mismatch, same-version reuse, restarts, interrupted transfers and cleanup. Alternate GUIs to check source preferences and test mirror isolation across UIDs. Exercise multiple deferred APT packages, blocked dependencies, exit code 4, repair and account and SSH setup outside Debian.
+
 ## Required automated checks
 
 Prepare the [toolchain and resources](index.md), including the MSVC standard library. From the repository root run the following checks. On Linux the shared validation script sets the LLVM flags and bundled helper for cross-checking.
@@ -30,7 +32,7 @@ pnpm docs:build
 - Exercise English and Chinese messages, help, malformed arguments, nested commands, JSON shape and exit codes. Test language changes on the current page, during progress and in confirmation dialogs.
 - Test sidebar destinations and selection in both languages. Check that proxy settings, mirror tests and credits open in the right pane. Verify that late test results cannot overwrite a new draft and that returning from settings leaves a failed download awaiting a decision.
 - With temporary data, test identity mismatch, conflicting directory, task ownership, concurrent writes, interrupted commits, malformed metadata and tampered backups. Include prior disk markers and copied DevKit records.
-- Build from a fresh checkout. Validate both embedded helpers, executable subsystems and ZIP. Use mock credentials to test a main push, PR isolation, build failure, tag creation and conflicts, denied uploads, duplicate releases and interrupted retries. Check [CI results](../ci/index.md) separately per host.
+- Build from a fresh checkout. Validate the identical helper in all three EXEs, GUI and CLI subsystems, five offline assets in the offline GUI only, README and hashes. Use mock credentials to test a main push, PR isolation, build failure, tag creation and conflicts, denied uploads, duplicate releases and interrupted retries. Check [CI results](../ci/index.md) separately per host.
 
 ## Independent Windows checklist
 

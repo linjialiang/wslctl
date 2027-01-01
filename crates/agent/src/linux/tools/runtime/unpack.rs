@@ -63,7 +63,11 @@ fn unpack(user: &str, id: &str, archive: &Path, to: &str, offline: bool) -> Resu
         &[
             "/usr/bin/tar",
             "--extract",
-            "--gzip",
+            if archive.extension().is_some_and(|v| v == "xz") {
+                "--xz"
+            } else {
+                "--gzip"
+            },
             "--no-same-owner",
             "--no-same-permissions",
             "--strip-components=1",

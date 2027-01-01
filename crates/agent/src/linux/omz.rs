@@ -1,12 +1,11 @@
 use super::*;
 use sha2::{Digest, Sha256};
-const DATA: &[u8] = include_bytes!("../../../../assets/ohmyzsh/snapshot.tar.gz");
 const HASH: &str = include_str!("../../../../assets/ohmyzsh/sha256");
 const URL: &str = "https://github.com/ohmyzsh/ohmyzsh.git";
 const LIVE: &str = "/opt/wslctl-ohmyzsh";
-fn extract(root: &Path) -> Result<()> {
-    require(format!("{:x}", Sha256::digest(DATA)) == HASH.trim())?;
-    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(DATA));
+fn extract(root: &Path, bytes: &[u8]) -> Result<()> {
+    require(format!("{:x}", Sha256::digest(bytes)) == HASH.trim())?;
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(bytes));
     for file in archive.entries()? {
         let mut file = file?;
         require(file.header().entry_type().is_file() && file.unpack_in(root)?)?;
@@ -189,7 +188,7 @@ pub(super) fn install(revision: &str, write: bool, req: &Request) -> Result<()> 
     require(write && valid_rev(revision) && (!req.update || exists && !req.pending))?;
     let stage = tempfile::tempdir_in("/opt")?;
     let repo = stage.path().join("repo");
-    let builtin = !req.update && req.offline.contains("ohmyzsh");
+    let builtin = req.builtin("ohmyzsh");
     let online = if builtin || req.pending {
         None
     } else {
@@ -198,10 +197,8 @@ pub(super) fn install(revision: &str, write: bool, req: &Request) -> Result<()> 
     let (source, rev, tree) = if let Some(r) = online {
         ("github", r, repo)
     } else {
-        require(!req.update)?;
         if !builtin {
-            // Presence and checksum of the bundle are not consent to use it.
-            require(format!("{:x}", Sha256::digest(DATA)) == HASH.trim())?;
+            require(!req.update)?;
             return Err(io::Error::other(ComponentIssue::new(
                 "ohmyzsh",
                 if req.pending { "no-git" } else { "network" },
@@ -211,7 +208,9 @@ pub(super) fn install(revision: &str, write: bool, req: &Request) -> Result<()> 
         detail("omz-builtin");
         let root = stage.path().join("fallback");
         fs::create_dir(&root)?;
-        extract(&root).map_err(|e| match e.kind() {
+        let snapshot = bundle::path(req, "ohmyzsh.tgz")?;
+        require(snapshot.metadata()?.len() <= 2 << 20)?;
+        extract(&root, &fs::read(snapshot)?).map_err(|e| match e.kind() {
             io::ErrorKind::UnexpectedEof | io::ErrorKind::InvalidData => {
                 io::Error::other(ComponentIssue::new("ohmyzsh", "builtin", false))
             }
@@ -236,8 +235,24 @@ pub(super) fn install(revision: &str, write: bool, req: &Request) -> Result<()> 
     if exists && fs::read_link(LIVE)? == Path::new(&dest) {
         return Ok(());
     }
-    require(fs::symlink_metadata(&dest).is_err_and(|e| e.kind() == io::ErrorKind::NotFound))?;
-    fs::rename(tree, &dest)?;
+    match fs::symlink_metadata(&dest) {
+        Ok(_) => {
+            verify(Path::new(&dest))?;
+            // Returning to a previously verified revision never replaces an
+            // existing tree. Compare its entire contents with fresh inputs.
+            require(
+                command(
+                    "root",
+                    &["/usr/bin/diff", "-qr", tree.to_str().unwrap(), &dest],
+                )
+                .stdout(Stdio::null())
+                .status()?
+                .success(),
+            )?;
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => fs::rename(tree, &dest)?,
+        Err(e) => return Err(e),
+    }
     let link = stage.path().join("link");
     std::os::unix::fs::symlink(dest, &link)?;
     fs::rename(link, LIVE)
@@ -248,7 +263,11 @@ mod tests {
     #[test]
     fn builtin() {
         let dir = tempfile::tempdir().unwrap();
-        extract(dir.path()).unwrap();
+        extract(
+            dir.path(),
+            include_bytes!("../../../../assets/ohmyzsh/snapshot.tar.gz"),
+        )
+        .unwrap();
         for name in [
             "LICENSE.txt",
             "oh-my-zsh.sh",

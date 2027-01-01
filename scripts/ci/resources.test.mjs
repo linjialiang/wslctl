@@ -46,7 +46,7 @@ printf 200 >&2
   const calls = () => existsSync(file("calls")) ? readFileSync(file("calls"), "utf8").trim().split("\n") : [];
   const destination = file("assets/fnm/fnm-linux.zip");
   function run(env = {}, scenario = "blocked", platform = "gitee") {
-    const result = spawnSync(process.execPath, [resolve("scripts/ci/setup/resources.mjs")], {
+    const result = spawnSync(process.execPath, [resolve("scripts/ci/setup/resources.mjs"), "--fnm-only"], {
       cwd, encoding: "utf8", timeout: 15000,
       env: { PATH: cwd, ARCHIVE: archive, SCENARIO: scenario, WSLCTL_CI_PLATFORM: platform, ...env },
     });
@@ -145,4 +145,30 @@ test("Invalid URLs, TLS errors and downloaded integrity failures stop immediatel
   assert.match(run(env, "truncated").stderr, /Size mismatch/);
   assert.equal(calls().length, 3);
   assert.equal(existsSync(destination), false);
+});
+
+test("runtime inputs reject altered archives, pin SRI and use domestic mirrors first only on Gitee", async () => {
+  const { verifyAsset, urls } = await import("./setup/runtime-resources.mjs");
+  const { createHash } = await import("node:crypto");
+  const bytes = Buffer.from("test");
+  const sri = "sha512-" + createHash("sha512").update(bytes).digest("base64");
+  assert.equal(verifyAsset(bytes, sri, 4, "pnpm"), bytes);
+  assert.throws(() => verifyAsset(bytes, sri, 5, "pnpm"), /Size/);
+  assert.throws(() => verifyAsset(Buffer.from("fake"), sri, 4, "pnpm"), /Integrity/);
+  for (const root of ["https://registry.npmjs.org", "https://nodejs.org/dist"]) {
+    const paths = urls("gitee", root, "/asset");
+    assert.match(paths[0], /npmmirror/);
+    assert.equal(paths.at(-1), root + "/asset");
+    assert.deepEqual(urls("github", root, "/asset"), [root + "/asset"]);
+  }
+});
+
+test("runtime inputs retry transport errors and unavailable mirrors but stop on TLS and local failures", async () => {
+  const { canRetry } = await import("./setup/runtime-resources.mjs");
+  assert.equal(canRetry(28, "200"), true);
+  assert.equal(canRetry(22, "404"), true);
+  assert.equal(canRetry(22, "503"), true);
+  assert.equal(canRetry(22, "401"), false);
+  assert.equal(canRetry(60, "000"), false);
+  assert.equal(canRetry(23, "200"), false);
 });

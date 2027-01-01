@@ -58,6 +58,8 @@ For a managed instance, `check --profile base --user dev --distro Debian-work --
 
 Use `--dry-run` where the subcommand offers it. For a confirmed non-interactive write use `--yes` and the additional target confirmations required by that operation. The switches are mutually exclusive. Pass Git identity and SSH passphrases via the supported standard input options. Do not embed credentials in arguments.
 
+APT package progress and interactive prompts go to stderr. In an interactive terminal, use `r` to retry, `s` to defer when offered, or follow the prompt to pause. Output with `--json` stays machine-readable. Unattended runs stop when a decision is required. Exit code `4` indicates partial completion. Check [package results](diagnostics.md) before retrying.
+
 To permit deferring Git after an eligible package failure, select Git and explicitly add `--allow-git-fallback` to `install`, `configure` or `resume`. An invalid signature or package manager fault still stops the operation.
 
 When using `--json` parse the single JSON result, the process exit code and stable identifiers. Use [exit codes](diagnostics.md) to branch on reboot, cancellation and partial completion. Localized strings are for display. For complete elevated CLI results start a terminal as administrator under the same Windows account.

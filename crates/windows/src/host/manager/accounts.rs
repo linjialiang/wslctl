@@ -142,6 +142,10 @@ impl Context<'_> {
         }
         let port = ssh_guest::listening(self.root.guid);
         let reachable = port.is_some_and(|p| credentials::verified(&self.root, p));
+        let debian = self
+            .root
+            .read(&["cat", "/etc/os-release"])
+            .is_ok_and(|s| policy::debian(&s));
         let mut list = vec![];
         for user in users {
             let state = passwd
@@ -162,7 +166,15 @@ impl Context<'_> {
             let default = configured
                 .as_ref()
                 .map_or(default_uid == Some(user.uid), |n| *n == user.name);
+            let mirrors = if debian {
+                self.read_optional(&policy::Mirrors::path(user.uid))
+                    .ok()
+                    .and_then(|s| policy::Mirrors::read(&user, &s))
+            } else {
+                None
+            };
             let view = User {
+                mirrors,
                 uid: user.uid,
                 default,
                 primary: primary.as_ref() == Some(&user.name),
@@ -194,7 +206,13 @@ impl Context<'_> {
         };
         self.root
             .invoke(0, &c, policy::MANAGE, "applied")
-            .map_err(|_| error)?;
+            .map_err(|e| {
+                if matches!(c, Change::Ssh { .. }) && e.reason == "accounts.ssh-apt" {
+                    e
+                } else {
+                    error
+                }
+            })?;
         self.verify()
     }
     fn default_account(&self, store: &Store, snapshot: &Snapshot, user: &User) -> Result<()> {
@@ -275,6 +293,12 @@ impl Context<'_> {
                 modify(user, Edit::CheckDelete)?;
                 credentials::delete(self, user)?;
                 modify(user, Edit::Delete)
+            }
+            Action::Mirrors(uid, node, pnpm) => {
+                let user = find(uid)?;
+                let expected = user.mirrors.clone().ok_or(INPUT)?;
+                let desired = policy::Mirrors::new(node, pnpm).ok_or(INPUT)?;
+                modify(user, Edit::Mirrors { expected, desired })
             }
             Action::Shell(uid, path) if uid > 0 => modify(find(uid)?, Edit::Shell(shell(path)?)),
             Action::Password(uid, password) if policy::valid_password(password) => {
@@ -393,6 +417,15 @@ pub(crate) fn run(
     }
     ctx.apply(lock.as_ref().ok_or(CONFLICT)?, &before, action)?;
     let after = ctx.snapshot()?;
+    if let Action::Mirrors(uid, node, pnpm) = action {
+        let desired = policy::Mirrors::new(node, pnpm).ok_or(INPUT)?;
+        return after
+            .users
+            .iter()
+            .any(|u| u.uid == uid && u.mirrors.as_ref() == Some(&desired))
+            .then_some(after)
+            .ok_or(CONFLICT);
+    }
     // Keep verified UID/home identity even when key generation was disabled.
     let changed = match action {
         Action::Create { user, .. } => after.users.iter().find(|u| u.name == user),

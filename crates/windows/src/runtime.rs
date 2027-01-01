@@ -2,6 +2,10 @@
 //! post-install check or to replace a compatible local runtime.
 use crate::{Failure, Result};
 
+pub fn offline_version() -> [u32; 3] {
+    wslctl_download::bundled_msi().version
+}
+
 pub const MINIMUM: [u32; 3] = [2, 5, 9];
 
 /// A read-only platform check. Only explicit preparation can apply this action.
@@ -25,7 +29,9 @@ impl Source {
         match value {
             "github" => Ok(Self::Github),
             path if crate::validate_location(path)
-                && path.to_ascii_lowercase().ends_with(".msi") =>
+                && (path.to_ascii_lowercase().ends_with(".msi")
+                    || (crate::offline::available()
+                        && path.to_ascii_lowercase().ends_with(".msixbundle"))) =>
             {
                 Ok(Self::Local(path.to_owned()))
             }
