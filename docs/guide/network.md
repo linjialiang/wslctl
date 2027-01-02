@@ -25,7 +25,9 @@ wslctl checks the paths again when you save. If the proxy or source settings fai
 | Direct | Hides proxy fields and ignores proxy environment variables for downloads |
 | Custom proxy | Choose HTTP, HTTPS, SOCKS V4 or SOCKS V5, then enter a hostname or IP address and a port from 1 to 65535. Credentials are unsupported |
 
-Leave **WSL proxy** empty to inherit the connection mode. For an override, fill in all three fields. Windows PAC rules can vary by URL. When a guest tool requires a single endpoint, enter a reachable WSL proxy. Saving validates the fields and reads back the stored settings. Use a speed test to check connectivity.
+Set **WSL proxy** to **Follow host** to use the connection mode above for tasks in the instance. This hides the host and port fields. Speed tests and saved settings ignore the hidden values. Switch back to a protocol before saving to continue editing your draft. **Direct** hides the entire WSL proxy row.
+
+To use a separate WSL proxy, select a protocol and enter both the host and port. Windows PAC rules can vary by URL. When a guest tool requires a single endpoint, enter a reachable WSL proxy. Saving validates the fields and reads back the stored settings. Use a speed test to check connectivity.
 
 For an inherited Windows loopback proxy, wslctl uses the [active networking mode](instances.md). Mirrored can use `127.0.0.1`. Under NAT, wslctl checks the host gateway. If the mode is unknown, it keeps the original proxy address. If the proxy listens only on loopback or the address fails certificate validation, specify a reachable guest endpoint. A proxy failure never triggers a direct retry or a firewall change.
 
@@ -64,7 +66,7 @@ With a proxy or explicit Direct mode, online runtime updates use the official x6
 | fnm | `--fnm-source github` |
 | Node.js | `--node-source` accepts `official`, `npmmirror`, `tencent`, `aliyun`, `tuna` or `huawei` |
 | pnpm | `--pnpm-source` accepts `official`, `npmmirror`, `tencent`, `tencent-cloud`, `huawei` or `huawei-mirror` |
-| Docker Hub | `--docker-source` accepts `official` (default), `daocloud`, `1ms`, `dockerproxy`, `dockerproxy-cool` or `1panel` |
+| Docker Hub | `--docker-source` accepts `official` (default) or `domestic` (China mirrors) |
 
 APT checks the signed release, codename and candidate packages using isolated indexes. It saves the affected files under `/var/lib/wslctl/apt-backups/` before activating `/etc/apt/sources.list.d/wslctl.sources`. Unexpected third-party changes block replacement. Treat backups as private. A source rollback restores configuration only.
 
@@ -78,23 +80,28 @@ During initial Debian developer setup, choosing a Chinese mirror configures the 
 
 The [Docker daemon mirror](https://docs.docker.com/docker-hub/image-library/mirror/) affects **all Docker Hub pulls in the selected Debian instance**, including Gitea. It leaves other registries, Docker Desktop and other instances alone. Docker Hub is the default source. Choose a third-party mirror only if you trust its operator.
 
-| Choice | Endpoint |
-| --- | --- |
-| `official` | Docker Hub, no managed mirror |
-| `daocloud` | `https://docker.m.daocloud.io` |
-| `1ms` | `https://docker.1ms.run` |
-| `dockerproxy` | `https://dockerproxy.net` |
-| `dockerproxy-cool` | `https://dockerproxy.cool` |
-| `1panel` | `https://hub.1panel.dev` |
+Choose the default for new installations under **Settings → Download sources → Docker Hub**. **Official** (`official`) uses Docker Hub. Switching back removes only mirrors managed by wslctl. **China mirrors** (`domestic`) configures all three addresses together in this order.
 
-Set your default for new Docker installations in **Settings** or with `network set`. Review your current proxy settings first because this command also sets the proxy mode. The example selects the system proxy. For one instance, select Docker and use `install` or `configure` with `--docker-source`. To return to Docker Hub, select `official`.
+~~~json
+{
+  "registry-mirrors": [
+    "https://docker.m.daocloud.io",
+    "https://docker.1ms.run",
+    "https://docker.xuanyuan.me"
+  ]
+}
+~~~
+
+The speed test probes all three sites in parallel from the selected target with a shared 30-second limit. A result of `2/3 · 8.2 MiB/s` means two sites returned valid samples and the fastest reached 8.2 MiB/s. The test keeps completed samples on timeout and reports failure if none succeeded. Speed tests and recommendations leave the mirror list and its order unchanged.
+
+An older account preference for a single mirror maps to **China mirrors**. Installed instances and pending tasks keep their recorded source. To switch an existing instance, select Docker in **Software management** or use `configure`. Older scripts can still specify a single mirror by its previous ID for an individual instance. The `network set` command maps those IDs to `domestic` and also sets the proxy mode. The example uses the system proxy.
 
 ~~~powershell
 .\wslctl-cli.exe network show --json
-.\wslctl-cli.exe network set --mode system --docker-source daocloud --yes
-.\wslctl-cli.exe configure --distro Debian-work --user dev --components docker --docker-source 1ms
+.\wslctl-cli.exe network set --mode system --docker-source domestic --yes
+.\wslctl-cli.exe configure --distro Debian-work --user dev --components docker --docker-source domestic
 ~~~
 
-wslctl manages only `registry-mirrors` in `/etc/docker/daemon.json`. It preserves unrelated options, backs up changes under `/var/lib/wslctl/docker-backups`, reloads Docker and checks the active mirror. If an existing mirror conflicts, review the daemon configuration and current service settings. Avoid deleting the configuration or backup to bypass a conflict.
+wslctl manages only `registry-mirrors` in `/etc/docker/daemon.json`. It preserves unrelated options, backs up changes under `/var/lib/wslctl/docker-backups`, reloads Docker and checks the active addresses in order. It attempts to roll back if verification fails. When manual settings conflict, wslctl leaves them in place. Compare the file with the mirrors in `docker info` and keep the backup.
 
 Before pulling the Gitea image, wslctl checks the Docker daemon’s HTTPS proxy. Match it to the effective WSL proxy, with only local addresses in the bypass list. If wslctl cannot verify that route, the pull stops. Review [Docker daemon proxy settings](https://docs.docker.com/engine/daemon/proxy/) or preload the exact image pinned in the project catalog. wslctl leaves daemon proxy settings unchanged.

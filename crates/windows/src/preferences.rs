@@ -38,6 +38,18 @@ pub struct Settings {
     pub apt_source: Option<wslctl_engine::AptSource>,
 }
 impl Settings {
+    /// Only migrate account defaults. Tasks and installed instances retain
+    /// their exact sources until the user selects a different registry.
+    pub fn normalize_docker_default(&mut self) {
+        if self
+            .sources
+            .docker
+            .as_deref()
+            .is_some_and(|id| wslctl_engine::LEGACY_DOCKER_SOURCES.contains(&id))
+        {
+            self.sources.docker = Some("domestic".into());
+        }
+    }
     pub fn apt(&self) -> wslctl_engine::AptSource {
         self.apt_source.unwrap_or(if self.apt_official {
             wslctl_engine::AptSource::Official
@@ -197,6 +209,7 @@ impl Profiles {
         if p.offline.as_ref().is_some_and(|s| !s.valid()) {
             return Err(INVALID);
         }
+        p.online.normalize_docker_default();
         // Legacy V1 exposed fnm builtin to all users. Keep that preference for
         // the full program only. Existing recorded tasks retain their own pins.
         for choice in [
@@ -223,6 +236,7 @@ impl Profiles {
                 ..self.online.sources.clone()
             };
         }
+        next.normalize_docker_default();
         self.online = next;
     }
 }
@@ -244,7 +258,7 @@ fn shared_network_keeps_source_choices_independent_across_editions() {
     ] {
         assert_eq!(source.as_deref(), Some("builtin"));
     }
-    full.sources.docker = Some("daocloud".into());
+    full.sources.docker = Some("domestic".into());
     full.sources.node = Some("official".into());
     full.mode = Mode::Direct;
     p.update(&full, true);
@@ -260,6 +274,35 @@ fn shared_network_keeps_source_choices_independent_across_editions() {
     assert_eq!(restored.sources.docker, None);
     assert_eq!(restored.sources.node, full.sources.node);
     assert_eq!(restored.sources.pnpm, full.sources.pnpm);
+}
+
+#[test]
+fn legacy_docker_defaults_migrate_across_editions_and_profile_formats() {
+    for id in wslctl_engine::LEGACY_DOCKER_SOURCES {
+        let mut settings = Settings::default();
+        settings.sources.docker = Some(id.to_owned());
+        let raw = serde_json::to_string(&settings).unwrap();
+        for data in [raw.clone(), format!(r#"{{"online":{raw}}}"#)] {
+            let p = Profiles::parse(&data).unwrap();
+            assert_eq!(p.online.sources.docker.as_deref(), Some("domestic"));
+            let full = p.online.select_edition(p.offline, true);
+            assert_eq!(full.sources.docker.as_deref(), Some("domestic"));
+        }
+        for offline in [true, false] {
+            let mut p = Profiles::default();
+            p.update(&settings, offline);
+            assert_eq!(p.online.sources.docker.as_deref(), Some("domestic"));
+            assert_eq!(settings.sources.docker.as_deref(), Some(id));
+        }
+    }
+    let mut s = Settings::default();
+    s.normalize_docker_default();
+    assert_eq!(s.sources.docker, None);
+    s.sources.docker = Some("official".into());
+    s.normalize_docker_default();
+    assert_eq!(s.sources.docker.as_deref(), Some("official"));
+    s.sources.docker = Some("unrecognized".into());
+    assert!(Profiles::parse(&serde_json::to_string(&s).unwrap()).is_err());
 }
 
 #[cfg(windows)]

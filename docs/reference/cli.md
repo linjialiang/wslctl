@@ -47,7 +47,7 @@ Use these options with `install` or `configure`. See the [software guide](../gui
 | Option | Scope and default |
 | --- | --- |
 | `--git-credential-store on` or `off` | Git. Defaults to `on` for a new installation. The daily user's `store` helper writes plaintext credentials |
-| `--docker-source official`, `daocloud` or `1ms` | Docker Engine and its dependents. Defaults to Docker Hub unless a [network preference](../guide/network.md) is set. Also accepted by `network set` and `resume` |
+| `--docker-source official` or `--docker-source domestic` | Defaults to Docker Hub. `domestic` sets [three mirrors in China](../guide/network.md) for the entire instance, including Gitea. Use `network set` for the installation default or `resume` for a pending installation |
 | `--gitea-access local` or `lan` | Requires `--components gitea`. Defaults to local HTTP. LAN enables HTTPS |
 | `--gitea-host <host>` | Required only for LAN. Use a private IPv4 address or a DNS name resolving to one |
 | `--gitea-web-port <port>`, `--gitea-ssh-port <port>` | Default to 3000 and 2222. Choose distinct ports from 1 to 65535 before installation |

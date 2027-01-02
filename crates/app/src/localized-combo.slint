@@ -1,4 +1,5 @@
 import { Ui } from "labels.slint";
+import { ChoiceList } from "test-target.slint";
 import { En } from "../../../locales/en/gui.slint";
 import { Zh } from "../../../locales/zh-CN/gui.slint";
 import { ComboBox } from "std-widgets.slint";
@@ -22,9 +23,13 @@ export component LocalizedCombo inherits Rectangle {
     }
 }
 
-export component DockerSource inherits LocalizedCombo {
-    english: [En.official, En.daocloud, En.one-ms, "dockerproxy.net", "dockerproxy.cool", "1Panel"];
-    chinese: [Zh.official, Zh.daocloud, Zh.one-ms, "dockerproxy.net", "dockerproxy.cool", "1Panel"];
+export component DockerSource inherits ChoiceList {
+    in-out property <int> current-index;
+    caption: Ui.docker-source;
+    names: [Ui.docker-official, Ui.docker-domestic];
+    placeholder: Ui.keep-source;
+    current: root.current-index;
+    selected(index) => { root.current-index = index; }
 }
 
 export component NodeSource inherits LocalizedCombo {

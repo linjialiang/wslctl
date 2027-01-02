@@ -1046,7 +1046,7 @@ fn network_pages_isolate_drafts_and_discard_obsolete_measurements() {
     ui.set_setup(2);
     ui.set_return_page(9);
     ui.set_git_name("working copy".into());
-    ui.set_docker_source(1);
+    ui.set_docker_source(0);
     click(&ui, 70., 501.);
     ui.set_connection(2);
     ui.set_endpoint("invalid".into());
@@ -1059,7 +1059,11 @@ fn network_pages_isolate_drafts_and_discard_obsolete_measurements() {
     ui.set_connection(2);
     ui.set_endpoint("127.0.0.1".into());
     ui.set_endpoint_port("7890".into());
-    ui.set_docker_choice(2);
+    click(&ui, 522., 532.);
+    key(&ui, Key::DownArrow);
+    key(&ui, Key::DownArrow);
+    key(&ui, Key::Return);
+    assert_eq!(ui.get_docker_choice(), 1, "only two Docker sources");
     click(&ui, 450., 626.);
     assert_eq!(ui.get_workspace_view(), "scores");
     assert_eq!(ui.get_active_tab(), 8);
@@ -1088,7 +1092,7 @@ fn network_pages_isolate_drafts_and_discard_obsolete_measurements() {
     click(&ui, 310., 626.);
     assert_eq!(ui.get_workspace_view(), "prefs");
     assert!(!ui.get_testing());
-    assert_eq!(ui.get_docker_choice(), 2);
+    assert_eq!(ui.get_docker_choice(), 1);
     assert_eq!(ui.get_endpoint(), "127.0.0.1");
     assert_eq!(ui.get_endpoint_port(), "7890");
     click(&ui, 450., 626.);
@@ -1099,7 +1103,7 @@ fn network_pages_isolate_drafts_and_discard_obsolete_measurements() {
     click(&ui, 70., 501.);
     click(&ui, 705., 626.);
     assert!(ui.get_endpoint().is_empty() && ui.get_workspace_view().is_empty());
-    assert_eq!(ui.get_docker_source(), 1);
+    assert_eq!(ui.get_docker_source(), 0);
     assert_eq!(ui.get_page(), 0);
     assert_eq!(ui.get_setup(), 2);
     assert_eq!(ui.get_return_page(), 9);
@@ -1208,7 +1212,7 @@ fn visible_combo_boxes_keep_the_chosen_sources_across_language_switches() {
     ui.set_fnm_choice(1);
     ui.set_node_choice(2);
     ui.set_pnpm_choice(1);
-    ui.set_docker_choice(2);
+    ui.set_docker_choice(1);
     for chinese in [true, false] {
         switch(chinese);
         assert_eq!(ui.get_connection(), 2);
@@ -1221,7 +1225,7 @@ fn visible_combo_boxes_keep_the_chosen_sources_across_language_switches() {
         assert_eq!(ui.get_fnm_choice(), 1);
         assert_eq!(ui.get_node_choice(), 2);
         assert_eq!(ui.get_pnpm_choice(), 1);
-        assert_eq!(ui.get_docker_choice(), 2);
+        assert_eq!(ui.get_docker_choice(), 1);
     }
     ui.set_workspace_view("".into());
     ui.set_page(0);
@@ -1231,7 +1235,7 @@ fn visible_combo_boxes_keep_the_chosen_sources_across_language_switches() {
     for chinese in [true, false] {
         switch(chinese);
         assert_eq!(ui.get_docker_source(), 1);
-        assert_eq!(ui.get_docker_choice(), 2);
+        assert_eq!(ui.get_docker_choice(), 1);
     }
 }
 
@@ -1266,10 +1270,10 @@ fn software_settings_are_scoped_to_the_instance_and_allow_config_only_edits() {
     assert!(plan().is_none());
     ui.set_gitea_web("8443".into());
     ui.invoke_pick("git".into(), true);
-    ui.set_docker_source(2);
+    ui.set_docker_source(1);
     let deployed = plan().unwrap();
     assert_eq!(deployed.git_credential_store, Some(true));
-    assert_eq!(deployed.sources.docker.as_deref(), Some("1ms"));
+    assert_eq!(deployed.sources.docker.as_deref(), Some("domestic"));
     assert_eq!(ui.get_gitea_url(), "https://192.168.1.30:8443/");
 
     software::reset(
@@ -1280,7 +1284,7 @@ fn software_settings_are_scoped_to_the_instance_and_allow_config_only_edits() {
     software::load(&ui, &deployed);
     assert!(ui.get_gitea_installed());
     assert!(!ui.get_needs_git());
-    assert_eq!(ui.get_docker_source(), 2);
+    assert_eq!(ui.get_docker_source(), 1);
     let unchanged = plan().unwrap();
     assert!(unchanged.selection.csv().is_empty());
     assert_eq!(unchanged.git_credential_store, None);
@@ -1300,7 +1304,68 @@ fn software_settings_are_scoped_to_the_instance_and_allow_config_only_edits() {
     assert!(!ui.get_gitea_installed());
     assert!(ui.get_gitea_host().is_empty());
     ui.invoke_pick("docker".into(), true);
-    assert_eq!(plan().unwrap().sources.docker.as_deref(), Some("daocloud"));
+    assert_eq!(plan().unwrap().sources.docker.as_deref(), Some("domestic"));
+}
+
+#[test]
+fn legacy_docker_sources_are_preserved_until_explicitly_replaced() {
+    use wslctl_engine::{LEGACY_DOCKER_SOURCES, SoftwareDraft};
+    use wslctl_storage::Software;
+    let win = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    slint::platform::set_platform(Box::new(Headless(win.clone()))).unwrap();
+    let ui = Wizard::new().unwrap();
+    win.set_size(slint::PhysicalSize::new(960, 680));
+    ui.show().unwrap();
+    let draft = software::connect(&ui);
+    let plan = || {
+        let mut result = Software::default();
+        assert!(software::apply(&ui, &draft.borrow(), &mut result));
+        result
+    };
+    ui.set_page(0);
+    ui.set_setup(2);
+    ui.set_docker_default(1);
+    let mut old = Software::default();
+    old.selection.toggle("docker", true);
+    for id in LEGACY_DOCKER_SOURCES {
+        old.sources.docker = Some(id.into());
+        software::reset(
+            &ui,
+            &draft,
+            SoftwareDraft::for_instance(old.selection.clone(), false),
+        );
+        software::load(&ui, &old);
+        for chinese in [true, false] {
+            ui.set_chinese(chinese);
+            slint::platform::update_timers_and_animations();
+            assert_eq!(ui.get_docker_source(), -1);
+            assert_eq!(ui.get_docker_legacy(), id);
+            assert!(!plan().selection.has("docker"));
+            assert_eq!(plan().sources.docker, None);
+        }
+        for (index, source) in [(1, "domestic"), (0, "official")] {
+            software::load(&ui, &old);
+            click(&ui, 522., 136.);
+            if index == 1 {
+                key(&ui, Key::DownArrow);
+            }
+            key(&ui, Key::Return);
+            assert_eq!(ui.get_docker_source(), index);
+            let change = plan();
+            assert!(change.selection.has("docker"));
+            assert_eq!(change.sources.docker.as_deref(), Some(source));
+        }
+        software::reset(
+            &ui,
+            &draft,
+            SoftwareDraft::with_missing(old.selection.clone(), &["docker".into()].into()),
+        );
+        software::load(&ui, &old);
+        assert_eq!(plan().sources.docker, old.sources.docker);
+    }
+    ui.invoke_target_edited();
+    assert!(ui.get_docker_legacy().is_empty());
+    assert_eq!(ui.get_docker_source(), 1);
 }
 
 #[test]
@@ -1689,6 +1754,85 @@ fn fullscreen_shortcuts_respect_modals_and_keep_drafts() {
     assert!(!ui.window().is_fullscreen());
     key(&ui, Key::Escape);
     assert_eq!(ui.get_distro(), "My-draft");
+}
+
+#[test]
+fn settings_proxy_fields_and_fnm_branches_follow_the_layout() {
+    use slint::Rgb8Pixel;
+    let win = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    slint::platform::set_platform(Box::new(Headless(win.clone()))).unwrap();
+    let ui = Wizard::new().unwrap();
+    preferences::connect(&ui);
+    ui.show().unwrap();
+    ui.invoke_preferences("open".into());
+    ui.set_connection(2);
+    ui.set_endpoint("127.0.0.1".into());
+    ui.set_endpoint_port("1080".into());
+    ui.set_guest_proxy("proxy.example".into());
+    ui.set_guest_port("3128".into());
+
+    for (width, height, scale_factor, chinese, bundled, protocol) in [
+        (960, 680, 1., true, false, 0),
+        (960, 680, 1., false, true, 1),
+        (1366, 768, 1., true, true, 4),
+        (1920, 1080, 1., false, false, 0),
+        (1920, 1080, 1.25, true, false, 2),
+        (2560, 1440, 1.5, false, true, 3),
+        (3840, 2160, 2., true, true, 0),
+    ] {
+        ui.window()
+            .dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor });
+        win.set_size(slint::PhysicalSize::new(width, height));
+        ui.set_chinese(chinese);
+        ui.set_has_bundle(bundled);
+        ui.set_fnm_choice(i32::from(bundled));
+        ui.set_node_choice(if bundled { 6 } else { 0 });
+        ui.set_pnpm_choice(if bundled { 6 } else { 0 });
+        ui.set_guest_protocol(protocol);
+        if width == 1920 && scale_factor == 1. {
+            key(&ui, Key::F11);
+            assert!(ui.window().is_fullscreen());
+        }
+        slint::platform::update_timers_and_animations();
+        let mut frame = vec![Rgb8Pixel::default(); (width * height) as usize];
+        win.draw_if_needed(|renderer| {
+            renderer.render(&mut frame, width as usize);
+        });
+
+        // Inspect the two elbows and their shared vertical stroke in the
+        // rendered frame, independently of font metrics and form offsets.
+        let branch = Rgb8Pixel::new(0x9c, 0xb2, 0xc4);
+        let mut elbows = vec![];
+        let mut stem = vec![];
+        for (y, line) in frame.chunks_exact(width as usize).enumerate() {
+            let hits = line.iter().filter(|&&p| p == branch).count();
+            if hits != 0 {
+                stem.push(y);
+            }
+            if hits >= 8 && elbows.last().is_none_or(|last| y > last + 2) {
+                elbows.push(y);
+            }
+        }
+        assert_eq!(elbows.len(), 2, "{width} × {height}, {scale_factor}×");
+        let pitch = (elbows[1] - elbows[0]) as f32 / scale_factor;
+        assert!((30.5..=48.5).contains(&pitch), "{pitch}");
+        assert!(stem.windows(2).all(|rows| rows[1] == rows[0] + 1));
+        assert!(stem[0] < elbows[0] && *stem.last().unwrap() <= elbows[1] + 2);
+
+        if width == 960 {
+            // The second row starts at y=248 in the minimum settings viewport.
+            for x in [600, 870] {
+                let border =
+                    (248..282).any(|y| frame[y * 960 + x] == Rgb8Pixel::new(0xd4, 0xdf, 0xe8));
+                assert_eq!(border, protocol != 0);
+            }
+        }
+        assert_eq!(ui.get_guest_proxy(), "proxy.example");
+        assert_eq!(ui.get_guest_port(), "3128");
+        if ui.window().is_fullscreen() {
+            key(&ui, Key::Escape);
+        }
+    }
 }
 
 #[test]

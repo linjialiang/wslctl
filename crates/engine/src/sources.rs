@@ -31,8 +31,15 @@ pub const PNPM_MIRRORS: [&str; 6] = [
     "huawei",
     "huawei-mirror",
 ];
-pub const DOCKER_SOURCES: [&str; 6] = [
-    "official",
+pub const DOCKER_SOURCES: [&str; 2] = ["official", "domestic"];
+pub const DOCKER_DOMESTIC_MIRRORS: [&str; 3] = [
+    "https://docker.m.daocloud.io",
+    "https://docker.1ms.run",
+    "https://docker.xuanyuan.me",
+];
+// Existing tasks, receipts and explicit per-instance CLI arguments keep the
+// exact registry they originally selected, even if it left the current group.
+pub const LEGACY_DOCKER_SOURCES: [&str; 5] = [
     "daocloud",
     "1ms",
     "dockerproxy",
@@ -43,20 +50,21 @@ impl Sources {
     pub fn is_empty(&self) -> bool {
         self == &Self::default()
     }
-    pub fn docker_mirror(&self) -> Option<&'static str> {
+    pub fn docker_mirrors(&self) -> &'static [&'static str] {
         match self.docker.as_deref() {
-            Some("daocloud") => Some("https://docker.m.daocloud.io"),
-            Some("1ms") => Some("https://docker.1ms.run"),
-            Some("dockerproxy") => Some("https://dockerproxy.net"),
-            Some("dockerproxy-cool") => Some("https://dockerproxy.cool"),
-            Some("1panel") => Some("https://hub.1panel.dev"),
-            _ => None,
+            Some("domestic") => &DOCKER_DOMESTIC_MIRRORS,
+            Some("daocloud") => &[DOCKER_DOMESTIC_MIRRORS[0]],
+            Some("1ms") => &[DOCKER_DOMESTIC_MIRRORS[1]],
+            Some("dockerproxy") => &["https://dockerproxy.net"],
+            Some("dockerproxy-cool") => &["https://dockerproxy.cool"],
+            Some("1panel") => &["https://hub.1panel.dev"],
+            _ => &[],
         }
     }
     pub fn valid(&self) -> bool {
         self.docker
             .as_deref()
-            .is_none_or(|v| DOCKER_SOURCES.contains(&v))
+            .is_none_or(|v| DOCKER_SOURCES.contains(&v) || LEGACY_DOCKER_SOURCES.contains(&v))
             && [&self.fnm, &self.ohmyzsh]
                 .iter()
                 .all(|v| matches!(v.as_deref(), None | Some("builtin" | "github")))

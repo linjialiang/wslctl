@@ -49,6 +49,7 @@ component ProxyEditor inherits Rectangle {
     in-out property <int> protocol;
     in-out property <string> host;
     in-out property <string> port;
+    private property <bool> show-endpoint: !root.optional || root.protocol != 0;
     callback edited();
     changed protocol => { root.edited(); }
     LocalizedCombo {
@@ -57,12 +58,12 @@ component ProxyEditor inherits Rectangle {
         chinese: root.optional ? [Zh.net-follow,"HTTP","HTTPS","SOCKS V4","SOCKS V5"] : ["HTTP","HTTPS","SOCKS V4","SOCKS V5"];
         current-index <=> root.protocol;
     }
-    Field {
+    if root.show-endpoint: Field {
         x: root.optional ? 166px : 132px; width: parent.width - self.x - 99px; height: parent.height;
         field-label: Ui.net-address; text <=> root.host; placeholder-text: Ui.net-address;
         edited => {root.edited();}
     }
-    Field {
+    if root.show-endpoint: Field {
         x: parent.width - 89px; width: 89px; height: parent.height;
         field-label: Ui.net-port; text <=> root.port; placeholder-text: Ui.net-port; input-type: number;
         edited => {root.edited();}
@@ -96,7 +97,9 @@ export component NetworkPanel inherits Rectangle {
     in property <int> test-selectable;
     in property <int> test-running;
     in-out property <int> test-target;
-    private property <length> gap: min(36px, (root.height - 604px) / 6);
+    private property <length> gap: clamp((root.height - 604px) / 6, 0px, 16px);
+    private property <length> proxy-bottom: root.connection == 1 ? 186px + root.gap : 228px + root.gap * 1.5;
+    private property <length> sources-heading: root.proxy-bottom + 38px + root.gap / 2;
     private property <bool> can-test: root.test-target >= 0 && root.test-target <= root.test-selectable;
     in-out property <int> fnm;
     in-out property <int> node;
@@ -142,20 +145,33 @@ export component NetworkPanel inherits Rectangle {
             edited => { root.action("route-changed"); }
         }
         Hint {
-            x: 0; y: 230px + root.gap * 1.5; width: parent.width; height: 32px;
+            x: 0; y: root.proxy-bottom + 2px; width: parent.width; height: 32px;
             font-size: 13px; text: root.connection == 1 ? Ui.net-direct : Ui.proxy-hint;
         }
-        Heading { x: 0; y: 266px + root.gap * 2; height: 34px; text: Ui.download-sources; font-size: 16px; }
-        Rectangle {
-            x: 0; y: 305px + root.gap * 2.5; width: parent.width; height: parent.height - self.y - 107px; background: #f1f6f8; border-radius: 10px;
+        Heading { x: 0; y: root.sources-heading; height: 34px; text: Ui.download-sources; font-size: 16px; }
+        sources := Rectangle {
+            x: 0; y: root.sources-heading + 39px + root.gap / 2; width: parent.width;
+            private property <length> row-inset: 3px;
+            private property <length> row-height: clamp((parent.height - self.y - 107px - 2 * self.row-inset) / 6, 31px, 48px);
+            height: 6 * self.row-height + 2 * self.row-inset;
+            background: #f1f6f8; border-radius: 10px;
+            pure function row-center(index: int) -> length {
+                return sources.row-inset + (index + 0.5) * sources.row-height;
+            }
+            // The branch spans the row centers even when the controls stop growing.
+            stem := Rectangle {
+                x: 17px; y: sources.row-center(2) + 11px;
+                width: 1px; height: sources.row-center(4) + 1px - self.y; background: #9cb2c4;
+            }
+            for row in [3, 4]: Rectangle {
+                x: stem.x; y: sources.row-center(row); width: 10px; height: 1px; background: stem.background;
+            }
             for label[i] in ["Debian APT", "Oh My Zsh", "fnm", "Node.js LTS", "pnpm", "Docker Hub"]: Rectangle {
                 private property <int> index: [0,5,1,2,3,4][i];
                 private property <bool> local: root.has-bundle && ((i == 1 && root.omz == 1) || (i == 2 && root.fnm == 1) || (i == 3 && root.node == 6) || (i == 4 && root.pnpm == 6));
-                private property <length> line: (parent.height - 6px) / 6;
                 private property <bool> child: i == 3 || i == 4;
-                x: 12px; y: 3px + (i + 0.5) * line - self.height / 2; width: parent.width - 24px; height: min(line - 3px, 42px);
-                if child: Rectangle { x:5px; y:-3px; width:1px; height: i==3 ? parent.height + 3px : parent.height / 2 + 3px; background:#9cb2c4; }
-                if child: Rectangle { x:5px; y:parent.height/2; width:10px; height:1px; background:#9cb2c4; }
+                x: 12px; y: sources.row-center(i) - self.height / 2;
+                width: parent.width - 24px; height: min(sources.row-height - 3px, 42px);
                 Heading { x: child ? 21px : 0; width: 117px; height: parent.height; text: label; font-size: 14px; }
                 box := Rectangle {
                     x: 135px; width: parent.width - 390px; height: parent.height;
@@ -175,14 +191,14 @@ export component NetworkPanel inherits Rectangle {
                 if !local: Text {
                     x: parent.width - 254px; width: 153px; height: parent.height;
                     vertical-alignment: center; horizontal-alignment: center;
-                    text: root.readings[index] == "failed" ? Ui.net-failed : root.readings[index];
+                    text: root.readings[index] == "failed" ? Ui.net-failed + (i == 5 ? " ✕" : "") : root.readings[index];
                     color: root.readings[index] == "failed" ? Theme.danger : Theme.accent;
                     font-size: 13px; font-weight: 600;
                 }
             }
         }
         Hint {
-            x: 0; y: parent.height - 106px; width: parent.width; height: 37px;
+            x: 0; y: sources.y + sources.height + 1px; width: parent.width; height: 37px;
             color: root.message == "" ? Theme.muted : Theme.danger; font-size: 13px;
             text: root.message == "" ? Ui.proxy-help : root.message;
         }
@@ -210,7 +226,7 @@ export component NetworkPanel inherits Rectangle {
     }
     Rectangle {
         x: root.view == "prefs" ? parent.width - self.width : 0px;
-        y: root.view == "prefs" ? 266px + root.gap * 2 : 131px;
+        y: root.view == "prefs" ? root.sources-heading : 131px;
         width: root.view == "prefs" ? min(612px, parent.width - 205px) : parent.width - 190px;
         height: root.view == "prefs" ? 34px : 40px;
         Heading { x: 0; width: 96px; height: parent.height; text: Ui.net-target; font-size: 14px; }

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.0-rc.11 — Unreleased / 尚未发布
+
+- Docker Hub now offers the official registry or a group of three mirrors in China. The speed test shows how many sites responded with valid samples and the fastest transfer rate. Installed instances and pending tasks retain their recorded source.
+- The WSL proxy hides the host and port fields when following the host connection. The Node.js and pnpm rows stay connected to fnm when the settings window grows.
+- Docker Hub 可选「官方」或「国内镜像」。国内镜像一次配置 DaoCloud、1ms 和轩辕，测速显示可用站点数和最快速度。已装实例及未完成任务保留原来源。
+- WSL 代理选择「跟随宿主机」时隐藏主机和端口输入框。放大设置窗口后，Node.js 和 pnpm 行间距保持紧凑，与 fnm 的连线保持完整。
+
 ## 0.1.0-rc.10 — Unreleased / 尚未发布
 
 - Choose a lightweight GUI, an offline GUI with four developer tools, or the lightweight CLI. Releases include setup instructions and SHA-256 checksums. The offline GUI can verify a separate Microsoft WSL installer.

@@ -117,6 +117,7 @@ fn valid_cause(s: &str) -> bool {
             | "apt-missing"
             | "apt-timeout"
             | "apt-mirror"
+            | "mirror-conflict"
             | "apt-removal"
             | "builtin"
             | "no-git"

@@ -1229,6 +1229,13 @@ fn component_changes_preserve_independent_services_and_recheck_changed_inputs() 
     assert_eq!(sw.git_credential_store, Some(true));
     assert_eq!(sw.gitea, old.gitea);
     assert!(sw.unchanged_groups(&old).contains("docker"));
+    sw.sources.docker = Some("domestic".into());
+    assert!(sw.valid_choices());
+    assert!(!sw.unchanged_groups(&old).contains("docker"));
+    assert_eq!(
+        sw.pending_additions(&old).sources.docker.as_deref(),
+        Some("1ms")
+    );
     sw.gitea_fingerprint = Some("a".repeat(64));
     assert!(!sw.valid_choices());
 }

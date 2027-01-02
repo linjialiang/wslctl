@@ -554,10 +554,11 @@ export global En {
     out property <string> git-store: "Git • Remember HTTPS credentials (credential.helper store)";
     out property <string> git-keep: "Keep current Git credential settings";
     out property <string> git-disable: "Disable the wslctl-managed store helper. Existing credentials stay on disk.";
-    out property <string> daocloud: "DaoCloud";
-    out property <string> one-ms: "1ms";
+    out property <string> docker-official: "Official";
+    out property <string> docker-domestic: "China mirrors";
+    out property <string> docker-legacy: "Previous mirror";
     out property <string> docker-source: "Docker Hub source";
-    out property <string> docker-info: "This affects the whole instance. Mirrors receive image requests. Changing the source may restart Docker and interrupt containers.";
+    out property <string> docker-info: "This applies to the entire instance. With China mirrors, DaoCloud, 1ms and Xuanyuan may receive image requests.";
     out property <string> gitea-unreachable: "Windows could not reach both Gitea ports. Check WSL networking.";
     out property <string> gitea-access: "Gitea access";
     out property <string> gitea-lan: "Allow LAN access (HTTPS)";
@@ -595,7 +596,7 @@ export global En {
     out property <string> net-direct: "wslctl connects directly without a proxy.";
     out property <string> net-start: "Test mirrors";
     out property <string> net-port: "Port";
-    out property <string> net-follow: "Inherit";
+    out property <string> net-follow: "Follow host";
     out property <string> net-target: "Test target";
     out property <string> net-pick: "Select a target again";
     out property <string> net-host: "This PC";
@@ -613,7 +614,7 @@ export global En {
     out property <string> direct: "Direct";
     out property <string> manual: "Custom proxy";
     out property <string> wsl-proxy: "WSL proxy";
-    out property <string> proxy-hint: "Leave the WSL proxy empty to inherit this connection, or fill in all three fields.";
+    out property <string> proxy-hint: "Follow host uses the connection above. Select a protocol to enter a separate WSL proxy host and port.";
     out property <string> proxy-help: "These settings apply only to wslctl. Configure your own WSL shell separately.";
     out property <string> latest: "GitHub latest stable";
     out property <string> bundled: "Bundled v1.39.0";

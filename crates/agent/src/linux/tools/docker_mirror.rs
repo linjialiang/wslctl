@@ -4,6 +4,7 @@ use super::*;
 use serde::{Deserialize, Deserializer, Serialize, de};
 use serde_json::{Value, json};
 use std::{os::unix::fs::DirBuilderExt, path::PathBuf, time::Duration};
+use wslctl_engine::{DOCKER_DOMESTIC_MIRRORS, LEGACY_DOCKER_SOURCES, Sources};
 
 const KEY: &str = "registry-mirrors";
 const MAX_CONFIG: usize = 1024 * 1024;
@@ -18,7 +19,8 @@ struct File {
 #[derive(Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Journal {
-    managed: Option<String>,
+    #[serde(deserialize_with = "read_managed")]
+    managed: Vec<String>,
     before: Option<File>,
     pending: Option<File>,
 }
@@ -29,11 +31,43 @@ struct Files {
     uid: u32,
 }
 
-fn only_mirror(list: &[String]) -> Result<Option<&str>> {
-    match list {
-        [] => Ok(None),
-        [mirror] if !mirror.is_empty() => Ok(Some(mirror.trim_end_matches('/'))),
-        _ => Err(io::Error::other("conflicting Docker mirrors")),
+// Older journals persisted null for the official registry or one URL. Keep
+// that exact ownership when recovering a pending change after an upgrade.
+fn read_managed<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Saved {
+        One(String),
+        Many(Vec<String>),
+    }
+    Ok(match Option::<Saved>::deserialize(d)? {
+        None => Vec::new(),
+        Some(Saved::One(url)) => vec![url],
+        Some(Saved::Many(list)) => list,
+    })
+}
+
+fn normalized(mut mirrors: Vec<String>) -> Result<Vec<String>> {
+    // Docker may append a slash to each URL. Preserve order and duplicates
+    // so that an external change never looks like our own configuration.
+    for url in &mut mirrors {
+        url.truncate(url.trim_end_matches('/').len());
+        require(!url.is_empty())?;
+    }
+    Ok(mirrors)
+}
+
+fn known(mirrors: &[String]) -> bool {
+    match mirrors {
+        [] => true,
+        [_] => LEGACY_DOCKER_SOURCES.iter().any(|source| {
+            let legacy = Sources {
+                docker: Some((*source).into()),
+                ..Sources::default()
+            };
+            mirrors == legacy.docker_mirrors()
+        }),
+        _ => mirrors == DOCKER_DOMESTIC_MIRRORS,
     }
 }
 
@@ -66,12 +100,11 @@ fn config(file: Option<&File>) -> Result<Value> {
     Ok(value)
 }
 
-fn configured(value: &Value) -> Result<Option<String>> {
+fn configured(value: &Value) -> Result<Vec<String>> {
     let Some(v) = value.get(KEY) else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
-    let mirrors: Vec<String> = serde_json::from_value(v.clone())?;
-    Ok(only_mirror(&mirrors)?.map(str::to_owned))
+    normalized(serde_json::from_value(v.clone())?)
 }
 
 fn snapshot(path: &Path, uid: u32) -> Result<Option<File>> {
@@ -158,7 +191,7 @@ impl Files {
         &self,
         state: &mut Journal,
         saved: &mut Option<File>,
-        refresh: &impl Fn(bool, Option<&str>) -> Result<()>,
+        refresh: &impl Fn(bool, &[String]) -> Result<()>,
     ) -> Result<()> {
         let current = snapshot(&self.daemon, self.uid)?;
         if current != state.before {
@@ -170,7 +203,7 @@ impl Files {
                 .transpose()?;
             publish(&self.daemon, self.uid, current.as_ref(), temp)?;
         }
-        refresh(true, state.managed.as_deref())?;
+        refresh(true, &state.managed)?;
         require(snapshot(&self.daemon, self.uid)? == state.before)?;
         state.pending = None;
         self.record(state, saved)
@@ -179,9 +212,9 @@ impl Files {
     fn reconcile(
         &self,
         write: bool,
-        desired: Option<&str>,
+        desired: &[&str],
         validate: impl FnOnce(&Path) -> Result<()>,
-        refresh: impl Fn(bool, Option<&str>) -> Result<()>,
+        refresh: impl Fn(bool, &[String]) -> Result<()>,
     ) -> Result<()> {
         let parent = self.daemon.parent().unwrap();
         match parent.symlink_metadata() {
@@ -194,14 +227,14 @@ impl Files {
             Some(file) => serde_json::from_str(&file.text)?,
             None => Journal::default(),
         };
+        require(known(&state.managed))?;
         if let Some(pending) = &state.pending {
             require(write)?;
             // Reject an inconsistent backup before restoring anything.
             let mut old = config(state.before.as_ref())?;
             let mut candidate = config(Some(pending))?;
-            require(
-                configured(&old)? == state.managed && configured(&candidate)? != state.managed,
-            )?;
+            let next = configured(&candidate)?;
+            require(configured(&old)? == state.managed && known(&next) && next != state.managed)?;
             for value in [&mut old, &mut candidate] {
                 value.as_object_mut().unwrap().remove(KEY);
             }
@@ -214,17 +247,33 @@ impl Files {
         let before = snapshot(&self.daemon, self.uid)?;
         let mut value = config(before.as_ref())?;
         let old = configured(&value)?;
-        refresh(false, old.as_deref())?;
-        if old.as_deref() == desired {
+        // Do not claim an externally configured list, even if it once matched
+        // the requested group. Report the conflict before contacting dockerd.
+        if write
+            && old != desired
+            && (old != state.managed || (old.is_empty() && value.get(KEY).is_some()))
+        {
+            return Err(io::Error::other(ComponentIssue::new(
+                "docker",
+                "mirror-conflict",
+                false,
+            )));
+        }
+        refresh(false, &old)?;
+        if old == desired {
             return Ok(());
         }
-        // An unrecognized or manually altered mirror must not be overwritten.
-        require(write && old == state.managed && (old.is_some() || value.get(KEY).is_none()))?;
-        if let Some(url) = desired {
-            value[KEY] = json!([url]);
-        } else {
+        require(write)?;
+        if desired.is_empty() {
             value.as_object_mut().unwrap().remove(KEY);
+        } else {
+            value[KEY] = json!(desired);
         }
+        let desired = desired
+            .iter()
+            .copied()
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
         let next = File {
             mode: before.as_ref().map_or(0o600, |file| file.mode),
             text: serde_json::to_string_pretty(&value)? + "\n",
@@ -240,7 +289,7 @@ impl Files {
         self.record(&state, &mut saved)?;
         let updated = (|| {
             publish(&self.daemon, self.uid, state.before.as_ref(), Some(tmp))?;
-            refresh(true, desired)?;
+            refresh(true, &desired)?;
             require(snapshot(&self.daemon, self.uid)? == state.pending)
         })();
         if let Err(e) = updated {
@@ -248,12 +297,12 @@ impl Files {
             return Err(e);
         }
         state.pending = None;
-        state.managed = desired.map(str::to_owned);
+        state.managed = desired;
         self.record(&state, &mut saved)
     }
 }
 
-fn verify(reload: bool, expected: Option<&str>) -> Result<()> {
+fn verify(reload: bool, expected: &[String]) -> Result<()> {
     if reload {
         apply(&[
             "/usr/bin/timeout",
@@ -279,7 +328,7 @@ fn verify(reload: bool, expected: Option<&str>) -> Result<()> {
         ]);
         if let Ok(text) = info {
             let mirrors: Option<Vec<String>> = serde_json::from_str(&text)?;
-            if only_mirror(&mirrors.unwrap_or_default())? == expected {
+            if normalized(mirrors.unwrap_or_default())? == expected {
                 return Ok(());
             }
         }
@@ -291,7 +340,7 @@ fn verify(reload: bool, expected: Option<&str>) -> Result<()> {
     Err(io::Error::other("Docker mirror verification failed"))
 }
 
-pub(super) fn ensure(write: bool, mirror: Option<&str>) -> Result<()> {
+pub(super) fn ensure(write: bool, mirrors: &[&str]) -> Result<()> {
     Files {
         daemon: "/etc/docker/daemon.json".into(),
         backups: "/var/lib/wslctl/docker-backups".into(),
@@ -299,7 +348,7 @@ pub(super) fn ensure(write: bool, mirror: Option<&str>) -> Result<()> {
     }
     .reconcile(
         write,
-        mirror,
+        mirrors,
         |path| {
             apply(&[
                 "/usr/bin/timeout",
@@ -321,6 +370,7 @@ mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
 
+    const GROUP: &[&str] = &DOCKER_DOMESTIC_MIRRORS;
     const DAO: &str = "https://docker.m.daocloud.io";
     const ONE: &str = "https://docker.1ms.run";
 
@@ -346,16 +396,16 @@ mod tests {
         files
             .reconcile(
                 true,
-                None,
+                &[],
                 |_| unreachable!(),
-                |reload, expected| require(!reload && expected.is_none()),
+                |reload, expected| require(!reload && expected.is_empty()),
             )
             .unwrap();
         assert!(
             files
                 .reconcile(
                     false,
-                    Some(DAO),
+                    GROUP,
                     |_| unreachable!(),
                     |reload, _| { require(!reload) }
                 )
@@ -364,9 +414,106 @@ mod tests {
         assert!(!files.daemon.parent().unwrap().exists());
         assert!(!files.backups.exists());
         files
-            .reconcile(true, Some(DAO), |_| Ok(()), |_, _| Ok(()))
+            .reconcile(true, GROUP, |_| Ok(()), |_, _| Ok(()))
             .unwrap();
-        assert_eq!(current(&files)[KEY], json!([DAO]));
+        assert_eq!(
+            current(&files)[KEY],
+            json!([DAO, ONE, "https://docker.xuanyuan.me"])
+        );
+        let reported = GROUP.iter().map(|url| format!("{url}/")).collect();
+        assert_eq!(normalized(reported).unwrap(), GROUP);
+    }
+
+    #[test]
+    fn legacy_pending_change_recovers_before_group_upgrade() {
+        for previous in [None, Some(DAO)] {
+            let (_dir, files) = fixture();
+            let before = previous
+                .map(|url| json!({KEY:[url]}))
+                .unwrap_or_else(|| json!({}));
+            let pending = json!({KEY:[ONE]}).to_string();
+            let journal = json!({
+                "managed": previous,
+                "before": {"text":before.to_string(), "mode":0o600},
+                "pending": {"text":pending, "mode":0o600},
+            });
+            fs::DirBuilder::new()
+                .mode(0o700)
+                .create(&files.backups)
+                .unwrap();
+            for (path, text) in [
+                (&files.journal_path(), journal.to_string()),
+                (&files.daemon, pending),
+            ] {
+                fs::write(path, text).unwrap();
+                fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+            }
+            files
+                .reconcile(
+                    true,
+                    GROUP,
+                    |_| require(current(&files) == before),
+                    |_, expected| require(configured(&current(&files))? == expected),
+                )
+                .unwrap();
+            assert_eq!(current(&files)[KEY], json!(GROUP));
+            let saved: Journal =
+                serde_json::from_str(&files.read_journal().unwrap().unwrap().text).unwrap();
+            assert_eq!(config(saved.before.as_ref()).unwrap(), before);
+            assert_eq!(saved.managed, GROUP);
+            assert!(saved.pending.is_none());
+        }
+    }
+
+    #[test]
+    fn official_never_clears_external_or_manually_reordered_groups() {
+        let (_dir, files) = fixture();
+        let assert_conflict = || {
+            let error = files
+                .reconcile(true, &[], |_| unreachable!(), |_, _| unreachable!())
+                .unwrap_err();
+            let issue = error
+                .get_ref()
+                .unwrap()
+                .downcast_ref::<ComponentIssue>()
+                .unwrap();
+            assert_eq!(issue.id, "docker");
+            assert_eq!(issue.reason, "mirror-conflict");
+            assert!(!issue.offline);
+            let probe = files
+                .reconcile(false, &[], |_| unreachable!(), |_, _| Ok(()))
+                .unwrap_err();
+            assert!(
+                probe
+                    .get_ref()
+                    .unwrap()
+                    .downcast_ref::<ComponentIssue>()
+                    .is_none()
+            );
+        };
+        let write = |mirrors: &[&str]| {
+            fs::write(&files.daemon, json!({KEY:mirrors}).to_string()).unwrap();
+            fs::set_permissions(&files.daemon, fs::Permissions::from_mode(0o600)).unwrap();
+        };
+        write(GROUP);
+        files
+            .reconcile(true, GROUP, |_| unreachable!(), |_, _| Ok(()))
+            .unwrap();
+        assert_conflict();
+        assert!(!files.backups.exists());
+        fs::remove_file(&files.daemon).unwrap();
+        files
+            .reconcile(true, GROUP, |_| Ok(()), |_, _| Ok(()))
+            .unwrap();
+        for altered in [
+            [ONE, DAO, GROUP[2]],
+            [DAO, ONE, ONE],
+            [DAO, ONE, "https://other.example"],
+        ] {
+            write(&altered);
+            assert_conflict();
+            assert_eq!(current(&files)[KEY], json!(altered));
+        }
     }
 
     #[test]
@@ -375,7 +522,7 @@ mod tests {
         let original = json!({"log-driver":"local","features":{"x":true}});
         fs::write(&files.daemon, original.to_string()).unwrap();
         fs::set_permissions(&files.daemon, fs::Permissions::from_mode(0o640)).unwrap();
-        for desired in [Some(DAO), Some(ONE), None] {
+        for desired in [GROUP, &[ONE], &[DAO], GROUP, &[]] {
             let old = current(&files);
             files
                 .reconcile(
@@ -384,14 +531,14 @@ mod tests {
                     |tmp| {
                         assert_eq!(current(&files), old);
                         let next = config(snapshot(tmp, files.uid)?.as_ref())?;
-                        require(configured(&next)?.as_deref() == desired)
+                        require(configured(&next)? == desired)
                     },
-                    |_, expected| require(configured(&current(&files))?.as_deref() == expected),
+                    |_, expected| require(configured(&current(&files))? == expected),
                 )
                 .unwrap();
             let saved: Journal =
                 serde_json::from_str(&files.read_journal().unwrap().unwrap().text).unwrap();
-            assert_eq!(saved.managed.as_deref(), desired);
+            assert_eq!(saved.managed, desired);
             assert!(saved.pending.is_none());
             assert_eq!(config(saved.before.as_ref()).unwrap(), old);
             assert_eq!(files.daemon.metadata().unwrap().mode() & 0o777, 0o640);
@@ -416,7 +563,7 @@ mod tests {
             files
                 .reconcile(
                     true,
-                    Some(DAO),
+                    GROUP,
                     |_| require(false),
                     |reload, _| require(!reload)
                 )
@@ -427,24 +574,24 @@ mod tests {
             files
                 .reconcile(
                     true,
-                    Some(DAO),
+                    GROUP,
                     |_| Ok(()),
-                    |_, mirror| require(mirror.is_none())
+                    |_, mirror| require(mirror.is_empty())
                 )
                 .is_err()
         );
         assert!(!files.daemon.exists());
         files
-            .reconcile(true, Some(ONE), |_| Ok(()), |_, _| Ok(()))
+            .reconcile(true, &[ONE], |_| Ok(()), |_, _| Ok(()))
             .unwrap();
         let old = fs::read(&files.daemon).unwrap();
         assert!(
             files
                 .reconcile(
                     true,
-                    Some(DAO),
+                    GROUP,
                     |_| Ok(()),
-                    |_, mirror| require(mirror == Some(ONE))
+                    |_, mirror| require(mirror == [ONE])
                 )
                 .is_err()
         );
@@ -452,11 +599,30 @@ mod tests {
         files
             .reconcile(
                 false,
-                Some(ONE),
+                &[ONE],
                 |_| unreachable!(),
                 |reload, _| require(!reload),
             )
             .unwrap();
+        files
+            .reconcile(true, GROUP, |_| Ok(()), |_, _| Ok(()))
+            .unwrap();
+        let old = fs::read(&files.daemon).unwrap();
+        assert!(
+            files
+                .reconcile(
+                    true,
+                    &[],
+                    |_| Ok(()),
+                    |_, mirrors| require(mirrors == GROUP)
+                )
+                .is_err()
+        );
+        assert_eq!(fs::read(&files.daemon).unwrap(), old);
+        let saved: Journal =
+            serde_json::from_str(&files.read_journal().unwrap().unwrap().text).unwrap();
+        assert!(saved.pending.is_none());
+        assert_eq!(saved.managed, GROUP);
     }
 
     #[test]
@@ -464,30 +630,25 @@ mod tests {
         let (_dir, files) = fixture();
         assert!(
             files
-                .reconcile(true, Some(DAO), |_| Ok(()), |reload, _| require(!reload))
+                .reconcile(true, GROUP, |_| Ok(()), |reload, _| require(!reload))
                 .is_err()
         );
         assert!(
             files
-                .reconcile(false, None, |_| unreachable!(), |_, _| unreachable!())
+                .reconcile(false, &[], |_| unreachable!(), |_, _| unreachable!())
                 .is_err()
         );
         files
             .reconcile(
                 true,
-                None,
+                &[],
                 |_| unreachable!(),
-                |_, mirror| require(mirror.is_none()),
+                |_, mirror| require(mirror.is_empty()),
             )
             .unwrap();
         assert!(!files.daemon.exists());
         files
-            .reconcile(
-                false,
-                None,
-                |_| unreachable!(),
-                |reload, _| require(!reload),
-            )
+            .reconcile(false, &[], |_| unreachable!(), |reload, _| require(!reload))
             .unwrap();
     }
 
@@ -499,7 +660,7 @@ mod tests {
         fs::set_permissions(&files.daemon, fs::Permissions::from_mode(0o600)).unwrap();
         assert!(
             files
-                .reconcile(true, Some(DAO), |_| Ok(()), |reload, _| require(!reload))
+                .reconcile(true, GROUP, |_| Ok(()), |reload, _| require(!reload))
                 .is_err()
         );
         let mut state: Journal =
@@ -510,7 +671,7 @@ mod tests {
         fs::write(files.journal_path(), serde_json::to_string(&state).unwrap()).unwrap();
         assert!(
             files
-                .reconcile(true, None, |_| unreachable!(), |_, _| unreachable!())
+                .reconcile(true, &[], |_| unreachable!(), |_, _| unreachable!())
                 .is_err()
         );
         assert_eq!(fs::read_to_string(&files.daemon).unwrap(), candidate.text);
@@ -524,7 +685,7 @@ mod tests {
             files
                 .reconcile(
                     true,
-                    Some(DAO),
+                    GROUP,
                     |_| Ok(()),
                     |reload, _| {
                         if reload {
@@ -538,7 +699,7 @@ mod tests {
         );
         assert!(
             files
-                .reconcile(true, Some(DAO), |_| unreachable!(), |_, _| unreachable!())
+                .reconcile(true, GROUP, |_| unreachable!(), |_, _| unreachable!())
                 .is_err()
         );
         assert_eq!(fs::read_to_string(&files.daemon).unwrap(), edit);
@@ -547,7 +708,7 @@ mod tests {
     #[test]
     fn reject_foreign_conflicting_and_linked_files() {
         let (_dir, files) = fixture();
-        let replace = || files.reconcile(true, Some(DAO), |_| unreachable!(), |_, _| Ok(()));
+        let replace = || files.reconcile(true, GROUP, |_| unreachable!(), |_, _| Ok(()));
         for text in [
             "{",
             "null",
@@ -563,7 +724,7 @@ mod tests {
             assert!(replace().is_err());
             assert_eq!(fs::read_to_string(&files.daemon).unwrap(), text);
         }
-        assert_eq!(configured(&current(&files)).unwrap().as_deref(), Some(ONE));
+        assert_eq!(configured(&current(&files)).unwrap(), [ONE]);
         fs::remove_file(&files.daemon).unwrap();
         symlink("dangling", &files.daemon).unwrap();
         assert!(replace().is_err());

@@ -165,6 +165,9 @@ impl ComponentIssue {
             return false;
         }
         match (group, self.id.as_str(), self.reason.as_str()) {
+            ("docker", "docker", "mirror-conflict") => {
+                !self.offline && req.sources.docker.is_some() && req.sources.valid()
+            }
             ("docker", "gitea", "daemon-route" | "docker-socks4") => {
                 !self.offline
                     && req.gitea.is_some()
@@ -239,6 +242,26 @@ mod tests {
         r.component.as_mut().unwrap().packages = vec!["sudo".into()];
         assert!(!r.bound(&req, Action::Finish, "dev"));
         assert!(!ComponentIssue::new("upgrade", "apt-removal", false).auto_deferrable());
+    }
+
+    #[test]
+    fn docker_mirror_conflict_requires_an_explicit_source_change() {
+        let mut req = Request {
+            selection: wslctl_engine::Selection::parse("docker").unwrap(),
+            ..Default::default()
+        };
+        let mut r = Receipt::new(Action::Finish, "dev");
+        r.failed = Some("docker".into());
+        r.component = Some(ComponentIssue::new("docker", "mirror-conflict", false));
+        r.bind(&req);
+        assert!(!r.bound(&req, Action::Finish, "dev"));
+        for id in ["official", "domestic", "1ms"] {
+            req.sources.docker = Some(id.into());
+            r.bind(&req);
+            assert!(r.bound(&req, Action::Finish, "dev"));
+        }
+        r.component.as_mut().unwrap().offline = true;
+        assert!(!r.bound(&req, Action::Finish, "dev"));
     }
 
     #[test]

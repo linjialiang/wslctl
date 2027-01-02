@@ -223,7 +223,7 @@ fn docker(user: &str, write: bool, req: &Request) -> Result<()> {
         .is_ok_and(|v| !v.is_empty())
         {
             if req.sources.docker.is_some() {
-                docker_mirror::ensure(write, req.sources.docker_mirror())?;
+                docker_mirror::ensure(write, req.sources.docker_mirrors())?;
             }
             if req.selection.has("gitea") {
                 gitea::ensure(write, req)?;

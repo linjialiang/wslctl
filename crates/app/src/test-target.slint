@@ -8,6 +8,7 @@ export component ChoiceList inherits Rectangle {
     in property <bool> test-target: false;
     in property <bool> enabled: true;
     in property <string> caption;
+    in property <string> placeholder;
     in property <[string]> names;
     in property <int> selectable: root.names.length - 1;
     in property <int> running;
@@ -25,8 +26,8 @@ export component ChoiceList inherits Rectangle {
     border-color: trigger.has-focus ? Theme.focus : #c5d2dd;
     label := Text {
         x: 12px; width: parent.width - 42px; vertical-alignment: center;
-        overflow: elide; font-size: 14px; color: root.current < 0 ? Theme.danger : Theme.ink;
-        text: root.current < 0 || root.current >= root.names.length ? (root.test-target ? Ui.net-pick : "") : root.test-target && root.current == 0 ? Ui.net-host : root.names[root.current];
+        overflow: elide; font-size: 14px; color: root.current < 0 && root.placeholder == "" ? Theme.danger : Theme.ink;
+        text: root.current < 0 || root.current >= root.names.length ? (root.test-target ? Ui.net-pick : root.placeholder) : root.test-target && root.current == 0 ? Ui.net-host : root.names[root.current];
     }
     Image { x: parent.width - 26px; width: 14px; height: 14px; source: @image-url("../assets/ui/chevron.svg"); }
     function open() {

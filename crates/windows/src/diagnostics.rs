@@ -279,6 +279,7 @@ const CODES: &[&str] = &[
     "base.apt.integrity",
     "base.apt.local",
     "base.docker",
+    "base.docker.mirror-conflict",
     "base.fnm",
     "base.git",
     "base.restart",
@@ -632,6 +633,8 @@ fn history(dir: &Path) -> (Vec<Row>, usize) {
     }
     (rows, skipped)
 }
+pub(crate) const DOCKER_MIRROR_CONFLICT: &str = "现有 Docker 镜像配置与所选来源冲突，已保留原配置。请核对 /etc/docker/daemon.json 中的 registry-mirrors 和 Docker 实际生效的地址。";
+
 fn hint(code: &str) -> &'static str {
     match code {
         "windows.reboot" => "保存工作后重启，以原账号使用同版程序续装。",
@@ -683,6 +686,7 @@ fn hint(code: &str) -> &'static str {
         "state.migration" => "保留原版程序和待办，核对版本和已保存的步骤。",
         "base.apt.missing" => "核对所选软件包在当前发行版本和架构下是否有候选版本。",
         "base.apt.conflict" => "先核对现有 APT 源，自定义配置不可直接覆盖。",
+        "base.docker.mirror-conflict" => DOCKER_MIRROR_CONFLICT,
         "base.apt.rollback" => "APT 源恢复失败，请保留原备份并核对后再继续。",
         "windows.wsl-native" => "检查微软服务、代理和网络，或选择经校验的官方 x64 MSI。",
         "windows.msi-busy" => "等待其他安装结束后再续装。",

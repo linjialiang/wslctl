@@ -47,7 +47,7 @@
 | 选项 | 适用范围与默认值 |
 | --- | --- |
 | `--git-credential-store on` 或 `off` | 适用于 Git。新装默认 `on`。日常账号使用的 `store` 助手会明文保存凭据 |
-| `--docker-source official`、`daocloud` 或 `1ms` | 适用于 Docker Engine 及依赖它的组件。未指定[网络偏好](../guide/network.md)时默认使用 Docker Hub 官方源。`network set` 和 `resume` 也接受此选项 |
+| `--docker-source official` 或 `--docker-source domestic` | Docker Hub 默认使用官方源。`domestic` 同时配置[三个国内镜像](../guide/network.md)，对整个实例生效，包含 Gitea。`network set` 设置新装默认值，`resume` 可指定续装来源 |
 | `--gitea-access local` 或 `lan` | 需选择 `--components gitea`。默认使用本机 HTTP，局域网模式启用 HTTPS |
 | `--gitea-host <主机>` | 仅局域网模式必填。填写私网 IPv4 地址或能解析到该地址的域名 |
 | `--gitea-web-port <端口>`、`--gitea-ssh-port <端口>` | 默认分别为 3000 和 2222。安装前选择 1 至 65535 之间的两个不同端口 |

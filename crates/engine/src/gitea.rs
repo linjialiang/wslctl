@@ -105,19 +105,36 @@ mod tests {
         assert!(!cfg.valid());
     }
     #[test]
-    fn docker_mirror_is_independent_of_node_sources() {
-        let mut s = Sources::default();
-        for (source, expected) in [
-            ("official", None),
-            ("daocloud", Some("https://docker.m.daocloud.io")),
-            ("1ms", Some("https://docker.1ms.run")),
-        ] {
+    fn docker_sources_preserve_order_and_legacy_single_mirrors() {
+        let mut s = Sources {
+            node: Some("tuna".into()),
+            ..Sources::default()
+        };
+        assert!(s.docker_mirrors().is_empty());
+        let expected: &[(&str, &[&str])] = &[
+            ("official", &[]),
+            (
+                "domestic",
+                &[
+                    "https://docker.m.daocloud.io",
+                    "https://docker.1ms.run",
+                    "https://docker.xuanyuan.me",
+                ],
+            ),
+            ("daocloud", &["https://docker.m.daocloud.io"]),
+            ("1ms", &["https://docker.1ms.run"]),
+            ("dockerproxy", &["https://dockerproxy.net"]),
+            ("dockerproxy-cool", &["https://dockerproxy.cool"]),
+            ("1panel", &["https://hub.1panel.dev"]),
+        ];
+        for &(source, mirrors) in expected {
             s.override_with(&Sources {
                 docker: Some(source.into()),
                 ..Default::default()
             });
             assert!(s.valid());
-            assert_eq!(s.docker_mirror(), expected);
+            assert_eq!(s.docker_mirrors(), mirrors);
+            assert_eq!(s.node.as_deref(), Some("tuna"));
         }
         s.docker = Some("https://arbitrary".into());
         assert!(!s.valid());

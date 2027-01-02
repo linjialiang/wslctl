@@ -3,6 +3,20 @@ use wslctl_engine::Sources;
 use wslctl_windows::nat;
 use wslctl_windows::preferences::{self, Mode, Settings};
 
+fn docker_sources() -> clap::builder::PossibleValuesParser {
+    use clap::builder::{PossibleValue, PossibleValuesParser};
+    PossibleValuesParser::new(
+        wslctl_engine::DOCKER_SOURCES
+            .into_iter()
+            .map(PossibleValue::new)
+            .chain(
+                wslctl_engine::LEGACY_DOCKER_SOURCES
+                    .into_iter()
+                    .map(|id| PossibleValue::new(id).hide(true)),
+            ),
+    )
+}
+
 #[derive(Default, clap::Args)]
 pub(super) struct SourceArgs {
     #[arg(help = wslctl_windows::i18n::text("fnm · GitHub"))]
@@ -14,7 +28,7 @@ pub(super) struct SourceArgs {
     #[arg(help = wslctl_windows::i18n::text("pnpm 注册表"))]
     #[arg(long,value_parser=wslctl_engine::PNPM_MIRRORS)]
     pub pnpm_source: Option<String>,
-    #[arg(long,value_parser=wslctl_engine::DOCKER_SOURCES,help=wslctl_windows::i18n::text("Docker Hub 镜像源，默认官方"))]
+    #[arg(long, value_parser = docker_sources(), help = wslctl_windows::i18n::text("Docker Hub 默认使用官方源，选择国内镜像可同时配置三个镜像站"))]
     pub docker_source: Option<String>,
 }
 impl SourceArgs {
@@ -153,6 +167,7 @@ pub(super) fn execute(cmd: Network) -> Result<Value> {
             s.apt_official = previous.apt_official;
             s.apt_source = previous.apt_source;
             s.sources.override_with(&sources.sources());
+            s.normalize_docker_default();
             preferences::save(&s)?;
             s
         }

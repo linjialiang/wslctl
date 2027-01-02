@@ -202,16 +202,18 @@ fn verify(items: &[Instance], expected: &Instance) -> Result<()> {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 struct Sampler<'a> {
+    #[cfg(windows)]
     settings: &'a Settings,
     cancelled: &'a AtomicBool,
     deadline: std::time::Instant,
     guest: Option<(&'a Instance, Option<String>)>,
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 impl<'a> Sampler<'a> {
+    #[cfg(windows)]
     fn new(
         settings: &'a Settings,
         target: Option<&'a Instance>,
@@ -235,7 +237,13 @@ impl<'a> Sampler<'a> {
         self.cancelled.load(Ordering::Acquire) || std::time::Instant::now() >= self.deadline
     }
     fn check(&self) -> Result<()> {
-        if self.stopped() {
+        if std::time::Instant::now() >= self.deadline {
+            return Err(UNAVAILABLE);
+        }
+        self.check_target()
+    }
+    fn check_target(&self) -> Result<()> {
+        if self.cancelled.load(Ordering::Acquire) {
             return Err(UNAVAILABLE);
         }
         if let Some((i, _)) = &self.guest {
@@ -243,6 +251,7 @@ impl<'a> Sampler<'a> {
         }
         Ok(())
     }
+    #[cfg(windows)]
     fn get(&self, url: &str, archive: bool, token: Option<&str>) -> Option<Vec<u8>> {
         // A route edit cancels outstanding comparisons. Check the selected
         // registration again before each invocation, never falling back to Windows.
@@ -885,7 +894,7 @@ pub fn sample(
     settings: &Settings,
     item: &str,
     target: Option<&Instance>,
-    cancelled: &AtomicBool,
+    cancelled: &std::sync::Arc<AtomicBool>,
 ) -> Result<String> {
     settings.validate()?;
     if cancelled.load(Ordering::Relaxed) {
@@ -898,12 +907,27 @@ pub fn sample(
     }
     #[cfg(windows)]
     {
-        let mut sampler = Sampler::new(settings, target, cancelled)?;
-        sampler.deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        use crate::network::ProbeGuard;
+        use std::time::{Duration, Instant};
+        // WSL inventory uses several wsl.exe commands. Include all of them in
+        // the same time budget and leave time to recheck the guest's identity.
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let transfer_end = if target.is_some() {
+            deadline - Duration::from_secs(3)
+        } else {
+            deadline
+        };
+        let transfer = ProbeGuard::until(cancelled, transfer_end);
+        let mut sampler = transfer.run(|| Sampler::new(settings, target, cancelled))?;
+        sampler.deadline = transfer_end;
         let result = sample_with(settings, item, &|url, archive, token| {
-            sampler.get(url, archive, token)
+            transfer
+                .run(|| sampler.get(url, archive, token))
+                .filter(|_| !sampler.stopped())
         });
-        sampler.check()?;
+        // A slow registry must not invalidate samples completed before the
+        // shared deadline. Cancellation or a changed registration still does.
+        ProbeGuard::until(cancelled, deadline).run(|| sampler.check_target())?;
         result.map_err(|e| {
             if target.is_some() {
                 GUEST_UNAVAILABLE
@@ -915,21 +939,77 @@ pub fn sample(
 }
 
 #[cfg(any(test, windows))]
-fn sample_with(
-    settings: &Settings,
-    item: &str,
-    get: &(impl Fn(&str, bool, Option<&str>) -> Option<Vec<u8>> + Sync),
+type RegistryRead<'a> = dyn Fn(&str, bool, Option<&str>) -> Option<Vec<u8>> + Sync + 'a;
+
+#[cfg(any(test, windows))]
+fn sample_with(settings: &Settings, item: &str, get: &RegistryRead<'_>) -> Result<String> {
+    if item != "docker-test" {
+        return row_speed(settings, item, &|url, archive| get(url, archive, None));
+    }
+    let catalog = wslctl_catalog::Catalog::embedded().map_err(|_| UNAVAILABLE)?;
+    let digest = &catalog
+        .base
+        .items
+        .iter()
+        .find(|i| i.id == "docker")
+        .ok_or(UNAVAILABLE)?
+        .sha256["gitea"];
+    registry_speeds(settings.sources.docker_mirrors(), &|root| {
+        registry_speed(root, digest, get)
+    })
+}
+
+#[cfg(any(test, windows))]
+const DOCKER_HUB: &str = "https://registry-1.docker.io";
+
+#[cfg(any(test, windows))]
+fn registry_speeds(
+    roots: &[&str],
+    measure: &(impl Fn(&str) -> Result<f64> + Sync),
 ) -> Result<String> {
+    // A missing mirror list means Docker Hub. Keep old single-mirror tasks
+    // pinned to their own site, including when that site cannot be reached.
+    if roots.len() <= 1 {
+        let root = roots.first().copied().unwrap_or(DOCKER_HUB);
+        return measure(root).map(format_speed);
+    }
+    std::thread::scope(|scope| {
+        let probes: Vec<_> = roots
+            .iter()
+            .map(|root| scope.spawn(move || measure(root)))
+            .collect();
+        let mut count = 0;
+        let mut fastest = 0.0_f64;
+        for probe in probes {
+            if let Ok(Ok(speed)) = probe.join() {
+                count += 1;
+                fastest = fastest.max(speed);
+            }
+        }
+        if count == 0 {
+            return Err(UNAVAILABLE);
+        }
+        Ok(format!(
+            "{count}/{} · {}",
+            roots.len(),
+            format_speed(fastest)
+        ))
+    })
+}
+
+#[cfg(any(test, windows))]
+fn registry_speed(root: &str, digest: &str, get: &RegistryRead<'_>) -> Result<f64> {
+    use sha2::{Digest, Sha256};
     // Use fixed anonymous pull challenges for the supported registries only.
     // Never follow a realm supplied by an untrusted registry or a guest.
-    let auth = match (item, settings.sources.docker.as_deref()) {
-        ("docker-test", None | Some("official")) => Some(
+    let auth = match root {
+        DOCKER_HUB => Some(
             "https://auth.docker.io/token?service=registry.docker.io&scope=repository:gitea/gitea:pull",
         ),
-        ("docker-test", Some("daocloud")) => Some(
+        "https://docker.m.daocloud.io" => Some(
             "https://m.daocloud.io/auth/token?service=docker.m.daocloud.io&scope=repository:gitea/gitea:pull",
         ),
-        ("docker-test", Some("1ms")) => Some(
+        "https://docker.1ms.run" => Some(
             "https://docker.1ms.run/openapi/v1/auth/token?service=docker.1ms.run&scope=repository:gitea/gitea:pull",
         ),
         _ => None,
@@ -953,14 +1033,39 @@ fn sample_with(
     } else {
         None
     };
-    row_speed(settings, item, &|url, archive| {
-        get(url, archive, token.as_deref())
-    })
+    let fetch = |url: &str, archive| get(url, archive, token.as_deref());
+    let manifest = fetch(
+        &format!("{root}/v2/gitea/gitea/manifests/sha256:{digest}"),
+        false,
+    )
+    .ok_or(UNAVAILABLE)?;
+    if format!("{:x}", Sha256::digest(&manifest)) != digest {
+        return Err(UNAVAILABLE);
+    }
+    let manifest: Value = serde_json::from_slice(&manifest).map_err(|_| UNAVAILABLE)?;
+    let layer = manifest["layers"]
+        .as_array()
+        .and_then(|layers| {
+            layers.iter().find(|l| {
+                l["size"].as_u64().unwrap_or(0) > 524288
+                    && l["mediaType"].as_str().is_some_and(|s| s.ends_with("gzip"))
+            })
+        })
+        .ok_or(UNAVAILABLE)?;
+    let hash = layer["digest"]
+        .as_str()
+        .and_then(|s| s.strip_prefix("sha256:"))
+        .filter(|s| s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit()))
+        .ok_or(UNAVAILABLE)?;
+    transfer_speed(
+        &format!("{root}/v2/gitea/gitea/blobs/sha256:{hash}"),
+        b"\x1f\x8b\x08",
+        &fetch,
+    )
 }
 
 #[cfg(any(test, windows))]
 fn row_speed(settings: &Settings, item: &str, get: &Read<'_>) -> Result<String> {
-    use sha2::{Digest, Sha256};
     let sources = &settings.sources;
     let catalog = wslctl_catalog::Catalog::embedded().map_err(|_| UNAVAILABLE)?;
     let versions = &catalog
@@ -1004,57 +1109,27 @@ fn row_speed(settings: &Settings, item: &str, get: &Read<'_>) -> Result<String> 
             ),
             b"\x1f\x8b\x08",
         ),
-        "docker-test" => {
-            let root = sources
-                .docker_mirror()
-                .unwrap_or("https://registry-1.docker.io");
-            let digest = &catalog
-                .base
-                .items
-                .iter()
-                .find(|i| i.id == "docker")
-                .ok_or(UNAVAILABLE)?
-                .sha256["gitea"];
-            let manifest = get(
-                &format!("{root}/v2/gitea/gitea/manifests/sha256:{digest}"),
-                false,
-            )
-            .ok_or(UNAVAILABLE)?;
-            if format!("{:x}", Sha256::digest(&manifest)) != *digest {
-                return Err(UNAVAILABLE);
-            }
-            let manifest: Value = serde_json::from_slice(&manifest).map_err(|_| UNAVAILABLE)?;
-            let layer = manifest["layers"]
-                .as_array()
-                .and_then(|layers| {
-                    layers.iter().find(|l| {
-                        l["size"].as_u64().unwrap_or(0) > 524288
-                            && l["mediaType"].as_str().is_some_and(|s| s.ends_with("gzip"))
-                    })
-                })
-                .ok_or(UNAVAILABLE)?;
-            let hash = layer["digest"]
-                .as_str()
-                .and_then(|s| s.strip_prefix("sha256:"))
-                .filter(|s| s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit()))
-                .ok_or(UNAVAILABLE)?;
-            (
-                format!("{root}/v2/gitea/gitea/blobs/sha256:{hash}"),
-                b"\x1f\x8b\x08",
-            )
-        }
         _ => return Err(UNAVAILABLE),
     };
+    transfer_speed(&url, signature, get).map(format_speed)
+}
+
+#[cfg(any(test, windows))]
+fn transfer_speed(url: &str, signature: &[u8], get: &Read<'_>) -> Result<f64> {
     let start = std::time::Instant::now();
-    let data = get(&url, true)
+    let data = get(url, true)
         .filter(|d| (1024..=524288).contains(&d.len()) && d.starts_with(signature))
         .ok_or(UNAVAILABLE)?;
-    let speed = data.len() as f64 / start.elapsed().as_secs_f64().max(0.001) / 1024.0;
-    Ok(if speed >= 1024.0 {
+    Ok(data.len() as f64 / start.elapsed().as_secs_f64().max(0.001) / 1024.0)
+}
+
+#[cfg(any(test, windows))]
+fn format_speed(speed: f64) -> String {
+    if speed >= 1024.0 {
         format!("{:.2} MiB/s", speed / 1024.0)
     } else {
         format!("{speed:.1} KiB/s")
-    })
+    }
 }
 
 #[test]
@@ -1074,10 +1149,14 @@ fn single_source_does_not_visit_alternates_or_time_a_login_page() {
     );
     assert!(row_speed(&prefs, "pnpm-test", &|_, _| Some(vec![65; 4096])).is_err());
     assert!(
-        row_speed(&prefs, "docker-test", &|_, archive| {
-            assert!(!archive);
-            Some(vec![0; 4096])
-        })
+        registry_speed(
+            "https://docker.xuanyuan.me",
+            "invalid",
+            &|_, archive, token| {
+                assert!(!archive && token.is_none());
+                Some(vec![0; 4096])
+            }
+        )
         .is_err()
     );
     prefs.sources.fnm = Some("builtin".into());
@@ -1140,6 +1219,107 @@ fn only_live_unchanged_registrations_can_be_tested() {
     ] {
         assert!(verify(&[replacement], &selected).is_err());
     }
+}
+
+#[test]
+fn group_reports_the_fastest_completed_registry_without_reordering_or_falling_back() {
+    use wslctl_engine::DOCKER_DOMESTIC_MIRRORS as roots;
+    let measure = |root: &str| match root {
+        "https://docker.m.daocloud.io" => Ok(620.0),
+        "https://docker.1ms.run" => Ok(1024.0 * 8.25),
+        "https://docker.xuanyuan.me" => Ok(1024.0),
+        _ => panic!("unexpected registry"),
+    };
+    assert_eq!(
+        registry_speeds(&roots, &measure).unwrap(),
+        "3/3 · 8.25 MiB/s"
+    );
+    assert_eq!(
+        registry_speeds(&roots, &|root| {
+            if root == roots[1] {
+                Err(UNAVAILABLE)
+            } else {
+                measure(root)
+            }
+        })
+        .unwrap(),
+        "2/3 · 1.00 MiB/s"
+    );
+    assert!(registry_speeds(&roots, &|_| Err(UNAVAILABLE)).is_err());
+    assert_eq!(
+        registry_speeds(&roots[..1], &measure).unwrap(),
+        "620.0 KiB/s"
+    );
+    assert_eq!(
+        registry_speeds(&[], &|root| {
+            assert_eq!(root, DOCKER_HUB);
+            Ok(42.0)
+        })
+        .unwrap(),
+        "42.0 KiB/s"
+    );
+}
+
+#[test]
+fn timeout_keeps_completed_samples_but_cancellation_invalidates_every_result() {
+    let cancelled = AtomicBool::new(false);
+    let sampler = Sampler {
+        #[cfg(windows)]
+        settings: &Settings::default(),
+        cancelled: &cancelled,
+        deadline: std::time::Instant::now(),
+        guest: None,
+    };
+    assert!(sampler.stopped());
+    assert!(sampler.check().is_err());
+    assert!(sampler.check_target().is_ok());
+    cancelled.store(true, Ordering::Release);
+    assert!(sampler.check_target().is_err());
+}
+
+#[test]
+fn domestic_registries_only_receive_their_own_tokens_and_verified_layer_requests() {
+    use sha2::{Digest, Sha256};
+    let mut settings = Settings::default();
+    settings.sources.docker = Some("domestic".into());
+    let layer = "a".repeat(64);
+    let manifest = serde_json::to_vec(&json!({
+        "layers": [{"mediaType":"application/vnd.oci.image.layer.v1.tar+gzip",
+                    "size": 1048576, "digest": format!("sha256:{layer}")}]
+    }))
+    .unwrap();
+    let digest = format!("{:x}", Sha256::digest(&manifest));
+    let get = |url: &str, archive: bool, token: Option<&str>| {
+        if url.starts_with("https://m.daocloud.io/auth/token?") {
+            assert!(token.is_none() && !archive);
+            return Some(br#"{"token":"dao"}"#.to_vec());
+        }
+        if url.starts_with("https://docker.1ms.run/openapi/v1/auth/token?") {
+            assert!(token.is_none() && !archive);
+            return Some(br#"{"access_token":"one"}"#.to_vec());
+        }
+        let (root, path) = url.split_once("/v2/gitea/gitea/").unwrap();
+        match root {
+            "https://docker.m.daocloud.io" => assert_eq!(token, Some("dao")),
+            "https://docker.1ms.run" => assert_eq!(token, Some("one")),
+            "https://docker.xuanyuan.me" => assert!(token.is_none()),
+            _ => panic!("unexpected registry"),
+        }
+        if !archive {
+            assert_eq!(path, format!("manifests/sha256:{digest}"));
+            return Some(manifest.clone());
+        }
+        assert_eq!(path, format!("blobs/sha256:{layer}"));
+        let mut data = vec![0; 4096];
+        data[..3].copy_from_slice(&[0x1f, 0x8b, 0x08]);
+        Some(data)
+    };
+    let result = registry_speeds(settings.sources.docker_mirrors(), &|root| {
+        registry_speed(root, &digest, &get)
+    })
+    .unwrap();
+    assert!(result.starts_with("3/3 · "));
+    assert!(sample_with(&settings, "docker-test", &|_, _, _| None).is_err());
 }
 
 #[test]

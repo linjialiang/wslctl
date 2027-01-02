@@ -33,16 +33,32 @@ pub(crate) fn remember(source: &'static str, issue: Transfer) {
 /// Cancellation belongs only to this read-only worker. Never mutate the
 /// installer stop flag or transfer it to a write operation.
 #[derive(Clone, Default)]
-pub struct ProbeGuard(std::sync::Arc<std::sync::atomic::AtomicBool>);
+pub struct ProbeGuard {
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    deadline: Option<std::time::Instant>,
+}
 thread_local! {
     static CHECK: std::cell::RefCell<Option<ProbeGuard>>=const {std::cell::RefCell::new(None)};
 }
 impl ProbeGuard {
+    #[cfg(any(windows, test))]
+    pub(crate) fn until(
+        stop: &std::sync::Arc<std::sync::atomic::AtomicBool>,
+        deadline: std::time::Instant,
+    ) -> Self {
+        Self {
+            stop: stop.clone(),
+            deadline: Some(deadline),
+        }
+    }
     pub fn cancel(&self) {
-        self.0.store(true, std::sync::atomic::Ordering::Release);
+        self.stop.store(true, std::sync::atomic::Ordering::Release);
     }
     pub fn cancelled(&self) -> bool {
-        self.0.load(std::sync::atomic::Ordering::Acquire)
+        self.stop.load(std::sync::atomic::Ordering::Acquire)
+            || self
+                .deadline
+                .is_some_and(|deadline| std::time::Instant::now() >= deadline)
     }
     pub fn run<T>(&self, f: impl FnOnce() -> T) -> T {
         struct Restore(Option<ProbeGuard>);
@@ -55,9 +71,28 @@ impl ProbeGuard {
         f()
     }
 }
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 pub(crate) fn cancelled() -> bool {
     CHECK.with_borrow(|v| v.as_ref().is_some_and(ProbeGuard::cancelled))
+}
+
+#[test]
+fn probe_deadline_and_row_cancellation_are_scoped_to_the_worker() {
+    use std::{
+        sync::Arc,
+        time::{Duration, Instant},
+    };
+    let stop = Arc::default();
+    let expired = ProbeGuard::until(&stop, Instant::now());
+    let active = ProbeGuard::until(&stop, Instant::now() + Duration::from_secs(30));
+    active.run(|| {
+        assert!(!cancelled());
+        expired.run(|| assert!(cancelled()));
+        assert!(!cancelled());
+        active.cancel();
+        assert!(cancelled());
+    });
+    assert!(!cancelled());
 }
 pub fn probe() -> crate::Result<Value> {
     run(None)

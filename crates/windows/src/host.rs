@@ -322,7 +322,7 @@ fn run_with_progress(
     let grace = output_grace(seconds, start.elapsed());
     let exited = Instant::now();
     while !out.is_finished() || !diag.is_finished() {
-        if interruptible {
+        if interruptible || crate::network::cancelled() {
             native::checkpoint()?;
         }
         if exited.elapsed() >= grace {

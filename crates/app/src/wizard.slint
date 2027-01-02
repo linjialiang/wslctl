@@ -333,6 +333,7 @@ export component Wizard inherits Window {
     in property <bool> docker-installed;
     in property <int> docker-source-saved;
     in-out property <int> docker-source;
+    in property <string> docker-legacy;
     in property <bool> gitea-selected;
     in property <bool> gitea-installed;
     in-out property <bool> gitea-lan;
@@ -349,7 +350,8 @@ export component Wizard inherits Window {
     callback gitea-action(string);
     out property <bool> has-options: root.git-selected || root.docker-selected;
     property <string> git-info: root.git-store ? Ui.git-privacy : root.needs-git || root.git-store-saved ? Ui.git-disable : Ui.git-keep;
-    property <string> docker-name: [Ui.official, Ui.daocloud, Ui.one-ms, "dockerproxy.net", "dockerproxy.cool", "1Panel"][root.docker-source];
+    property <string> docker-name: root.docker-source < 0 ? Ui.keep-source + " · " + root.docker-legacy :
+        root.docker-source == 1 ? Ui.docker-domestic : Ui.docker-official;
     property <string> service-summary: (root.git-selected ? "\n" + root.git-info : "")
         + (root.docker-selected ? "\n" + Ui.docker-source + "    " + root.docker-name : "")
         + (root.gitea-selected ? "\nGitea    " + root.gitea-url + "    SSH " + root.gitea-ssh
@@ -1169,6 +1171,8 @@ export component Wizard inherits Window {
                 y: parent.docker-y; width: root.work-width; height: 84px; background: #f2f6f9; border-radius: 12px;
                 Label { x: 14px; y: 8px; height: 36px; text: Ui.docker-source; }
                 DockerSource { x: 176px; y: 8px; height: 36px; width: 208px; current-index <=> root.docker-source; }
+                if root.docker-legacy != "": Note { x: 398px; y: 8px; width: parent.width - 412px; height: 36px;
+                    text: Ui.docker-legacy + " · " + root.docker-legacy; }
                 Note { x: 14px; y: 44px; height: 38px; width: parent.width - 28px; text: Ui.docker-info; }
             }
             if root.gitea-selected: Rectangle {

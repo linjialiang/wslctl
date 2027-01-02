@@ -554,10 +554,11 @@ export global Zh {
     out property <string> git-store: "Git • 记住 HTTPS 凭据（credential.helper store）";
     out property <string> git-keep: "保留现有 Git 凭据设置";
     out property <string> git-disable: "停用 wsl 管家配置的 store 助手。已保存的凭据不会从磁盘删除。";
-    out property <string> daocloud: "DaoCloud";
-    out property <string> one-ms: "1ms";
+    out property <string> docker-official: "官方";
+    out property <string> docker-domestic: "国内镜像";
+    out property <string> docker-legacy: "原单镜像";
     out property <string> docker-source: "Docker Hub 来源";
-    out property <string> docker-info: "镜像设置对整个实例生效。镜像站会收到镜像请求。切换来源可能重启 Docker 并中断容器。";
+    out property <string> docker-info: "此设置对整个实例生效。选择国内镜像后，DaoCloud、1ms 和轩辕镜像都可能收到镜像请求。";
     out property <string> gitea-unreachable: "Windows 未能连接 Gitea 的网页或 SSH 端口，请检查 WSL 网络。";
     out property <string> gitea-access: "Gitea 访问";
     out property <string> gitea-lan: "允许局域网访问（HTTPS）";
@@ -595,7 +596,7 @@ export global Zh {
     out property <string> net-direct: "wsl 管家的网络请求均使用直接连接。";
     out property <string> net-start: "开始检测";
     out property <string> net-port: "端口";
-    out property <string> net-follow: "跟随连接方式";
+    out property <string> net-follow: "跟随宿主机";
     out property <string> net-target: "测试对象";
     out property <string> net-pick: "请重新选择测试对象";
     out property <string> net-host: "本机";
@@ -613,7 +614,7 @@ export global Zh {
     out property <string> direct: "直接连接";
     out property <string> manual: "自定义代理";
     out property <string> wsl-proxy: "WSL 代理";
-    out property <string> proxy-hint: "WSL 代理留空时沿用连接方式。单独设置时，协议、主机和端口均需填写。";
+    out property <string> proxy-hint: "跟随宿主机时，WSL 沿用上方连接方式。选择其他协议后，请填写主机和端口。";
     out property <string> proxy-help: "代理仅用于 wsl 管家发起的请求。自行登录实例时，请单独设置代理。";
     out property <string> latest: "GitHub 最新稳定版";
     out property <string> bundled: "内置 v1.39.0";

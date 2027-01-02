@@ -261,7 +261,15 @@ fn services_are_explicit_and_never_expose_a_password() {
             .iter()
             .any(|v| v == "curl")
     );
-    for source in ["daocloud", "1ms", "official"] {
+    for source in [
+        "official",
+        "domestic",
+        "daocloud",
+        "1ms",
+        "dockerproxy",
+        "dockerproxy-cool",
+        "1panel",
+    ] {
         let lan = preview(
             &[
                 "git,gitea",
@@ -291,6 +299,7 @@ fn services_are_explicit_and_never_expose_a_password() {
         &["docker", "--git-credential-store", "off"],
         &["docker", "--gitea-access", "local"],
         &["docker", "--docker-source", "other"],
+        &["docker", "--docker-source", "https://docker.1ms.run"],
         &["gitea", "--gitea-access", "lan"],
         &["gitea", "--gitea-host", "git.lan"],
         &["gitea", "--gitea-web-port", "2222"],
@@ -956,6 +965,16 @@ fn language_can_precede_or_follow_nested_subcommands_and_defaults_to_english() {
         help(&["--lang", "zh-CN", "network", "show", "--help"])
     );
     assert!(help(&["network", "show", "--help"]).contains("Show network settings"));
+    for lang in ["--lang=en", "--lang=zh-CN"] {
+        let choices = help(&["network", "set", lang, "--help"]);
+        assert!(choices.contains("official") && choices.contains("domestic"));
+        assert!(!choices.contains("dockerproxy") && !choices.contains("daocloud"));
+        assert!(choices.contains(if lang == "--lang=en" {
+            "three mirrors"
+        } else {
+            "三个镜像站"
+        }));
+    }
     let modes = help(&["network", "set-mode", "--help"]);
     for key in [
         "auto",

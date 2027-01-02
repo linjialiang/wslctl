@@ -180,4 +180,7 @@ pub use account::*;
 mod gitea;
 pub use gitea::{Gitea, valid_fingerprint};
 mod sources;
-pub use sources::{DOCKER_SOURCES, MIRRORS, PNPM_MIRRORS, Sources, valid_proxy};
+pub use sources::{
+    DOCKER_DOMESTIC_MIRRORS, DOCKER_SOURCES, LEGACY_DOCKER_SOURCES, MIRRORS, PNPM_MIRRORS, Sources,
+    valid_proxy,
+};

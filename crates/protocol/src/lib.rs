@@ -434,6 +434,11 @@ fn service_receipts_bind_non_secret_choices_and_lan_certificate_only() {
     assert!(receipt.bound(&req, Action::Finish, "dev"));
     let json = serde_json::to_string(&receipt).unwrap();
     assert!(!json.contains("password") && !json.contains(req.gitea_password.as_deref().unwrap()));
+    req.sources.docker = Some("domestic".into());
+    assert!(req.valid_services(Action::Finish));
+    assert!(!receipt.bound(&req, Action::Finish, "dev"));
+    receipt.bind(&req);
+    assert!(receipt.bound(&req, Action::Finish, "dev"));
     req.sources.docker = Some("official".into());
     assert!(!receipt.bound(&req, Action::Finish, "dev"));
     req.gitea_password = Some("invalid".into());

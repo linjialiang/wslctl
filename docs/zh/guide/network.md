@@ -25,7 +25,9 @@
 | 直接连接 | 隐藏代理输入框，工具发起的下载忽略代理环境变量 |
 | 自定义代理 | 选择 HTTP、HTTPS、SOCKS V4 或 SOCKS V5，分别输入主机名或 IP 地址及端口（1–65535）。不支持账号密码 |
 
-**WSL 代理**整行留空时继承上方连接方式。需要单独设置时，协议、主机和端口缺一不可。若 Windows 使用按网址分流的 PAC 脚本，实例内的工具无法用单个地址表达这些规则，请填写可达的 WSL 代理。保存时会校验输入并回读已保存的配置，实际连通性可用下方的测速检查。
+将 **WSL 代理** 设为 **跟随宿主机**，实例内的任务会沿用上方的连接方式。此时主机和端口输入框隐藏，测速和保存会忽略其中的内容。保存前切回具体协议，可以继续编辑原来的草稿。选择 **直接连接** 时，整行 WSL 代理都会隐藏。
+
+需要单独设置 WSL 代理时，请选择协议并填写主机和端口。若 Windows 使用按网址分流的 PAC 脚本，实例内的工具无法用单个地址表达这些规则，请填写可达的 WSL 代理。保存时会校验输入并回读已保存的配置，实际连通性可用下方的测速检查。
 
 继承 Windows 回环代理时，wsl 管家根据[实际网络模式](instances.md)选择地址。Mirrored 可使用 `127.0.0.1`。NAT 会尝试使用核验后的宿主机网关。无法识别网络模式时保留原代理地址。若代理只监听回环地址或证书与地址不符，请单独填写可供实例访问的代理。选择代理后，连接失败不会自动改为直连，也不会打开防火墙。
 
@@ -64,7 +66,7 @@
 | fnm | `--fnm-source github` |
 | Node.js | `--node-source` 可选 `official`、`npmmirror`、`tencent`、`aliyun`、`tuna` 或 `huawei` |
 | pnpm | `--pnpm-source` 可选 `official`、`npmmirror`、`tencent`、`tencent-cloud`、`huawei` 或 `huawei-mirror` |
-| Docker Hub | `--docker-source` 可选 `official`（默认）、`daocloud`、`1ms`、`dockerproxy`、`dockerproxy-cool` 或 `1panel` |
+| Docker Hub | `--docker-source` 可选 `official`（默认，官方）或 `domestic`（国内镜像） |
 
 APT 先用隔离索引核对签名、发行代号和候选包，将需要变更的文件备份到 `/var/lib/wslctl/apt-backups/`，再启用 `/etc/apt/sources.list.d/wslctl.sources`。发现第三方改动时会停止替换。备份可能包含私有软件源信息。切源回退仅恢复配置文件。
 
@@ -78,23 +80,28 @@ APT 先用隔离索引核对签名、发行代号和候选包，将需要变更�
 
 [Docker 守护进程的镜像配置](https://docs.docker.com/docker-hub/image-library/mirror/)对**所选 Debian 实例中所有从 Docker Hub 拉取镜像的操作**生效，包含 Gitea。其他镜像仓库、Docker Desktop 和其他实例保持不变。默认来源为 Docker Hub。请仅选择你信任的第三方镜像服务。
 
-| 选项 | 地址 |
-| --- | --- |
-| `official` | Docker Hub 官方源，不添加加速地址 |
-| `daocloud` | `https://docker.m.daocloud.io` |
-| `1ms` | `https://docker.1ms.run` |
-| `dockerproxy` | `https://dockerproxy.net` |
-| `dockerproxy-cool` | `https://dockerproxy.cool` |
-| `1panel` | `https://hub.1panel.dev` |
+在 **设置 → 下载源配置 → Docker Hub** 选择新装 Docker 的默认来源。**官方**（`official`）使用 Docker Hub，切回时只移除 wsl 管家管理的镜像。**国内镜像**（`domestic`）按以下顺序一次写入三个地址。
 
-在 **设置** 中或通过 `network set` 选择新装 Docker 时的默认来源。命令会同时设置代理模式，请先核对现有代理。下例使用系统代理。针对单个实例，选择 Docker 并给 `install` 或 `configure` 加上 `--docker-source`。要恢复官方源，请选择 `official`。
+~~~json
+{
+  "registry-mirrors": [
+    "https://docker.m.daocloud.io",
+    "https://docker.1ms.run",
+    "https://docker.xuanyuan.me"
+  ]
+}
+~~~
+
+点击**测速**后，所选测试对象会并行测试三个站点，整组限时 30 秒。`2/3 · 8.2 MiB/s` 表示两个站点返回了有效样本，最快速度为 8.2 MiB/s。超时会保留已取得的有效结果，全部失败时显示「连接失败」。测速和自动推荐都不会改变镜像顺序或移除站点。
+
+旧版的全局单镜像偏好会映射为「国内镜像」。已安装实例和未完成任务保留原来源。要单独切换已有实例，请在**软件管理**选择 Docker 后修改来源，或使用 `configure`。旧脚本在指定实例时仍可传入旧单站标识。`network set` 会把旧标识映射为 `domestic`，并同时设置代理模式。下例使用系统代理。
 
 ~~~powershell
 .\wslctl-cli.exe network show --json
-.\wslctl-cli.exe network set --mode system --docker-source daocloud --yes
-.\wslctl-cli.exe configure --distro Debian-work --user dev --components docker --docker-source 1ms
+.\wslctl-cli.exe network set --mode system --docker-source domestic --yes
+.\wslctl-cli.exe configure --distro Debian-work --user dev --components docker --docker-source domestic
 ~~~
 
-wsl 管家仅管理 `/etc/docker/daemon.json` 中的 `registry-mirrors`，保留其他选项。修改前在 `/var/lib/wslctl/docker-backups` 备份，修改后重新加载配置并核对生效的镜像地址。若原有镜像配置冲突，请检查守护进程配置及服务当前状态，避免删除配置或备份来绕过检查。
+wsl 管家仅管理 `/etc/docker/daemon.json` 中的 `registry-mirrors`，保留其他选项。修改前在 `/var/lib/wslctl/docker-backups` 备份，修改后重新加载配置并核对生效的地址及顺序。核验失败时尝试回滚。若检测到手动配置冲突，会保留原配置。请核对配置文件和 `docker info` 中的镜像列表，保留备份。
 
 Gitea 首次拉取镜像前还会核对 Docker 守护进程的 HTTPS 代理。请确保它与 WSL 的有效代理一致，绕过列表仅包含本机地址。无法保证所选连接方式时，程序会停止拉取。可按 [Docker 守护进程代理说明](https://docs.docker.com/engine/daemon/proxy/) 核对配置，或预先导入与项目清单摘要一致的镜像。wsl 管家不会自动改写守护进程的代理。

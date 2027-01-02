@@ -248,6 +248,13 @@ impl Guest<'_> {
                 progress::send(Event::AptFailure(info.clone()));
             }
             crate::diagnostics::software_issue(issue);
+            if issue.reason == "mirror-conflict" {
+                return Err(error(
+                    "guest",
+                    "base.docker.mirror-conflict",
+                    crate::diagnostics::DOCKER_MIRROR_CONFLICT,
+                ));
+            }
             if issue.reason == "docker-socks4" {
                 return Err(error(
                     "network",

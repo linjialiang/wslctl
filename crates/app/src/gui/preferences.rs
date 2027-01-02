@@ -52,10 +52,12 @@ fn fields(url: &str, optional: bool) -> (i32, &str, &str) {
 }
 
 fn endpoint(index: i32, host: &str, port: &str, optional: bool) -> Result<String> {
-    let (host, port) = (host.trim(), port.trim());
-    if optional && index == 0 && host.is_empty() && port.is_empty() {
+    // Follow host keeps the previous override in the form only. Saving and
+    // probing both use an empty guest endpoint to inherit the active route.
+    if optional && index == 0 {
         return Ok(String::new());
     }
+    let (host, port) = (host.trim(), port.trim());
     let i = usize::try_from(index).map_err(|_| prefs::INVALID)?;
     let scheme = i
         .checked_sub(usize::from(optional))
@@ -162,7 +164,7 @@ fn read(ui: &Wizard) -> Result<Settings> {
             fnm: source(ui.get_fnm_choice(), &["github"])?,
             node: source(ui.get_node_choice(), &MIRRORS)?,
             pnpm: source(ui.get_pnpm_choice(), &PNPM_MIRRORS)?,
-            docker: docker_source(ui.get_docker_choice()),
+            docker: Some(docker_source(ui.get_docker_choice()).ok_or(prefs::INVALID)?),
         },
     };
     s.validate()?;
@@ -668,7 +670,7 @@ pub(super) fn choose(
 
 #[cfg(test)]
 #[test]
-fn three_part_proxy_round_trips_and_only_a_blank_override_inherits() {
+fn three_part_proxy_round_trips_and_follow_host_ignores_hidden_fields() {
     for (i, scheme) in SCHEMES.iter().enumerate() {
         for optional in [true, false] {
             let index = i as i32 + i32::from(optional);
@@ -684,10 +686,11 @@ fn three_part_proxy_round_trips_and_only_a_blank_override_inherits() {
         "socks5://[::1]:443"
     );
     assert!(endpoint(0, "", "", true).unwrap().is_empty());
+    assert!(endpoint(0, "a", "3128", true).unwrap().is_empty());
+    assert!(endpoint(0, "bad host", "65536", true).unwrap().is_empty());
     assert!(endpoint(0, "", "", false).is_err());
     for (protocol, host, port) in [
         (1, "", ""),
-        (0, "a", "3128"),
         (3, "host", ""),
         (2, "", "80"),
         (4, "[::1]", "65536"),
@@ -697,6 +700,59 @@ fn three_part_proxy_round_trips_and_only_a_blank_override_inherits() {
     ] {
         assert!(endpoint(protocol, host, port, true).is_err());
     }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn follow_host_drafts_survive_switching_but_never_enter_saved_settings() {
+    use super::{Headless, MinimalSoftwareWindow, RepaintBufferType};
+    let win = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    slint::platform::set_platform(Box::new(Headless(win.clone()))).unwrap();
+    let ui = Wizard::new().unwrap();
+    win.set_size(slint::PhysicalSize::new(960, 680));
+    connect(&ui);
+    ui.show().unwrap();
+    ui.invoke_preferences("open".into());
+    ui.set_guest_protocol(4);
+    ui.set_guest_proxy("proxy.example".into());
+    ui.set_guest_port("65536".into());
+    assert!(read(&ui).is_err());
+
+    ui.set_guest_protocol(0);
+    let system = read(&ui).unwrap();
+    assert!(system.mode == Mode::System && system.guest.is_empty());
+    ui.set_connection(2);
+    ui.set_endpoint("host.example".into());
+    ui.set_endpoint_port("3128".into());
+    let inherited = read(&ui).unwrap();
+    assert!(inherited.guest.is_empty());
+    assert_eq!(
+        inherited.endpoint(true).unwrap().as_deref(),
+        Some("http://host.example:3128")
+    );
+
+    ui.set_guest_protocol(4);
+    assert_eq!(ui.get_guest_proxy(), "proxy.example");
+    assert_eq!(ui.get_guest_port(), "65536");
+    assert!(read(&ui).is_err());
+    ui.set_guest_port("1080".into());
+    assert_eq!(read(&ui).unwrap().guest, "socks5://proxy.example:1080");
+    ui.set_connection(1);
+    let direct = read(&ui).unwrap();
+    assert!(direct.windows.is_empty() && direct.guest.is_empty());
+
+    // Reopen from the serialized form of the settings passed to save().
+    let raw = serde_json::to_string(&inherited).unwrap();
+    assert!(!raw.contains("proxy.example"));
+    show(&ui, serde_json::from_str(&raw).unwrap());
+    assert_eq!(ui.get_guest_protocol(), 0);
+    assert!(ui.get_guest_proxy().is_empty() && ui.get_guest_port().is_empty());
+    ui.set_guest_protocol(1);
+    ui.set_guest_proxy("proxy.example".into());
+    ui.set_guest_port("8080".into());
+    ui.invoke_preferences("reset".into());
+    assert_eq!(ui.get_guest_protocol(), 0);
+    assert!(ui.get_guest_proxy().is_empty() && ui.get_guest_port().is_empty());
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -763,7 +819,7 @@ fn bundled_choices_round_trip_while_online_fields_stay_independent() {
         ohmyzsh: bundle.clone(),
         node: bundle.clone(),
         pnpm: bundle,
-        docker: Some("1panel".into()),
+        docker: Some("domestic".into()),
     };
     choices(&ui, &selection);
     for lang in [true, false] {
@@ -776,6 +832,17 @@ fn bundled_choices_round_trip_while_online_fields_stay_independent() {
     assert_eq!(read(&ui).unwrap().sources.pnpm.as_deref(), Some("builtin"));
     ui.set_has_bundle(false);
     choices(&ui, &selection);
+    assert_eq!(
+        read(&ui).unwrap().sources.docker.as_deref(),
+        Some("domestic")
+    );
+    ui.set_docker_choice(2);
+    assert!(read(&ui).is_err());
+    ui.set_docker_choice(0);
+    assert_eq!(
+        read(&ui).unwrap().sources.docker.as_deref(),
+        Some("official")
+    );
     assert_eq!(ui.get_fnm_choice(), 0);
     assert_eq!(ui.get_omz_choice(), 0);
     assert_eq!(ui.get_node_choice(), 0);
@@ -795,7 +862,8 @@ fn all_online_rows_run_independently_until_navigation() {
     ui.show().unwrap();
     ui.invoke_preferences("open".into());
     ui.set_connection(1);
-    slint::platform::update_timers_and_animations();
+    // Instantiate the conditional panel and its change handlers before probing.
+    click(&ui, 247., 60.);
     for item in PROBES {
         ui.invoke_preferences(format!("{item}-test").into());
     }
@@ -807,7 +875,9 @@ fn all_online_rows_run_independently_until_navigation() {
             .count(),
         6
     );
-    ui.invoke_preferences("node-changed".into());
+    ui.set_docker_choice(1);
+    i_slint_core::tests::slint_mock_elapsed_time(0);
+    assert!(ui.get_readings().row_data(4).unwrap().is_empty());
     assert_eq!(
         ui.get_readings()
             .iter()

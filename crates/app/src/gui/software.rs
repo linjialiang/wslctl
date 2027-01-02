@@ -1,10 +1,10 @@
 use super::{OptionRow, Wizard};
 use slint::ComponentHandle;
 use std::{cell::RefCell, rc::Rc};
-use wslctl_engine::{Gitea, Group, Preset, SOFTWARE, SoftwareDraft};
+use wslctl_engine::{
+    DOCKER_SOURCES, Gitea, Group, LEGACY_DOCKER_SOURCES, Preset, SOFTWARE, SoftwareDraft,
+};
 use wslctl_storage::Software;
-
-use wslctl_engine::DOCKER_SOURCES;
 
 pub(super) fn docker_choice(source: Option<&str>) -> i32 {
     DOCKER_SOURCES
@@ -84,7 +84,17 @@ pub(super) fn load(ui: &Wizard, previous: &Software) {
         .unwrap_or_else(|| !previous.selection.has("git") || previous.missing().contains("git"));
     ui.set_git_store_saved(store);
     ui.set_git_store(store);
-    let source = if ui.get_docker_installed() || previous.sources.docker.is_some() {
+    // An existing single mirror is neither of the two new choices. A placeholder
+    // lets users explicitly switch to either one without changing it on load.
+    let legacy = previous
+        .sources
+        .docker
+        .as_deref()
+        .filter(|id| LEGACY_DOCKER_SOURCES.contains(id));
+    ui.set_docker_legacy(legacy.unwrap_or_default().into());
+    let source = if legacy.is_some() {
+        -1
+    } else if ui.get_docker_installed() || previous.sources.docker.is_some() {
         docker_choice(previous.sources.docker.as_deref())
     } else {
         ui.get_docker_default()
@@ -132,7 +142,12 @@ pub(super) fn apply(ui: &Wizard, draft: &SoftwareDraft, software: &mut Software)
             || ui.get_docker_source() != ui.get_docker_source_saved())
     {
         software.selection.toggle("docker", true);
-        software.sources.docker = docker_source(ui.get_docker_source());
+        // When a deferred installation is retried, keep its recorded source.
+        software.sources.docker = if ui.get_docker_source() == -1 {
+            Some(ui.get_docker_legacy().to_string())
+        } else {
+            docker_source(ui.get_docker_source())
+        };
     }
     if software.selection.has("gitea") {
         let Some(config) = gitea_config(ui) else {

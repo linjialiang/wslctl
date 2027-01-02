@@ -44,7 +44,7 @@ Get-FileHash .\wslctl*.exe, .\README.md -Algorithm SHA256
 4. 创建受管 Debian 时，核对 Linux 账号、软件源和组件后确认。重启续装期间请保留程序原位置。
 5. 设置[账号和 SSH 快捷登录](docs/zh/guide/ssh.md)。默认使用端口 22，多实例请分别选择可用端口。确认安装完成前请妥善保存一次性账号信息，导出的 CSV 含明文密码。
 
-新装 Git 时，日常账号默认以**明文**保存 HTTPS 凭据，可取消此选项。需要自建代码服务时，单独勾选 [Gitea](docs/zh/guide/software.md)，向导会自动带入本地 Docker Engine。[Docker Hub 镜像源](docs/zh/guide/network.md)默认使用官方源，也可为各实例单独选择五个镜像之一。
+新装 Git 时，日常账号默认以**明文**保存 HTTPS 凭据，可取消此选项。需要自建代码服务时，单独勾选 [Gitea](docs/zh/guide/software.md)，向导会自动带入本地 Docker Engine。[Docker Hub](docs/zh/guide/network.md) 默认使用官方源，也可选择「国内镜像」，为指定实例一次配置 DaoCloud、1ms 和轩辕三个镜像站。
 
 自动化使用 `wslctl-cli.exe`。每次运行默认为英文，可单独指定中文。先进行只读检测和预览。
 

@@ -44,7 +44,7 @@ Use Windows 10/11 x64 (build 19041 or later) with hardware virtualization, Inter
 4. For managed Debian, review the Linux account, package source and selected tools before confirming. Keep the program in place through any restart.
 5. Choose your [accounts and SSH access](docs/guide/ssh.md). SSH defaults to port 22. Choose an available port per instance. Save the one-time credentials before acknowledging. An exported CSV contains plaintext passwords.
 
-When installing Git, the daily account defaults to saving HTTPS credentials in **plaintext**. Clear that option to opt out. You can also [host Gitea](docs/guide/software.md) in a local Docker container. Select it explicitly to enable the server. [Docker Hub downloads](docs/guide/network.md) use the official source by default, with five optional mirrors per instance.
+When installing Git, the daily account defaults to saving HTTPS credentials in **plaintext**. Clear that option to opt out. You can also [host Gitea](docs/guide/software.md) in a local Docker container. Select it explicitly to enable the server. [Docker Hub downloads](docs/guide/network.md) use the official registry by default. Choose **China mirrors** to configure DaoCloud, 1ms and Xuanyuan together for an instance.
 
 For automation, use `wslctl-cli.exe`. It defaults to English on every invocation. Start with a read-only check and preview.
 
